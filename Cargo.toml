@@ -1,0 +1,31 @@
+[workspace]
+members = [
+    "crates/core",
+    "crates/platform-win",
+    "crates/platform-mac",
+    "crates/audio",
+    "apps/desktop"
+]
+resolver = "2"
+
+[workspace.dependencies]
+tokio = { version = "1.37", features = ["rt-multi-thread", "sync", "time", "macros"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+once_cell = "1.19"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+iced = { version = "0.10", default-features = false, features = ["tokio", "wgpu", "canvas"] }
+iced_runtime = "0.1.1"
+rfd = "0.14"
+rodio = { version = "0.17", default-features = false, features = ["mp3"] }
+cpal = "0.15"
+anyhow = "1.0"
+parking_lot = "0.12"
+notify-rust = "4.10"
+opener = "0.6"
+serde_with = "3.8"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "5.0"
+dirs = "5.0"

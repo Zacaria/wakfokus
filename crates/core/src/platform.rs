@@ -1,0 +1,110 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct WindowHandle(pub u64);
+
+impl WindowHandle {
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub fn width(&self) -> i32 {
+        self.width.max(0)
+    }
+
+    pub fn height(&self) -> i32 {
+        self.height.max(0)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub handle: WindowHandle,
+    pub title: String,
+    pub bounds: Rect,
+}
+
+impl WindowInfo {
+    pub fn character_name(&self) -> String {
+        let parts: Vec<&str> = self.title.split("- WAKFU").collect();
+        parts
+            .first()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| self.title.clone())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureRegion {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl CaptureRegion {
+    pub fn clamp(&self, bounds: &Rect) -> Self {
+        let width = self.width.min(bounds.width()).max(1);
+        let height = self.height.min(bounds.height()).max(1);
+        let x = self.x.clamp(0, bounds.width() - width);
+        let y = self.y.clamp(0, bounds.height() - height);
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FrameBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl FrameBuffer {
+    pub fn as_slice(&self) -> &[u8] {
+        &self.pixels
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionState {
+    Granted,
+    ScreenRecordingRequired,
+    AccessibilityRequired,
+    Unknown,
+}
+
+impl Default for PermissionState {
+    fn default() -> Self {
+        PermissionState::Granted
+    }
+}
+
+pub trait Platform: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn enumerate_windows(&self) -> anyhow::Result<Vec<WindowInfo>>;
+    fn capture_region(
+        &self,
+        handle: WindowHandle,
+        region: CaptureRegion,
+    ) -> anyhow::Result<FrameBuffer>;
+    fn focus_window(&self, handle: WindowHandle) -> anyhow::Result<()>;
+    fn permission_state(&self) -> PermissionState {
+        PermissionState::Granted
+    }
+}

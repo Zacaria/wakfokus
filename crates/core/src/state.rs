@@ -1,0 +1,84 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
+
+use crate::platform::{WindowHandle, WindowInfo};
+
+#[derive(Debug, Clone)]
+pub struct WindowTurnState {
+    pub character_name: String,
+    pub is_player_turn: bool,
+    pub end_turn_sent: bool,
+    pub last_update: DateTime<Utc>,
+}
+
+impl WindowTurnState {
+    pub fn new(info: &WindowInfo) -> Self {
+        Self {
+            character_name: info.character_name(),
+            is_player_turn: false,
+            end_turn_sent: false,
+            last_update: Utc::now(),
+        }
+    }
+
+    pub fn set_player_turn(&mut self, value: bool) {
+        self.is_player_turn = value;
+        if value {
+            self.end_turn_sent = false;
+        }
+        self.last_update = Utc::now();
+    }
+
+    pub fn set_character_name(&mut self, name: String) {
+        if self.character_name != name {
+            self.character_name = name;
+        }
+        self.last_update = Utc::now();
+    }
+
+    pub fn mark_end_turn(&mut self) -> bool {
+        if self.is_player_turn && !self.end_turn_sent {
+            self.is_player_turn = false;
+            self.end_turn_sent = true;
+            self.last_update = Utc::now();
+            return true;
+        }
+        false
+    }
+}
+
+#[derive(Default)]
+pub struct TurnStateMap {
+    entries: HashMap<WindowHandle, WindowTurnState>,
+}
+
+impl TurnStateMap {
+    pub fn upsert(&mut self, info: &WindowInfo) -> &mut WindowTurnState {
+        self.entries
+            .entry(info.handle)
+            .or_insert_with(|| WindowTurnState::new(info))
+    }
+
+    pub fn mark_missing(&mut self, active: &HashSet<WindowHandle>) {
+        self.entries.retain(|handle, _| active.contains(handle));
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&WindowHandle, &mut WindowTurnState)> {
+        self.entries.iter_mut()
+    }
+
+    pub fn get(&self, handle: &WindowHandle) -> Option<&WindowTurnState> {
+        self.entries.get(handle)
+    }
+
+    pub fn any_player_turn(&self) -> bool {
+        self.entries.values().any(|state| state.is_player_turn)
+    }
+
+    pub fn set_all_not_player(&mut self) {
+        for state in self.entries.values_mut() {
+            state.is_player_turn = false;
+        }
+    }
+}
