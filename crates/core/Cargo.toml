@@ -15,4 +15,8 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 directories = { workspace = true }
-dirs = { workspace = true }
+image = { version = "0.25", optional = true }
+
+[features]
+default = []
+dump-captures = ["image"]

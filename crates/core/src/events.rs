@@ -10,6 +10,7 @@ pub struct WindowSnapshot {
     pub character_name: String,
     pub is_player_turn: bool,
     pub last_update: DateTime<Utc>,
+    pub detection: DetectionSnapshot,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,4 +42,14 @@ pub enum TurnEvent {
     },
     PermissionRequired(PermissionState),
     PermissionRestored,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DetectionSnapshot {
+    pub in_fight: bool,
+    pub boutique_match: bool,
+    pub pa_pm_match: bool,
+    pub timeline_pass: bool,
+    pub timeline_allies: bool,
+    pub timeline_opponents: bool,
 }

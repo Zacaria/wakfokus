@@ -4,26 +4,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use iced::alignment::{Horizontal, Vertical};
+use iced::alignment::Alignment;
 use iced::executor;
 use iced::futures::{future, SinkExt};
 use iced::time;
-use iced::widget::{
-    button, checkbox, column, container, horizontal_space, pick_list, row, scrollable, text,
-    Column, Container,
-};
-use iced::window;
-use iced::Color;
-use iced::{Alignment, Application, Command, Element, Length, Settings, Subscription, Theme};
-use iced_runtime::command::Action as RuntimeAction;
+use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text, Column};
+use iced::{Application, Command, Element, Length, Settings, Subscription, Theme};
 use opener::open;
-use std::path::PathBuf;
 
 use wakfocus_audio::AudioEngine;
 use wakfocus_core::config::{ConfigStore, NotificationPosition, Theme as NotifyTheme, UserConfig};
 use wakfocus_core::events::{TurnEvent, WindowSnapshot};
-use wakfocus_core::platform::{PermissionState, Platform};
+use wakfocus_core::platform::{PermissionState, Platform, WindowHandle};
 use wakfocus_core::runtime::{FocusRuntime, FocusRuntimeHandle};
+use wakfocus_core::telemetry;
 
 #[cfg(windows)]
 type PlatformImpl = wakfocus_platform_win::WindowsPlatform;
@@ -39,7 +33,10 @@ pub fn main() -> Result<()> {
         .init();
 
     #[cfg(target_os = "macos")]
-    wakfocus_platform_mac::ensure_screen_capture_permission();
+    {
+        wakfocus_platform_mac::ensure_screen_capture_permission();
+        wakfocus_platform_mac::ensure_accessibility_permission();
+    }
 
     let args: Vec<String> = env::args().collect();
     let check_permission = args.iter().any(|arg| arg == "--check-permission");
@@ -53,7 +50,6 @@ pub fn main() -> Result<()> {
 
     let config = Arc::new(ConfigStore::load()?);
     let runtime = Arc::new(FocusRuntime::spawn(Arc::clone(&platform)));
-    let bundle_path = macos_bundle_path();
     let audio = Arc::new(AudioEngine::new()?);
 
     let flags = AppFlags {
@@ -61,14 +57,13 @@ pub fn main() -> Result<()> {
         platform,
         runtime,
         audio,
-        macos_bundle: bundle_path,
     };
 
     let mut settings = Settings::with_flags(flags);
     settings.window.size = (500, 620);
     settings.window.resizable = false;
-    settings.window.decorations = false;
-    settings.window.transparent = true;
+    settings.window.decorations = true;
+    settings.window.transparent = false;
 
     DesktopApp::run(settings).map_err(Into::into)
 }
@@ -78,7 +73,6 @@ struct AppFlags {
     platform: SharedPlatform,
     runtime: Arc<FocusRuntimeHandle>,
     audio: Arc<AudioEngine>,
-    macos_bundle: Option<PathBuf>,
 }
 
 struct DesktopApp {
@@ -91,6 +85,8 @@ struct DesktopApp {
     windows: Vec<WindowSnapshot>,
     notifications: Vec<ActiveNotification>,
     status_message: Option<String>,
+    logs: Vec<String>,
+    active_tab: ActiveTab,
 }
 
 #[derive(Debug, Clone)]
@@ -105,8 +101,14 @@ enum Message {
     GearfuLink,
     TurnEvent(TurnEvent),
     SnapshotTick,
-    MinimizeWindow,
-    CloseWindow,
+    SelectTab(ActiveTab),
+    FocusWindow(WindowHandle),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveTab {
+    Settings,
+    Logs,
 }
 
 impl Application for DesktopApp {
@@ -129,6 +131,8 @@ impl Application for DesktopApp {
                 windows: runtime_snapshot.windows,
                 notifications: Vec::new(),
                 status_message: None,
+                logs: Vec::new(),
+                active_tab: ActiveTab::Settings,
             },
             Command::none(),
         )
@@ -191,12 +195,20 @@ impl Application for DesktopApp {
                 let snapshot = self.runtime.snapshot();
                 self.permission_state = snapshot.permission;
                 self.windows = snapshot.windows;
+                // Refresh recent telemetry lines for the Logs tab.
+                self.logs = telemetry::read_recent(200);
             }
-            Message::MinimizeWindow => {
-                return Command::single(RuntimeAction::Window(window::Action::Minimize(true)));
+            Message::SelectTab(tab) => {
+                self.active_tab = tab;
             }
-            Message::CloseWindow => {
-                return Command::single(RuntimeAction::Window(window::Action::Close));
+            Message::FocusWindow(handle) => {
+                tracing::info!(?handle, source = "manual", "focusing window");
+                if let Err(err) = self.platform.focus_window(handle) {
+                    self.status_message = Some(format!("Impossible de focus la fenêtre: {err}"));
+                    tracing::warn!(?handle, %err, source = "manual", "focus failed");
+                } else {
+                    tracing::info!(?handle, source = "manual", "focus request completed");
+                }
             }
         }
         Command::none()
@@ -210,6 +222,14 @@ impl Application for DesktopApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let header = text("WakFocus").size(32);
+
+        let tabs = row![
+            button("Paramètres").on_press(Message::SelectTab(ActiveTab::Settings)),
+            button("Journal").on_press(Message::SelectTab(ActiveTab::Logs)),
+        ]
+        .spacing(8);
+
         let toggles = column![
             checkbox(
                 "Activer le focus automatique sur Wakfu",
@@ -234,93 +254,95 @@ impl Application for DesktopApp {
         ]
         .spacing(12);
 
-        let position_picker = pick_list(
-            &NotificationPosition::ALL,
-            Some(self.config_snapshot.notification_position),
-            Message::PositionChanged,
-        )
-        .placeholder("Position de la pop up");
+        let position_picker_row = row![
+            text("Position des notifications :"),
+            pick_list(
+                &NotificationPosition::ALL,
+                Some(self.config_snapshot.notification_position),
+                Message::PositionChanged,
+            )
+            .placeholder("Choisir"),
+        ]
+        .spacing(12)
+        .align_items(Alignment::Center);
 
-        let theme_picker = pick_list(
-            &NotifyTheme::ALL,
-            Some(self.config_snapshot.theme),
-            Message::ThemeChanged,
-        )
-        .placeholder("Thême des notifications");
+        let theme_picker_row = row![
+            text("Thême des notifications :"),
+            pick_list(
+                &NotifyTheme::ALL,
+                Some(self.config_snapshot.theme),
+                Message::ThemeChanged,
+            )
+            .placeholder("Choisir"),
+        ]
+        .spacing(12)
+        .align_items(Alignment::Center);
 
-        let dropdowns = column![
-            row![
-                text("Position de la pop up de notification :"),
-                position_picker
+        let settings_section = {
+            let mut section = column![
+                toggles,
+                position_picker_row,
+                theme_picker_row,
+                row![
+                    button("Changer le son (*.wav)").on_press(Message::ChooseSound),
+                    button("Gearfu - Trieur d'items").on_press(Message::GearfuLink)
+                ]
+                .spacing(12),
+                text("Sessions détectées").size(20),
+                self.windows_view(),
             ]
-            .spacing(16),
-            row![text("Thême à appliquer aux notifications :"), theme_picker].spacing(16),
-        ]
-        .spacing(16);
+            .spacing(20)
+            .align_items(Alignment::Start);
 
-        let choose_sound_btn = button("Changer le son (*.wav)").on_press(Message::ChooseSound);
-        let gearfu_btn = button("Gearfu - Trieur d'items").on_press(Message::GearfuLink);
+            if let Some(message) = permission_message(self.permission_state) {
+                section = section.push(container(text(message).size(16)).padding(12));
+            }
 
-        let mut content = column![
-            toggles,
-            dropdowns,
-            row![choose_sound_btn, gearfu_btn].spacing(16),
-            text("Sessions détectées").size(20),
-            self.windows_view(),
-        ]
-        .spacing(20)
-        .align_items(Alignment::Start);
+            if let Some(message) = &self.status_message {
+                section = section.push(text(message).size(14));
+            }
 
-        if let Some(message) = &self.status_message {
-            content = content.push(text(message).size(14));
-        }
+            if !self.notifications.is_empty() {
+                let cards = self
+                    .notifications
+                    .iter()
+                    .fold(Column::new().spacing(8), |col, notif| {
+                        col.push(container(text(&notif.text)).padding(8))
+                    });
+                section = section.push(text("Notifications").size(20)).push(cards);
+            }
 
-        if self.permission_state != PermissionState::Granted {
-            content = content.push(
-                container(
-                    text("Permissions requises : activez l'accès à l'écran pour WakFocus.")
-                        .size(16)
-                        .style(iced::theme::Text::Color(Color::from_rgb(1.0, 0.3, 0.3))),
-                )
-                .padding(12)
-                .style(iced::theme::Container::Custom(Box::new(
-                    style::WarningContainer,
-                ))),
-            );
-        }
+            section
+        };
 
-        let panel = column![self.header_view(), scrollable(content)]
-            .spacing(16)
-            .padding(24);
+        let logs_section = {
+            let mut col = Column::new().spacing(4);
+            if self.logs.is_empty() {
+                col = col.push(text("Aucune entrée de journal pour l'instant."));
+            } else {
+                for line in &self.logs {
+                    col = col.push(text(line));
+                }
+            }
+            column![
+                text("Journal de détection").size(20),
+                scrollable(col).height(Length::Fill),
+            ]
+            .spacing(12)
+        };
 
-        let mut main = container(panel)
+        let content = match self.active_tab {
+            ActiveTab::Settings => settings_section,
+            ActiveTab::Logs => logs_section,
+        };
+
+        let body = scrollable(column![header, tabs, content].spacing(16));
+
+        container(body)
+            .padding(20)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(iced::theme::Container::Custom(Box::new(
-                style::ShellContainer,
-            )));
-
-        if !self.notifications.is_empty() {
-            let (h_align, v_align) =
-                notification_alignment(self.config_snapshot.notification_position);
-            let cards = self
-                .notifications
-                .iter()
-                .fold(Column::new().spacing(10), |col, notif| {
-                    col.push(notification_card(notif))
-                });
-            let overlay = container(cards)
-                .padding(12)
-                .align_x(h_align)
-                .align_y(v_align)
-                .width(Length::Fill)
-                .height(Length::Fill);
-            main = container(column![main, overlay,])
-                .width(Length::Fill)
-                .height(Length::Fill);
-        }
-
-        main.into()
+            .into()
     }
 }
 
@@ -340,7 +362,7 @@ fn turn_event_subscription(handle: Arc<FocusRuntimeHandle>) -> Subscription<Mess
 
 impl DesktopApp {
     fn windows_view(&self) -> Element<'_, Message> {
-        let mut column = Column::new().spacing(8);
+        let mut column = Column::new().spacing(12);
         for window in &self.windows {
             let label = format!(
                 "{} — {}",
@@ -351,38 +373,23 @@ impl DesktopApp {
                     "En attente"
                 }
             );
-            column = column.push(container(text(label)));
+            let focus_btn = button("Focus").on_press(Message::FocusWindow(window.handle));
+            let detection = detection_summary(&window.detection);
+            column = column.push(
+                column![
+                    row![text(label), focus_btn]
+                        .spacing(12)
+                        .align_items(Alignment::Center),
+                    text(detection).size(14),
+                ]
+                .spacing(4)
+                .padding(4),
+            );
         }
         if self.windows.is_empty() {
             column = column.push(text("Aucune fenêtre Wakfu détectée."));
         }
         column.into()
-    }
-
-    fn header_view(&self) -> Container<'_, Message> {
-        let title = text("WakFocus")
-            .size(28)
-            .style(iced::theme::Text::Color(Color::from_rgb(0.9, 0.75, 0.55)));
-
-        let actions = row![
-            button("_")
-                .style(iced::theme::Button::Text)
-                .on_press(Message::MinimizeWindow),
-            button("×")
-                .style(iced::theme::Button::Text)
-                .on_press(Message::CloseWindow),
-        ]
-        .spacing(8);
-
-        container(
-            row![title, horizontal_space(Length::Fill), actions]
-                .align_items(Alignment::Center)
-                .spacing(12),
-        )
-        .width(Length::Fill)
-        .style(iced::theme::Container::Custom(Box::new(
-            style::HeaderContainer,
-        )))
     }
 
     fn handle_turn_event(&mut self, event: TurnEvent) {
@@ -393,9 +400,13 @@ impl DesktopApp {
                 ..
             } => {
                 if self.config_snapshot.focus_application {
+                    tracing::info!(handle = ?window.handle, character = %character_name, source = "auto", "focusing window");
                     if let Err(err) = self.platform.focus_window(window.handle) {
                         self.status_message =
                             Some(format!("Impossible de focus la fenêtre: {err}"));
+                        tracing::warn!(handle = ?window.handle, %err, source = "auto", "focus failed");
+                    } else {
+                        tracing::info!(handle = ?window.handle, character = %character_name, source = "auto", "focus request completed");
                     }
                 }
                 if self.config_snapshot.enable_song {
@@ -416,8 +427,9 @@ impl DesktopApp {
             }
             TurnEvent::PermissionRequired(state) => {
                 self.permission_state = state;
-                self.status_message =
-                    Some("Autorisez WakFocus dans les paramètres système.".into());
+                let msg = permission_message(state)
+                    .unwrap_or("Autorisez WakFocus dans les paramètres système.");
+                self.status_message = Some(msg.into());
             }
             TurnEvent::PermissionRestored => {
                 self.permission_state = PermissionState::Granted;
@@ -441,96 +453,34 @@ impl ActiveNotification {
     }
 }
 
-fn notification_card(notification: &ActiveNotification) -> Container<'_, Message> {
-    container(text(&notification.text).size(16))
-        .padding(12)
-        .style(iced::theme::Container::Custom(Box::new(
-            style::NotificationCard,
-        )))
+fn detection_summary(d: &wakfocus_core::events::DetectionSnapshot) -> String {
+    format!(
+        "Combat: {combat} | Boutique: {boutique} | PA/PM: {pa_pm} | Pass: {pass} | Alliés: {allies} | Adversaires: {opponents}",
+        combat = bool_label(d.in_fight),
+        boutique = bool_label(d.boutique_match),
+        pa_pm = bool_label(d.pa_pm_match),
+        pass = bool_label(d.timeline_pass),
+        allies = bool_label(d.timeline_allies),
+        opponents = bool_label(d.timeline_opponents),
+    )
 }
 
-fn notification_alignment(position: NotificationPosition) -> (Horizontal, Vertical) {
-    match position {
-        NotificationPosition::TopLeft => (Horizontal::Left, Vertical::Top),
-        NotificationPosition::Top => (Horizontal::Center, Vertical::Top),
-        NotificationPosition::TopRight => (Horizontal::Right, Vertical::Top),
-        NotificationPosition::Center => (Horizontal::Center, Vertical::Center),
-        NotificationPosition::BottomLeft => (Horizontal::Left, Vertical::Bottom),
-        NotificationPosition::Bottom => (Horizontal::Center, Vertical::Bottom),
-        NotificationPosition::BottomRight => (Horizontal::Right, Vertical::Bottom),
-    }
-}
-
-mod style {
-    use iced::widget::container;
-    use iced::{Color, Theme};
-
-    pub struct ShellContainer;
-    pub struct HeaderContainer;
-    pub struct WarningContainer;
-    pub struct NotificationCard;
-
-    impl container::StyleSheet for ShellContainer {
-        type Style = Theme;
-
-        fn appearance(&self, _style: &Theme) -> container::Appearance {
-            container::Appearance {
-                background: Some(Color::from_rgba8(12, 12, 18, 0.92).into()),
-                border_radius: 28.0.into(),
-                border_width: 1.0,
-                border_color: Color::from_rgba8(230, 189, 139, 0.5),
-                ..Default::default()
-            }
-        }
-    }
-
-    impl container::StyleSheet for HeaderContainer {
-        type Style = Theme;
-
-        fn appearance(&self, _style: &Theme) -> container::Appearance {
-            container::Appearance {
-                background: Some(Color::from_rgba8(30, 28, 38, 0.95).into()),
-                border_radius: 24.0.into(),
-                ..Default::default()
-            }
-        }
-    }
-
-    impl container::StyleSheet for WarningContainer {
-        type Style = Theme;
-
-        fn appearance(&self, _style: &Theme) -> container::Appearance {
-            container::Appearance {
-                background: Some(Color::from_rgba8(255, 210, 210, 0.12).into()),
-                border_radius: 12.0.into(),
-                border_width: 1.0,
-                border_color: Color::from_rgba8(255, 77, 77, 0.6),
-                ..Default::default()
-            }
-        }
-    }
-
-    impl container::StyleSheet for NotificationCard {
-        type Style = Theme;
-
-        fn appearance(&self, _style: &Theme) -> container::Appearance {
-            container::Appearance {
-                background: Some(Color::from_rgba8(43, 37, 54, 0.95).into()),
-                border_radius: 16.0.into(),
-                border_width: 1.0,
-                border_color: Color::from_rgba8(230, 189, 139, 0.4),
-                ..Default::default()
-            }
-        }
+fn bool_label(value: bool) -> &'static str {
+    if value {
+        "Oui"
+    } else {
+        "Non"
     }
 }
 
-#[cfg(target_os = "macos")]
-fn macos_bundle_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join("Library/Application Support/WakFocus"))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn macos_bundle_path() -> Option<PathBuf> {
-    None
+fn permission_message(state: PermissionState) -> Option<&'static str> {
+    match state {
+        PermissionState::ScreenRecordingRequired => Some(
+            "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran.",
+        ),
+        PermissionState::AccessibilityRequired => Some(
+            "Autorisez WakFocus dans Confidentialité > Accessibilité pour activer le focus automatique.",
+        ),
+        _ => None,
+    }
 }

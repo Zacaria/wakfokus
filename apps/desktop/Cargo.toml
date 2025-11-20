@@ -6,7 +6,6 @@ edition = "2021"
 [dependencies]
 anyhow = { workspace = true }
 iced = { workspace = true }
-iced_runtime = { workspace = true }
 opener = { workspace = true }
 rfd = { workspace = true }
 fs_extra = "1.3"
@@ -17,7 +16,6 @@ wakfocus-audio = { path = "../../crates/audio" }
 wakfocus-core = { path = "../../crates/core" }
 wakfocus-platform-win = { path = "../../crates/platform-win" }
 wakfocus-platform-mac = { path = "../../crates/platform-mac" }
-dirs = "5.0"
 
 [features]
 default = []

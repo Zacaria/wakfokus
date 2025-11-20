@@ -56,8 +56,10 @@ impl CaptureRegion {
     pub fn clamp(&self, bounds: &Rect) -> Self {
         let width = self.width.min(bounds.width()).max(1);
         let height = self.height.min(bounds.height()).max(1);
-        let x = self.x.clamp(0, bounds.width() - width);
-        let y = self.y.clamp(0, bounds.height() - height);
+        let max_x = (bounds.width() - width).max(0);
+        let max_y = (bounds.height() - height).max(0);
+        let x = self.x.clamp(0, max_x);
+        let y = self.y.clamp(0, max_y);
         Self {
             x,
             y,

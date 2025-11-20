@@ -12,7 +12,11 @@ fn frame_with_columns(width: u32, height: u32, colors: &[[u8; 3]]) -> FrameBuffe
             pixels[idx + 3] = 255;
         }
     }
-    FrameBuffer { width, height, pixels }
+    FrameBuffer {
+        width,
+        height,
+        pixels,
+    }
 }
 
 #[test]
@@ -29,18 +33,22 @@ fn timeline_pass_rules_respect_tolerance() {
 
 #[test]
 fn boutique_rules_detect_menu() {
-    let frame = frame_with_columns(4, 40, &[
-        [103, 93, 73],
-        [0, 184, 188],
-        [0, 63, 71],
-        [234, 234, 234],
-    ]);
+    let frame = frame_with_columns(
+        4,
+        40,
+        &[[103, 93, 73], [0, 184, 188], [0, 63, 71], [234, 234, 234]],
+    );
     assert!(rules::matches_boutique(&frame));
 }
 
 #[test]
 fn pa_pm_region_within_bounds() {
-    let rect = Rect { x: 0, y: 0, width: 800, height: 600 };
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+    };
     let region = rules::pa_pm_region(&rect);
     assert!(region.x >= 0 && region.y >= 0);
     assert!(region.x + region.width <= rect.width);

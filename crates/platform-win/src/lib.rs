@@ -9,8 +9,8 @@ mod imp {
         SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
-        ReleaseDC, SetForegroundWindow,
+        BringWindowToTop, EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        IsWindowVisible, ReleaseDC, SetFocus, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
 
     use wakfocus_core::platform::{
@@ -52,9 +52,16 @@ mod imp {
         fn focus_window(&self, handle: WindowHandle) -> Result<()> {
             unsafe {
                 let hwnd = HWND(handle.0 as isize);
+                // Restore if minimized
+                ShowWindow(hwnd, SW_RESTORE);
+                BringWindowToTop(hwnd)
+                    .ok()
+                    .map_err(|err| anyhow!("BringWindowToTop failed: {err}"))?;
                 SetForegroundWindow(hwnd)
                     .ok()
-                    .map_err(|err| anyhow!("SetForegroundWindow failed: {err}"))
+                    .map_err(|err| anyhow!("SetForegroundWindow failed: {err}"))?;
+                SetFocus(hwnd);
+                Ok(())
             }
         }
 

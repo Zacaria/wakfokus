@@ -125,12 +125,12 @@ const BOUTIQUE_RULES: &[ColorRule] = &[
 ];
 
 pub fn timeline_region(bounds: &Rect) -> CaptureRegion {
-    let height = (bounds.height() as f32 * 0.08).max(3.0);
-    let crop_height = height as i32;
-    let crop_width = 3;
-    let offset_y = 9;
-    let x = (bounds.width() - crop_width).max(0);
-    let y = (bounds.height() - crop_height - offset_y).max(0);
+    let crop_height = (bounds.height() as f32 * 0.12).max(12.0) as i32;
+    let crop_width = (bounds.width() as f32 * 0.04).max(12.0) as i32;
+    let x_margin = (bounds.width() as f32 * 0.02) as i32;
+    let y_margin = (bounds.height() as f32 * 0.02) as i32;
+    let x = (bounds.width() - crop_width - x_margin).max(0);
+    let y = (bounds.height() - crop_height - y_margin).max(0);
     CaptureRegion {
         x,
         y,

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 
+use crate::events::DetectionSnapshot;
 use crate::platform::{WindowHandle, WindowInfo};
 
 #[derive(Debug, Clone)]
@@ -10,6 +11,7 @@ pub struct WindowTurnState {
     pub is_player_turn: bool,
     pub end_turn_sent: bool,
     pub last_update: DateTime<Utc>,
+    pub detection: DetectionSnapshot,
 }
 
 impl WindowTurnState {
@@ -19,6 +21,7 @@ impl WindowTurnState {
             is_player_turn: false,
             end_turn_sent: false,
             last_update: Utc::now(),
+            detection: DetectionSnapshot::default(),
         }
     }
 
@@ -45,6 +48,10 @@ impl WindowTurnState {
             return true;
         }
         false
+    }
+
+    pub fn set_detection(&mut self, detection: DetectionSnapshot) {
+        self.detection = detection;
     }
 }
 

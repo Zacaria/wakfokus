@@ -7,7 +7,9 @@ use parking_lot::RwLock;
 use tokio::runtime::Runtime;
 use tokio::sync::{broadcast, watch};
 
-use crate::events::{RuntimeSnapshot, TurnEvent, WindowSnapshot};
+use crate::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
+#[cfg(feature = "dump-captures")]
+use crate::platform::{CaptureRegion, Rect, WindowHandle};
 use crate::platform::{PermissionState, Platform, WindowInfo};
 use crate::rules;
 use crate::state::{TurnStateMap, WindowTurnState};
@@ -122,7 +124,7 @@ fn run_cycle(
         *permission_state = current_permission;
     }
 
-    if current_permission != PermissionState::Granted {
+    if current_permission == PermissionState::ScreenRecordingRequired {
         let mut guard = snapshot.write();
         guard.permission = current_permission;
         guard.windows.clear();
@@ -165,27 +167,60 @@ fn process_window(
     let pa_pm_region = rules::pa_pm_region(bounds).clamp(bounds);
     let pa_pm_frame = platform.capture_region(info.handle, pa_pm_region);
 
-    let in_fight = match (boutique_frame, pa_pm_frame) {
-        (Ok(boutique), Ok(pa_pm)) => {
-            !rules::matches_boutique(&boutique) && rules::matches_pa_pm(&pa_pm)
+    let mut detection = DetectionSnapshot::default();
+
+    let (boutique_ok, boutique_match) = match boutique_frame {
+        Ok(frame) => {
+            #[cfg(feature = "dump-captures")]
+            dump_capture("boutique", info.handle, bounds, boutique_region, &frame);
+            let matched = rules::matches_boutique(&frame);
+            (true, matched)
         }
-        _ => false,
+        Err(_) => (false, false),
     };
+    detection.boutique_match = boutique_match;
+
+    let (pa_pm_ok, pa_pm_match) = match pa_pm_frame {
+        Ok(frame) => {
+            #[cfg(feature = "dump-captures")]
+            dump_capture("pa_pm", info.handle, bounds, pa_pm_region, &frame);
+            let matched = rules::matches_pa_pm(&frame);
+            (true, matched)
+        }
+        Err(_) => (false, false),
+    };
+    detection.pa_pm_match = pa_pm_match;
+
+    let in_fight = boutique_ok && pa_pm_ok && !boutique_match && pa_pm_match;
+    detection.in_fight = in_fight;
 
     if !in_fight {
+        entry.set_detection(detection);
         entry.set_player_turn(false);
         return Ok(());
     }
 
     let timeline_region = rules::timeline_region(bounds).clamp(bounds);
     let timeline_frame = match platform.capture_region(info.handle, timeline_region) {
-        Ok(frame) => frame,
-        Err(_) => return Ok(()),
+        Ok(frame) => {
+            #[cfg(feature = "dump-captures")]
+            dump_capture("timeline", info.handle, bounds, timeline_region, &frame);
+            frame
+        }
+        Err(_) => {
+            entry.set_detection(detection);
+            return Ok(());
+        }
     };
 
     let is_pass = rules::matches_timeline_pass(&timeline_frame);
     let allies = rules::matches_allies(&timeline_frame);
     let opponents = rules::matches_opponents(&timeline_frame);
+
+    detection.timeline_pass = is_pass;
+    detection.timeline_allies = allies;
+    detection.timeline_opponents = opponents;
+    entry.set_detection(detection.clone());
 
     if is_pass && !entry.is_player_turn && !another_turn_active {
         entry.set_player_turn(true);
@@ -236,9 +271,58 @@ fn update_snapshot(
                 character_name: entry.character_name.clone(),
                 is_player_turn: entry.is_player_turn,
                 last_update: entry.last_update,
+                detection: entry.detection.clone(),
             });
         }
     }
 
     *snapshot.write() = new_snapshot;
+}
+
+#[cfg(feature = "dump-captures")]
+fn dump_capture(
+    label: &str,
+    handle: WindowHandle,
+    window_bounds: &Rect,
+    region: CaptureRegion,
+    frame: &crate::platform::FrameBuffer,
+) {
+    use image::{ImageBuffer, Rgba};
+    use std::fs;
+    use std::path::PathBuf;
+
+    let base = directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dump_dir = base.join(".wakfocus").join("captures");
+    if fs::create_dir_all(&dump_dir).is_err() {
+        return;
+    }
+
+    let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%3f");
+    let filename = format!(
+        "{label}_{handle}_{timestamp}_x{mx}_y{my}_w{w}_h{h}.png",
+        handle = handle.0,
+        mx = window_bounds.x,
+        my = window_bounds.y,
+        w = region.width,
+        h = region.height
+    );
+
+    let path = dump_dir.join(filename);
+    let mut buffer = ImageBuffer::<Rgba<u8>, _>::new(frame.width, frame.height);
+    let pixels = frame.as_slice();
+    for y in 0..frame.height as usize {
+        for x in 0..frame.width as usize {
+            let idx = (y * frame.width as usize + x) * 4;
+            let pixel = image::Rgba([
+                pixels[idx + 2],
+                pixels[idx + 1],
+                pixels[idx],
+                pixels[idx + 3],
+            ]);
+            buffer.put_pixel(x as u32, y as u32, pixel);
+        }
+    }
+    let _ = buffer.save(path);
 }
