@@ -71,7 +71,9 @@ export async function openCalibrationWindow() {
     transparent: true,
     alwaysOnTop: true,
     focus: true,
-    fullscreen: true,
+    maximized: true,
+    fullscreen: false,
+    resizable: true,
     skipTaskbar: true,
   });
 

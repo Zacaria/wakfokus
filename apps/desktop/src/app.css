@@ -40,6 +40,10 @@ html.overlay-window {
   position: relative;
 }
 
+#app.overlay-window {
+  background-color: transparent;
+}
+
 [data-tauri-drag-region] {
   -webkit-app-region: drag;
 }

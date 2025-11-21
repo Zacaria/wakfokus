@@ -14,6 +14,7 @@ const mode = new URLSearchParams(window.location.search).get('window');
 if (mode === 'notify' || mode === 'calibrate') {
   document.body.classList.add('overlay-window');
   document.documentElement.classList.add('overlay-window');
+  target.classList.add('overlay-window');
 }
 
 const app =
