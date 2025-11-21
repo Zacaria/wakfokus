@@ -44,7 +44,7 @@ impl WindowInfo {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CaptureRegion {
     pub x: i32,
     pub y: i32,

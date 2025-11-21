@@ -139,6 +139,24 @@ pub fn timeline_region(bounds: &Rect) -> CaptureRegion {
     }
 }
 
+/// Region targeting the yellow pass icon under the timeline (bottom-left of the HUD).
+/// This is intentionally small to avoid picking up timeline particles.
+pub fn pass_region(bounds: &Rect) -> CaptureRegion {
+    // Fixed-size box anchored near the tuned icon location (derived from 3456x2162 reference).
+    // Shrunk to focus on the character icon and ignore the four arrows that can change colour.
+    let crop = 36;
+    let x = ((bounds.width() as f32 * 0.887) - (crop as f32 / 2.0)) as i32;
+    let y = ((bounds.height() as f32 * 0.924) - (crop as f32 / 2.0)) as i32;
+    let x = x.clamp(0, bounds.width() - crop);
+    let y = y.clamp(0, bounds.height() - crop);
+    CaptureRegion {
+        x,
+        y,
+        width: crop,
+        height: crop,
+    }
+}
+
 pub fn pa_pm_region(bounds: &Rect) -> CaptureRegion {
     let crop_width = 100;
     let crop_height = 40;

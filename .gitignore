@@ -6,6 +6,9 @@ runtime/
 # Distribution artifacts
 dist/
 WakFocus.zip
+apps/desktop/node_modules/
+apps/desktop/.svelte-kit/
+apps/desktop/dist/
 
 # OS files
 .DS_Store

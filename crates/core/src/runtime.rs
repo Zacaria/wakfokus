@@ -7,10 +7,11 @@ use parking_lot::RwLock;
 use tokio::runtime::Runtime;
 use tokio::sync::{broadcast, watch};
 
+use crate::config::{ConfigStore, UserConfig};
 use crate::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
 #[cfg(feature = "dump-captures")]
-use crate::platform::{CaptureRegion, Rect, WindowHandle};
-use crate::platform::{PermissionState, Platform, WindowInfo};
+use crate::platform::WindowHandle;
+use crate::platform::{CaptureRegion, PermissionState, Platform, Rect, WindowInfo};
 use crate::rules;
 use crate::state::{TurnStateMap, WindowTurnState};
 use crate::telemetry;
@@ -46,7 +47,10 @@ impl Drop for FocusRuntimeHandle {
 pub struct FocusRuntime;
 
 impl FocusRuntime {
-    pub fn spawn(platform: Arc<dyn Platform + 'static>) -> FocusRuntimeHandle {
+    pub fn spawn(
+        platform: Arc<dyn Platform + 'static>,
+        config: Arc<ConfigStore>,
+    ) -> FocusRuntimeHandle {
         let (event_tx, _rx) = broadcast::channel(64);
         let snapshot = Arc::new(RwLock::new(RuntimeSnapshot::empty(
             PermissionState::Unknown,
@@ -56,6 +60,7 @@ impl FocusRuntime {
         let thread_snapshot = Arc::clone(&snapshot);
         let event_tx_clone = event_tx.clone();
         let platform_clone = Arc::clone(&platform);
+        let config_clone = Arc::clone(&config);
 
         let thread_handle = std::thread::Builder::new()
             .name("wakfocus-runtime".into())
@@ -79,6 +84,7 @@ impl FocusRuntime {
                                     &thread_snapshot,
                                     &mut state,
                                     &mut permission_state,
+                                    &config_clone,
                                 ) {
                                     tracing::error!(%err, "focus runtime cycle failure");
                                 }
@@ -109,6 +115,7 @@ fn run_cycle(
     snapshot: &Arc<RwLock<RuntimeSnapshot>>,
     state: &mut TurnStateMap,
     permission_state: &mut PermissionState,
+    config: &ConfigStore,
 ) -> Result<()> {
     let current_permission = platform.permission_state();
     if current_permission != *permission_state {
@@ -137,6 +144,7 @@ fn run_cycle(
         .filter(|win| win.title.contains("- WAKFU"))
         .collect();
 
+    let config_snapshot = config.snapshot();
     let mut active_handles = HashSet::new();
     for info in wakfu_windows.iter() {
         active_handles.insert(info.handle);
@@ -144,7 +152,14 @@ fn run_cycle(
         let entry = state.upsert(info);
         entry.set_character_name(info.character_name());
 
-        process_window(platform, events, another_turn_active, info, entry)?;
+        process_window(
+            platform,
+            events,
+            another_turn_active,
+            info,
+            entry,
+            &config_snapshot,
+        )?;
     }
 
     state.mark_missing(&active_handles);
@@ -159,6 +174,7 @@ fn process_window(
     another_turn_active: bool,
     info: &WindowInfo,
     entry: &mut WindowTurnState,
+    config: &UserConfig,
 ) -> Result<()> {
     let bounds = &info.bounds;
 
@@ -200,11 +216,11 @@ fn process_window(
         return Ok(());
     }
 
-    let timeline_region = rules::timeline_region(bounds).clamp(bounds);
-    let timeline_frame = match platform.capture_region(info.handle, timeline_region) {
+    let pass_region = resolve_pass_region(bounds, config);
+    let timeline_frame = match platform.capture_region(info.handle, pass_region) {
         Ok(frame) => {
             #[cfg(feature = "dump-captures")]
-            dump_capture("timeline", info.handle, bounds, timeline_region, &frame);
+            dump_capture("timeline", info.handle, bounds, pass_region, &frame);
             frame
         }
         Err(_) => {
@@ -214,12 +230,10 @@ fn process_window(
     };
 
     let is_pass = rules::matches_timeline_pass(&timeline_frame);
-    let allies = rules::matches_allies(&timeline_frame);
-    let opponents = rules::matches_opponents(&timeline_frame);
 
     detection.timeline_pass = is_pass;
-    detection.timeline_allies = allies;
-    detection.timeline_opponents = opponents;
+    detection.timeline_allies = false;
+    detection.timeline_opponents = false;
     entry.set_detection(detection.clone());
 
     if is_pass && !entry.is_player_turn && !another_turn_active {
@@ -234,26 +248,27 @@ fn process_window(
         return Ok(());
     }
 
-    if entry.is_player_turn {
-        if allies || opponents {
-            entry.set_player_turn(false);
-            return Ok(());
-        }
-
-        if !is_pass && !allies && !opponents {
-            if entry.mark_end_turn() {
-                let event = TurnEvent::EndTurn {
-                    window: info.clone(),
-                    character_name: entry.character_name.clone(),
-                    timestamp: entry.last_update,
-                };
-                telemetry::log_event(&event);
-                let _ = events.send(event);
-            }
+    if entry.is_player_turn && !is_pass {
+        if entry.mark_end_turn() {
+            let event = TurnEvent::EndTurn {
+                window: info.clone(),
+                character_name: entry.character_name.clone(),
+                timestamp: entry.last_update,
+            };
+            telemetry::log_event(&event);
+            let _ = events.send(event);
         }
     }
 
     Ok(())
+}
+
+fn resolve_pass_region(bounds: &Rect, config: &UserConfig) -> CaptureRegion {
+    if let Some(region) = config.detection.pass_region {
+        region.clamp(bounds)
+    } else {
+        rules::pass_region(bounds).clamp(bounds)
+    }
 }
 
 fn update_snapshot(

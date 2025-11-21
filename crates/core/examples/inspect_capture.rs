@@ -1,3 +1,5 @@
+#![cfg(feature = "dump-captures")]
+
 use image::ImageReader;
 use std::env;
 

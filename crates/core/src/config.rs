@@ -9,6 +9,8 @@ use directories::BaseDirs;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
+use crate::platform::CaptureRegion;
+
 const LEGACY_FOLDER_NAME: &str = ".wakfocus";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,6 +21,8 @@ pub struct UserConfig {
     pub enable_song: bool,
     pub notification_position: NotificationPosition,
     pub theme: Theme,
+    #[serde(default)]
+    pub detection: DetectionConfig,
 }
 
 impl Default for UserConfig {
@@ -30,8 +34,15 @@ impl Default for UserConfig {
             enable_song: false,
             notification_position: NotificationPosition::BottomRight,
             theme: Theme::Dark,
+            detection: DetectionConfig::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DetectionConfig {
+    #[serde(default)]
+    pub pass_region: Option<CaptureRegion>,
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +168,13 @@ impl ConfigStore {
         self.update(|cfg| {
             cfg.theme = theme;
             cfg.theme
+        });
+    }
+
+    pub fn set_pass_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.pass_region = region.map(normalize_region);
+            cfg.detection.pass_region
         });
     }
 
@@ -345,5 +363,74 @@ impl fmt::Display for Theme {
             Theme::Dark => write!(f, "Dark thème"),
             Theme::Light => write!(f, "Light thème"),
         }
+    }
+}
+
+fn normalize_region(region: CaptureRegion) -> CaptureRegion {
+    CaptureRegion {
+        x: region.x.max(0),
+        y: region.y.max(0),
+        width: region.width.max(1),
+        height: region.height.max(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn detection_defaults_when_missing() {
+        let raw = json!({
+            "focus_application": true,
+            "notify_user": false,
+            "notify_user_end_turn": false,
+            "enable_song": false,
+            "notification_position": "bottom_right",
+            "theme": "dark"
+        });
+
+        let config: UserConfig = serde_json::from_value(raw).unwrap();
+        assert!(config.detection.pass_region.is_none());
+    }
+
+    #[test]
+    fn pass_region_round_trips_in_config() {
+        let original = UserConfig {
+            detection: DetectionConfig {
+                pass_region: Some(CaptureRegion {
+                    x: 10,
+                    y: 20,
+                    width: 30,
+                    height: 40,
+                }),
+            },
+            ..UserConfig::default()
+        };
+
+        let encoded = serde_json::to_string(&original).unwrap();
+        let decoded: UserConfig = serde_json::from_str(&encoded).unwrap();
+
+        assert_eq!(
+            decoded.detection.pass_region,
+            original.detection.pass_region
+        );
+    }
+
+    #[test]
+    fn normalize_region_clamps_values() {
+        let normalized = normalize_region(CaptureRegion {
+            x: -5,
+            y: -10,
+            width: 0,
+            height: -2,
+        });
+
+        assert_eq!(normalized.x, 0);
+        assert_eq!(normalized.y, 0);
+        assert_eq!(normalized.width, 1);
+        assert_eq!(normalized.height, 1);
     }
 }

@@ -1,0 +1,767 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use anyhow::Context;
+use chrono::Utc;
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+use tokio::sync::broadcast;
+
+use wakfocus_audio::AudioEngine;
+use wakfocus_core::config::{ConfigPaths, ConfigStore, NotificationPosition, Theme, UserConfig};
+use wakfocus_core::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
+use wakfocus_core::platform::{
+    CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
+};
+use wakfocus_core::rules;
+use wakfocus_core::runtime::{FocusRuntime, FocusRuntimeHandle};
+use wakfocus_core::telemetry;
+
+#[cfg(windows)]
+type PlatformImpl = wakfocus_platform_win::WindowsPlatform;
+#[cfg(target_os = "macos")]
+type PlatformImpl = wakfocus_platform_mac::MacPlatform;
+
+#[cfg(target_os = "macos")]
+use wakfocus_platform_mac::{ensure_accessibility_permission, ensure_screen_capture_permission};
+
+type SharedPlatform = Arc<dyn Platform + 'static>;
+
+struct AppState {
+    config: Arc<ConfigStore>,
+    runtime: Arc<FocusRuntimeHandle>,
+    platform: SharedPlatform,
+    audio: AudioController,
+    aux_visible: Arc<AtomicBool>,
+}
+
+#[derive(Clone)]
+struct AudioController {
+    tx: Sender<AudioCommand>,
+}
+
+enum AudioCommand {
+    Play,
+}
+
+impl AudioController {
+    fn spawn(paths: ConfigPaths) -> Self {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let engine = match AudioEngine::new() {
+                Ok(engine) => Some(engine),
+                Err(err) => {
+                    tracing::warn!(%err, "Audio engine disabled");
+                    None
+                }
+            };
+
+            while let Ok(cmd) = rx.recv() {
+                match cmd {
+                    AudioCommand::Play => {
+                        if let Some(engine) = engine.as_ref() {
+                            if let Err(err) = engine.play_notification(&paths) {
+                                tracing::warn!(%err, "audio playback failed");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        Self { tx }
+    }
+
+    fn play(&self) {
+        let _ = self.tx.send(AudioCommand::Play);
+    }
+}
+
+#[derive(Serialize)]
+struct InitialState {
+    config: UserConfig,
+    runtime: FrontendRuntimeSnapshot,
+    logs: Vec<String>,
+    aux_visible: bool,
+}
+
+#[derive(Serialize)]
+struct RuntimeBroadcast {
+    runtime: FrontendRuntimeSnapshot,
+    logs: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct FrontendRuntimeSnapshot {
+    permission: PermissionState,
+    windows: Vec<FrontendWindowSnapshot>,
+}
+
+#[derive(Serialize, Clone)]
+struct FrontendWindowSnapshot {
+    handle: u64,
+    title: String,
+    character_name: String,
+    is_player_turn: bool,
+    last_update: String,
+    detection: DetectionSnapshot,
+}
+
+#[derive(Serialize)]
+struct TurnEventPayload {
+    kind: &'static str,
+    character_name: Option<String>,
+    timestamp: String,
+    window_handle: Option<u64>,
+    window_title: Option<String>,
+    permission: Option<PermissionState>,
+}
+
+#[derive(Serialize)]
+struct NotificationPayload {
+    message: String,
+    event_type: &'static str,
+    character_name: Option<String>,
+    window_handle: Option<u64>,
+    position: NotificationPosition,
+    duration_ms: u64,
+}
+
+#[derive(Serialize)]
+struct StatusPayload {
+    message: String,
+    severity: &'static str,
+}
+
+#[derive(Serialize)]
+struct CalibrationWindow {
+    handle: u64,
+    title: String,
+    bounds: Rect,
+}
+
+#[derive(Serialize)]
+struct CalibrationContext {
+    window: CalibrationWindow,
+    region: CaptureRegion,
+    custom_region: Option<CaptureRegion>,
+}
+
+#[derive(Serialize)]
+struct RegionCapture {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
+    #[cfg(target_os = "macos")]
+    {
+        ensure_screen_capture_permission();
+        ensure_accessibility_permission();
+    }
+
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--check-permission") {
+        let platform: SharedPlatform = Arc::new(PlatformImpl::new());
+        println!("Permission state: {:?}", platform.permission_state());
+        return;
+    }
+
+    let platform: SharedPlatform = Arc::new(PlatformImpl::new());
+    let config = Arc::new(ConfigStore::load().expect("Failed to load config"));
+    let runtime = Arc::new(FocusRuntime::spawn(
+        Arc::clone(&platform),
+        Arc::clone(&config),
+    ));
+    let audio = AudioController::spawn(config.paths().clone());
+
+    let aux_visible = Arc::new(AtomicBool::new(true));
+
+    tauri::Builder::default()
+        .manage(AppState {
+            config: Arc::clone(&config),
+            runtime: Arc::clone(&runtime),
+            platform: Arc::clone(&platform),
+            audio: audio.clone(),
+            aux_visible: Arc::clone(&aux_visible),
+        })
+        .setup(move |app| {
+            let handle = app.handle();
+            start_runtime_tasks(handle.clone());
+            apply_overlay_position(&handle, config.snapshot().notification_position);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_initial_state,
+            get_calibration_context,
+            capture_calibration_region,
+            save_pass_region,
+            toggle_focus,
+            toggle_notify,
+            toggle_notify_end,
+            toggle_sound,
+            set_notification_position,
+            set_theme,
+            focus_window,
+            copy_sound_file,
+            open_permission_settings,
+            set_aux_window_visible
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running WakFocus");
+}
+
+fn start_runtime_tasks(handle: AppHandle) {
+    let state = handle.state::<AppState>();
+    let runtime_events = Arc::clone(&state.runtime);
+    let runtime_snapshots = Arc::clone(&state.runtime);
+    let config = Arc::clone(&state.config);
+    let platform = Arc::clone(&state.platform);
+    let audio = state.audio.clone();
+
+    let turn_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut rx = runtime_events.subscribe();
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    let payload = serialize_turn_event(&event);
+                    let _ = turn_handle.emit_all("turn_event", &payload);
+                    process_turn_event(&turn_handle, &config, &platform, &audio, &event);
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!(skipped, "turn events lagged");
+                }
+            }
+        }
+    });
+
+    let snapshot_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(750));
+        loop {
+            interval.tick().await;
+            let payload = RuntimeBroadcast {
+                runtime: serialize_runtime(runtime_snapshots.snapshot()),
+                logs: telemetry::read_recent(200),
+            };
+            if snapshot_handle
+                .emit_all("runtime_snapshot", &payload)
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+
+fn process_turn_event(
+    handle: &AppHandle,
+    config: &Arc<ConfigStore>,
+    platform: &SharedPlatform,
+    audio: &AudioController,
+    event: &TurnEvent,
+) {
+    let snapshot = config.snapshot();
+    match event {
+        TurnEvent::PlayerTurn {
+            window,
+            character_name,
+            timestamp: _,
+        } => {
+            if snapshot.focus_application {
+                focus_auxiliary_window(handle);
+                if let Err(err) = platform.focus_window(window.handle) {
+                    tracing::warn!(%err, "auto focus failed");
+                    emit_status(
+                        handle,
+                        &format!("Impossible de focus la fenêtre: {err}"),
+                        "error",
+                    );
+                }
+            }
+            if snapshot.enable_song {
+                audio.play();
+            }
+            if snapshot.notify_user {
+                emit_overlay_notification(
+                    handle,
+                    NotificationPayload {
+                        message: format!("C'est au tour de {character_name}"),
+                        event_type: "player_turn",
+                        character_name: Some(character_name.clone()),
+                        window_handle: Some(window.handle.0),
+                        position: snapshot.notification_position,
+                        duration_ms: 5_000,
+                    },
+                );
+            }
+        }
+        TurnEvent::EndTurn {
+            character_name,
+            window,
+            timestamp: _,
+        } => {
+            if snapshot.notify_user_end_turn {
+                emit_overlay_notification(
+                    handle,
+                    NotificationPayload {
+                        message: format!("C'est la fin du tour de {character_name}"),
+                        event_type: "end_turn",
+                        character_name: Some(character_name.clone()),
+                        window_handle: Some(window.handle.0),
+                        position: snapshot.notification_position,
+                        duration_ms: 5_000,
+                    },
+                );
+            }
+        }
+        TurnEvent::PermissionRequired(state) => {
+            emit_status(
+                handle,
+                match state {
+                    PermissionState::ScreenRecordingRequired => {
+                        "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran."
+                    }
+                    PermissionState::AccessibilityRequired => {
+                        "Autorisez WakFocus dans Confidentialité > Accessibilité."
+                    }
+                    _ => "Autorisation requise pour continuer",
+                },
+                "warning",
+            );
+        }
+        TurnEvent::PermissionRestored => {
+            emit_status(handle, "Permissions restaurées.", "success");
+        }
+    }
+}
+
+fn serialize_turn_event(event: &TurnEvent) -> TurnEventPayload {
+    match event {
+        TurnEvent::PlayerTurn {
+            window,
+            character_name,
+            timestamp,
+        } => TurnEventPayload {
+            kind: "player_turn",
+            character_name: Some(character_name.clone()),
+            timestamp: timestamp.to_rfc3339(),
+            window_handle: Some(window.handle.0),
+            window_title: Some(window.title.clone()),
+            permission: None,
+        },
+        TurnEvent::EndTurn {
+            window,
+            character_name,
+            timestamp,
+        } => TurnEventPayload {
+            kind: "end_turn",
+            character_name: Some(character_name.clone()),
+            timestamp: timestamp.to_rfc3339(),
+            window_handle: Some(window.handle.0),
+            window_title: Some(window.title.clone()),
+            permission: None,
+        },
+        TurnEvent::PermissionRequired(state) => TurnEventPayload {
+            kind: "permission_required",
+            character_name: None,
+            timestamp: Utc::now().to_rfc3339(),
+            window_handle: None,
+            window_title: None,
+            permission: Some(*state),
+        },
+        TurnEvent::PermissionRestored => TurnEventPayload {
+            kind: "permission_restored",
+            character_name: None,
+            timestamp: Utc::now().to_rfc3339(),
+            window_handle: None,
+            window_title: None,
+            permission: Some(PermissionState::Granted),
+        },
+    }
+}
+
+fn emit_overlay_notification(handle: &AppHandle, payload: NotificationPayload) {
+    apply_overlay_position(handle, payload.position);
+    let _ = handle.emit_to("notify", "overlay.show", &payload);
+}
+
+fn emit_status(handle: &AppHandle, message: &str, severity: &'static str) {
+    let _ = handle.emit_all(
+        "status_message",
+        &StatusPayload {
+            message: message.to_string(),
+            severity,
+        },
+    );
+}
+
+fn apply_overlay_position(app: &AppHandle, position: NotificationPosition) {
+    if let Some(window) = app.get_window("notify") {
+        if let (Ok(size), Ok(Some(monitor))) = (window.outer_size(), window.current_monitor()) {
+            let monitor_size = monitor.size();
+            let (x, y) = compute_overlay_position(
+                position,
+                monitor_size.width as i32,
+                monitor_size.height as i32,
+                size.width as i32,
+                size.height as i32,
+            );
+            let _ =
+                window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+        }
+    }
+}
+
+fn compute_overlay_position(
+    position: NotificationPosition,
+    screen_width: i32,
+    screen_height: i32,
+    window_width: i32,
+    window_height: i32,
+) -> (i32, i32) {
+    let margin = 32;
+    let center_x = (screen_width - window_width) / 2;
+    let center_y = (screen_height - window_height) / 2;
+
+    match position {
+        NotificationPosition::TopLeft => (margin, margin),
+        NotificationPosition::Top => (center_x, margin),
+        NotificationPosition::TopRight => (screen_width - window_width - margin, margin),
+        NotificationPosition::Center => (center_x, center_y),
+        NotificationPosition::BottomLeft => (margin, screen_height - window_height - margin),
+        NotificationPosition::Bottom => (center_x, screen_height - window_height - margin),
+        NotificationPosition::BottomRight => (
+            screen_width - window_width - margin,
+            screen_height - window_height - margin,
+        ),
+    }
+}
+
+fn frame_to_rgba(frame: FrameBuffer) -> RegionCapture {
+    let expected = frame.width as usize * frame.height as usize * 4;
+    let mut packed = Vec::with_capacity(expected);
+    let row_bytes = frame.width as usize * 4;
+    let height = frame.height as usize;
+    let stride = if height > 0 {
+        frame.pixels.len() / height
+    } else {
+        row_bytes
+    };
+
+    for row in 0..height {
+        let start = row * stride;
+        if start >= frame.pixels.len() {
+            break;
+        }
+        let end = (start + stride).min(frame.pixels.len());
+        let slice = &frame.pixels[start..end];
+        if slice.len() >= row_bytes {
+            packed.extend_from_slice(&slice[..row_bytes]);
+        } else {
+            packed.extend_from_slice(slice);
+            packed.resize(packed.len() + (row_bytes - slice.len()), 0);
+        }
+    }
+
+    packed.resize(expected, 0);
+
+    for chunk in packed.chunks_exact_mut(4) {
+        chunk.swap(0, 2);
+        chunk[3] = 255;
+    }
+    RegionCapture {
+        width: frame.width,
+        height: frame.height,
+        rgba: packed,
+    }
+}
+
+fn resolved_pass_region(
+    bounds: &Rect,
+    config: &UserConfig,
+) -> (CaptureRegion, Option<CaptureRegion>) {
+    let custom = config
+        .detection
+        .pass_region
+        .map(|region| region.clamp(bounds));
+    let active = custom.unwrap_or_else(|| rules::pass_region(bounds).clamp(bounds));
+    (active, custom)
+}
+
+fn select_wakfu_window(
+    platform: &SharedPlatform,
+    preferred: Option<u64>,
+) -> Result<WindowInfo, String> {
+    let windows = platform
+        .enumerate_windows()
+        .map_err(|err| err.to_string())?;
+    if windows.is_empty() {
+        return Err("Aucune fenêtre détectée".into());
+    }
+
+    let mut candidates: Vec<WindowInfo> = windows
+        .iter()
+        .filter(|win| {
+            let t = win.title.to_lowercase();
+            !(t.contains("wakfocus") || t.contains("calibration"))
+        })
+        .cloned()
+        .collect();
+
+    let mut wakfu: Vec<WindowInfo> = candidates
+        .iter()
+        .filter(|win| win.title.to_lowercase().contains("wakfu"))
+        .cloned()
+        .collect();
+
+    if wakfu.is_empty() {
+        wakfu = if candidates.is_empty() {
+            windows.clone()
+        } else {
+            candidates
+        };
+    }
+
+    if let Some(target) = preferred {
+        if let Some(window) = wakfu.iter().find(|w| w.handle.0 == target) {
+            return Ok(window.clone());
+        }
+    }
+
+    Ok(wakfu.remove(0))
+}
+
+fn broadcast_config(app: &AppHandle, config: &Arc<ConfigStore>) -> UserConfig {
+    let snapshot = config.snapshot();
+    let _ = app.emit_all("config_updated", &snapshot);
+    snapshot
+}
+
+fn focus_auxiliary_window(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.aux_visible.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Some(window) = app.get_window("notify").or_else(|| app.get_window("main")) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn serialize_runtime(snapshot: RuntimeSnapshot) -> FrontendRuntimeSnapshot {
+    FrontendRuntimeSnapshot {
+        permission: snapshot.permission,
+        windows: snapshot.windows.into_iter().map(serialize_window).collect(),
+    }
+}
+
+fn serialize_window(window: WindowSnapshot) -> FrontendWindowSnapshot {
+    FrontendWindowSnapshot {
+        handle: window.handle.0,
+        title: window.title,
+        character_name: window.character_name,
+        is_player_turn: window.is_player_turn,
+        last_update: window.last_update.to_rfc3339(),
+        detection: window.detection,
+    }
+}
+
+#[tauri::command]
+fn get_calibration_context(state: State<'_, AppState>) -> Result<CalibrationContext, String> {
+    let window = select_wakfu_window(&state.platform, None)?;
+    let snapshot = state.config.snapshot();
+    let (region, custom_region) = resolved_pass_region(&window.bounds, &snapshot);
+
+    Ok(CalibrationContext {
+        window: CalibrationWindow {
+            handle: window.handle.0,
+            title: window.title,
+            bounds: window.bounds,
+        },
+        region,
+        custom_region,
+    })
+}
+
+#[tauri::command]
+fn capture_calibration_region(
+    handle: Option<u64>,
+    region: CaptureRegion,
+    state: State<'_, AppState>,
+) -> Result<RegionCapture, String> {
+    let window = select_wakfu_window(&state.platform, handle)?;
+    let frame = state
+        .platform
+        .capture_region(window.handle, region.clamp(&window.bounds))
+        .map_err(|err| err.to_string())?;
+    Ok(frame_to_rgba(frame))
+}
+
+#[tauri::command]
+fn save_pass_region(
+    region: Option<CaptureRegion>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    state.config.set_pass_region(region);
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    let message = if snapshot.detection.pass_region.is_some() {
+        "Région PASS enregistrée."
+    } else {
+        "Région PASS réinitialisée."
+    };
+    emit_status(&app_handle, message, "success");
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn get_initial_state(state: State<'_, AppState>, app_handle: AppHandle) -> InitialState {
+    let aux_visible = app_handle
+        .get_window("notify")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
+    state.aux_visible.store(aux_visible, Ordering::SeqCst);
+
+    InitialState {
+        config: state.config.snapshot(),
+        runtime: serialize_runtime(state.runtime.snapshot()),
+        logs: telemetry::read_recent(200),
+        aux_visible,
+    }
+}
+
+#[tauri::command]
+fn toggle_focus(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.toggle_focus_application();
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn toggle_notify(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.toggle_notify_user();
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn toggle_notify_end(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.toggle_notify_user_end_turn();
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn toggle_sound(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.toggle_enable_song();
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_notification_position(
+    position: NotificationPosition,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_notification_position(position);
+    apply_overlay_position(&app_handle, position);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_theme(theme: Theme, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.set_theme(theme);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_aux_window_visible(
+    visible: bool,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.aux_visible.store(visible, Ordering::SeqCst);
+    if let Some(window) = app_handle.get_window("notify") {
+        if visible {
+            let _ = window.show();
+        } else {
+            let _ = window.hide();
+        }
+        return Ok(());
+    }
+    Err("Fenêtre auxiliaire introuvable".into())
+}
+
+#[tauri::command]
+fn focus_window(
+    handle: u64,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    focus_auxiliary_window(&app_handle);
+    state
+        .platform
+        .focus_window(WindowHandle(handle))
+        .map_err(|err| format!("{err}"))
+}
+
+#[tauri::command]
+fn copy_sound_file(
+    path: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    let source = PathBuf::from(path);
+    if !source.exists() {
+        return Err("Fichier introuvable".into());
+    }
+
+    let target = state.config.paths().custom_sound.clone();
+    std::fs::copy(&source, &target)
+        .with_context(|| format!("Impossible de copier vers {}", target.display()))
+        .map_err(|err| err.to_string())?;
+
+    emit_status(
+        &app_handle,
+        &format!("Son copié vers {}", target.display()),
+        "success",
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn open_permission_settings(
+    permission: PermissionState,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let url = match permission {
+            PermissionState::ScreenRecordingRequired => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenRecording"
+            }
+            PermissionState::AccessibilityRequired => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            }
+            _ => "x-apple.systempreferences:com.apple.preference.security",
+        };
+        tauri::api::shell::open(&app_handle.shell_scope(), url, None).map_err(|err| err.to_string())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let url = "https://support.microsoft.com/windows/manage-app-permissions-2140d28c-d5da-1e8e-6b00-380fd2671afa";
+        tauri::api::shell::open(&app_handle.shell_scope(), url, None).map_err(|err| err.to_string())
+    }
+}

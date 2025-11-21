@@ -20,3 +20,8 @@ image = { version = "0.25", optional = true }
 [features]
 default = []
 dump-captures = ["image"]
+
+[[example]]
+name = "inspect_capture"
+path = "examples/inspect_capture.rs"
+required-features = ["dump-captures"]

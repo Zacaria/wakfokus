@@ -4,7 +4,7 @@ This workspace hosts the cross-platform WakFocus rewrite built in Rust. The lega
 
 ## Workspace layout
 
-- `apps/desktop` – iced-based UI binary that renders the frameless settings window and in-app notifications.
+- `apps/desktop` – Tauri desktop shell (Rust backend + Svelte/shadcn frontend) that renders the frameless settings window and notification overlay.
 - `crates/core` – shared runtime (config, heuristics, async polling) reused by every platform.
 - `crates/platform-win` / `crates/platform-mac` – low-level bindings per OS.
 - `crates/audio` – rodio-based playback for bundled/custom notification sounds.
@@ -14,70 +14,38 @@ This workspace hosts the cross-platform WakFocus rewrite built in Rust. The lega
 ## Getting started
 
 ```bash
-# Run from repo root
-cargo run -p wakfocus-desktop
+# Install dependencies
+cd apps/desktop
+pnpm install
+
+# Launch the desktop shell with hot reload
+pnpm tauri dev
 ```
 
-The binary spawns the background focus runtime automatically and surfaces events inside the iced UI. Player-turn notifications can optionally focus the game window and play audio; enable/disable these behaviours via the checkboxes.
+The Tauri process bootstraps the shared Rust runtime (`wakfocus-core` + platform crates) and renders the UI through the bundled Svelte/shadcn frontend. Player-turn notifications open in a dedicated always-on-top window; toggles, dropdowns, and logs live inside the main settings window.
 
 ## Development notes
 
-- The project targets both Windows and macOS. macOS platform bindings currently stub out window enumeration/capture until permissions and AX hooks are implemented.
+- The Tauri app ships two windows: `main` (settings/logs) and `notify` (overlay). Both talk to the same runtime over Tauri commands/events.
+- Install Node.js 18+ and pnpm (`corepack enable pnpm`) before running UI commands. Rust 1.78+ is required for the backend crates.
 - All user-facing toggles persist to `~/.wakfocus/config.json` (or the macOS Application Support path) and migrate the legacy `.properties` file on first launch.
 - The legacy Java artifacts are **not** part of the build; keep them untouched unless you need to refresh reference screenshots/specs.
 
-## macOS app bundle
-
-For proper macOS permissions (Screen Recording / Accessibility) and a first-class Dock app, build the `.app` bundle instead of running from the terminal:
-
-```bash
-# From repo root
-./bundle/macos/create_app.sh
-open dist/mac/WakFocus.app
-```
-
-The script builds the release binary if needed and assembles `dist/mac/WakFocus.app` with the correct metadata and entitlements.
-
 ## Packaging
 
-### macOS (.app bundle)
+Tauri's bundler now generates signed `.app` bundles and Windows installers from a single command:
 
-1. Build the release binary:
-   ```bash
-   cargo build -p wakfocus-desktop --release
-   ```
-2. Run the helper script to stage an `.app` bundle:
-   ```bash
-   ./bundle/macos/create_app.sh
-   ```
-   The bundle is created under `dist/mac/WakFocus.app`. The script copies the `wakfocus-desktop` binary, assets, and generates `Info.plist` + entitlement files.
-3. Sign and notarize (optional but recommended before distribution):
-   ```bash
-   codesign --deep --force --options=runtime --entitlements dist/mac/WakFocus.app/Contents/Resources/entitlements.plist \
-       -s "Developer ID Application: YOUR NAME (TEAMID)" dist/mac/WakFocus.app
-   xcrun notarytool submit dist/mac/WakFocus.zip --keychain-profile "AC_PROFILE" --wait
-   ```
-4. Zip the bundle for distribution:
-   ```bash
-   cd dist/mac && zip -r WakFocus-macos.zip WakFocus.app
-   ```
+```bash
+cd apps/desktop
+# Create production bundles for macOS + Windows
+pnpm tauri build
+```
 
-### Windows (folder + installer)
-
-1. Build the release binary:
-   ```powershell
-   cargo build -p wakfocus-desktop --release
-   ```
-2. Stage the installer folder (binary + assets):
-   ```powershell
-   .\bundle\win\create_installer.ps1
-   ```
-   Files are placed under `dist\windows\WakFocus\`.
-3. Optional: wrap the folder using your preferred installer tool (e.g., `cargo wix`, Inno Setup, MSIX).
+The build artefacts land under `apps/desktop/src-tauri/target/release/bundle/` (MSI, NSIS, `.app`, DMG). Follow Apple's notarisation/codesign process on the generated `.app` if you plan to distribute outside of the local machine.
 
 ### Deployment checklist
 
-- [ ] macOS bundle copied, signed, and zipped.
-- [ ] Windows build staged and installer generated.
-- [ ] `README.md` version/platform sections updated.
-- [ ] `target/release` binaries validated locally before uploading.
+- [ ] `pnpm tauri build` succeeds for every target OS.
+- [ ] macOS bundle signed/notarised if shipping to other machines.
+- [ ] Windows MSI verified in a VM before publishing.
+- [ ] `README.md` and release notes updated with any behaviour changes.

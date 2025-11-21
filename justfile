@@ -9,6 +9,10 @@ run:
 	set -euo pipefail
 	cargo run -p wakfocus-desktop
 
+# Launch the Tauri dev environment (frontend + backend hot reload)
+tauri-dev:
+	set -euo pipefail; cd apps/desktop; pnpm tauri dev
+
 # Build the release binary and create the macOS .app bundle
 bundle-macos:
 	set -euo pipefail

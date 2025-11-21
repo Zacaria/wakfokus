@@ -1,0 +1,104 @@
+import { invoke } from "@tauri-apps/api/tauri";
+import { WebviewWindow } from "@tauri-apps/api/window";
+import type {
+  AppStatePayload,
+  CalibrationContext,
+  CaptureRegion,
+  NotificationPosition,
+  PermissionState,
+  RegionCapture,
+  Theme,
+  UserConfig,
+} from "$lib/types";
+
+export function loadInitialState() {
+  return invoke<AppStatePayload>("get_initial_state");
+}
+
+export function toggleFocus() {
+  return invoke<UserConfig>("toggle_focus");
+}
+
+export function toggleNotify() {
+  return invoke<UserConfig>("toggle_notify");
+}
+
+export function toggleNotifyEnd() {
+  return invoke<UserConfig>("toggle_notify_end");
+}
+
+export function toggleSound() {
+  return invoke<UserConfig>("toggle_sound");
+}
+
+export function setNotificationPosition(position: NotificationPosition) {
+  return invoke<UserConfig>("set_notification_position", { position });
+}
+
+export function setTheme(theme: Theme) {
+  return invoke<UserConfig>("set_theme", { theme });
+}
+
+export function copySoundFile(path: string) {
+  return invoke<void>("copy_sound_file", { path });
+}
+
+export function focusWindow(handle: number) {
+  return invoke<void>("focus_window", { window: handle });
+}
+
+export function openPermissionSettings(permission: PermissionState) {
+  return invoke<void>("open_permission_settings", { permission });
+}
+
+export function setAuxVisible(visible: boolean) {
+  return invoke<void>("set_aux_window_visible", { visible });
+}
+
+export async function openCalibrationWindow() {
+  console.log("Opening calibration window");
+  const existing = WebviewWindow.getByLabel("calibration");
+  if (existing) {
+    await existing.show();
+    await existing.setFocus();
+    return existing;
+  }
+
+  const win = new WebviewWindow("calibration", {
+    url: "index.html?window=calibrate",
+    visible: true,
+    decorations: false,
+    transparent: true,
+    alwaysOnTop: true,
+    focus: true,
+    fullscreen: true,
+    skipTaskbar: true,
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    win.once("tauri://created", () => resolve());
+    win.once("tauri://error", (event) =>
+      reject((event as { payload?: unknown }).payload ?? "window error")
+    );
+  });
+
+  return win;
+}
+
+export function getCalibrationContext() {
+  return invoke<CalibrationContext>("get_calibration_context");
+}
+
+export function captureCalibrationRegion(
+  handle: number | null,
+  region: CaptureRegion
+) {
+  return invoke<RegionCapture>("capture_calibration_region", {
+    handle,
+    region,
+  });
+}
+
+export function savePassRegion(region: CaptureRegion | null) {
+  return invoke<UserConfig>("save_pass_region", { region });
+}

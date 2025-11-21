@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "package": {
+    "productName": "WakFocus",
+    "version": "0.1.0"
+  },
+  "build": {
+    "beforeDevCommand": "pnpm run dev",
+    "beforeBuildCommand": "pnpm run build",
+    "devPath": "http://localhost:1420",
+    "distDir": "../dist"
+  },
+  "tauri": {
+    "allowlist": {
+      "all": true
+    },
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';"
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "WakFocus",
+        "width": 500,
+        "height": 620,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": true,
+        "alwaysOnTop": false
+      },
+      {
+        "label": "notify",
+        "title": "WakFocus Overlay",
+        "width": 420,
+        "height": 180,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": true,
+        "alwaysOnTop": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "url": "/index.html?window=notify"
+      }
+    ],
+    "bundle": {
+      "active": true,
+      "identifier": "com.naquos.wakfocus",
+      "targets": "all",
+      "macOS": {
+        "minimumSystemVersion": "12.0"
+      }
+    }
+  }
+}
