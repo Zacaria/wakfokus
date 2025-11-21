@@ -60,3 +60,13 @@
 - Observe logs: `auto focus attempt ... previous_focus=...`.
 - Check if aux window highlights; confirm whether the frontmost window changes.
 - Collect geometry logs (needs adding per next steps) to verify click landing spot.
+
+## 2025-11-21 — iteration log
+- Tried focusing aux overlay; even with `focus: true` it was unreliable, so reverted to main-first handoff before platform focus.
+- Removed `last_focused` gating (no reliability gain), then restored it and keep it updated after successful focus to avoid redundant attempts.
+- Added pre-focus refresh: `MacPlatform::focus_window` now re-enumerates CG windows before resolving pid/geometry to avoid stale handles.
+- Added one retry on AX failure after a fresh enumeration when “AX window not found” occurs.
+- Removed synthetic click (`click_window_center`) so focus no longer moves the mouse.
+- Added title-based matching: cache window titles during enumeration; focus matching now prefers `AXWindowNumber`, then title, then geometry to disambiguate same-size windows.
+- Removed unused aux-focus helper; both manual and auto focus share the platform focus path.
+- Result: switching reliability improved; occasional AX visibility gaps remain but retries + title matching narrowed failures. Use `RUST_LOG=wakfocus_platform_mac=trace` to see `match_kind` (window_id/title/geometry) per attempt.

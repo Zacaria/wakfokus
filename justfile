@@ -46,3 +46,8 @@ bundle-macos-signed:
 		"/Applications/WakFocus.app"
 	echo "Signed app bundle at /Applications/WakFocus.app"
 	open "/Applications/WakFocus.app"
+
+# Export the current PASS template from config to a PGM file (use Preview to view).
+export-pass-template dest="/tmp/wakfocus-pass-template.pgm":
+	set -euo pipefail
+	tools/export_pass_template.sh "{{dest}}"

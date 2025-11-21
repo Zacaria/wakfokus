@@ -685,6 +685,15 @@ fn save_pass_region(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> Result<UserConfig, String> {
+    let window = select_wakfu_window(&state.platform, None)?;
+    let region_to_use = region.unwrap_or_else(|| rules::pass_region(&window.bounds));
+    let clamped_region = region_to_use.clamp(&window.bounds);
+    let pass_template = state
+        .platform
+        .capture_region(window.handle, clamped_region)
+        .ok()
+        .and_then(|frame| wakfocus_core::config::PassTemplate::from_frame(&frame));
+
     state.config.set_pass_region(region);
     state.config.set_pass_colors(pass_colors.map(|colors| {
         colors
@@ -696,6 +705,8 @@ fn save_pass_region(
             })
             .collect()
     }));
+    state.config.set_pass_template(pass_template);
+
     let snapshot = broadcast_config(&app_handle, &state.config);
     let message = if snapshot.detection.pass_region.is_some() {
         "Région PASS enregistrée."

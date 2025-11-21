@@ -1,3 +1,4 @@
+use crate::config::PassTemplate;
 use crate::platform::{CaptureRegion, FrameBuffer, Rect};
 
 #[derive(Debug, Clone, Copy)]
@@ -9,27 +10,36 @@ pub struct ColorRule {
 
 impl ColorRule {
     fn matches(&self, frame: &FrameBuffer) -> bool {
+        self.hit_count(frame) >= self.min_pixels
+    }
+
+    fn hit_count(&self, frame: &FrameBuffer) -> usize {
         let mut count = 0usize;
         let width = frame.width as usize;
         let height = frame.height as usize;
         let data = frame.as_slice();
+        if width == 0 || height == 0 || data.is_empty() {
+            return 0;
+        }
+        let stride = frame.row_stride();
 
         for y in 0..height {
+            let base_y = y * stride;
             for x in 0..width {
-                let idx = (y * width + x) * 4;
+                let idx = base_y + x * 4;
+                if idx + 2 >= data.len() {
+                    break;
+                }
                 let b = data[idx];
                 let g = data[idx + 1];
                 let r = data[idx + 2];
                 if is_color_match(r, g, b, self.color, self.tolerance) {
                     count += 1;
-                    if count >= self.min_pixels {
-                        return true;
-                    }
                 }
             }
         }
 
-        false
+        count
     }
 }
 
@@ -184,7 +194,7 @@ pub fn boutique_region(bounds: &Rect) -> CaptureRegion {
 }
 
 pub fn matches_timeline_pass(frame: &FrameBuffer) -> bool {
-    TIMELINE_PASS_RULES.iter().all(|rule| rule.matches(frame))
+    matches_timeline_pass_with_rules(frame, TIMELINE_PASS_RULES)
 }
 
 pub fn matches_timeline_pass_with_colors(frame: &FrameBuffer, colors: Option<&[[u8; 3]]>) -> bool {
@@ -197,7 +207,7 @@ pub fn matches_timeline_pass_with_colors(frame: &FrameBuffer, colors: Option<&[[
             rules[1].color = *c1;
         }
     }
-    rules.iter().all(|rule| rule.matches(frame))
+    matches_timeline_pass_with_rules(frame, &rules)
 }
 
 pub fn matches_allies(frame: &FrameBuffer) -> bool {
@@ -217,4 +227,37 @@ pub fn matches_pa_pm(frame: &FrameBuffer) -> bool {
 
 pub fn matches_boutique(frame: &FrameBuffer) -> bool {
     BOUTIQUE_RULES.iter().all(|rule| rule.matches(frame))
+}
+
+pub fn matches_pass_template(frame: &FrameBuffer, template: &PassTemplate) -> bool {
+    const MAX_DIFF: f32 = 0.22; // lower is more similar
+    match template.similarity(frame) {
+        Some(score) => score <= MAX_DIFF,
+        None => false,
+    }
+}
+
+fn matches_timeline_pass_with_rules(frame: &FrameBuffer, rules: &[ColorRule]) -> bool {
+    if rules.is_empty() {
+        return false;
+    }
+
+    let hits: Vec<usize> = rules.iter().map(|rule| rule.hit_count(frame)).collect();
+    let strict = hits
+        .iter()
+        .zip(rules.iter())
+        .all(|(count, rule)| *count >= rule.min_pixels);
+    if strict {
+        return true;
+    }
+
+    // Looser fallback: accept slightly under threshold when most pixels align with the target
+    // colors. This helps when animation artifacts partially occlude the PASS icon.
+    let area = (frame.width as usize).saturating_mul(frame.height as usize).max(1);
+    let min_area_hits = ((area as f32) * 0.01).ceil() as usize; // require at least 1% of region
+    hits[0] >= min_area_hits
+        && hits
+            .iter()
+            .zip(rules.iter())
+            .all(|(count, rule)| *count >= ((rule.min_pixels as f32) * 0.6).ceil() as usize)
 }

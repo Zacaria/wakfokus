@@ -225,12 +225,21 @@ fn process_window(
         }
     };
 
+    let template_match = config
+        .detection
+        .pass_template
+        .as_ref()
+        .map(|tpl| rules::matches_pass_template(&timeline_frame, tpl))
+        .unwrap_or(false);
+
     let pass_colors: Option<Vec<[u8; 3]>> = config
         .detection
         .pass_colors
         .as_ref()
         .map(|colors| colors.iter().map(|c| [c.r, c.g, c.b]).collect());
-    let is_pass = rules::matches_timeline_pass_with_colors(&timeline_frame, pass_colors.as_deref());
+    let color_match =
+        rules::matches_timeline_pass_with_colors(&timeline_frame, pass_colors.as_deref());
+    let is_pass = template_match || color_match;
 
     detection.timeline_pass = is_pass;
     detection.timeline_allies = false;

@@ -48,6 +48,8 @@ pub struct DetectionConfig {
     pub pass_region: Option<CaptureRegion>,
     #[serde(default)]
     pub pass_colors: Option<Vec<PassColor>>,
+    #[serde(default)]
+    pub pass_template: Option<PassTemplate>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -234,6 +236,13 @@ impl ConfigStore {
         self.update(|cfg| {
             cfg.detection.pass_colors = colors.map(normalize_colors);
             cfg.detection.pass_colors.clone()
+        });
+    }
+
+    pub fn set_pass_template(&self, template: Option<PassTemplate>) {
+        self.update(|cfg| {
+            cfg.detection.pass_template = template;
+            cfg.detection.pass_template.clone()
         });
     }
 
@@ -445,6 +454,119 @@ fn normalize_colors(colors: Vec<PassColor>) -> Vec<PassColor> {
         .collect()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PassTemplate {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+impl PassTemplate {
+    pub fn from_frame(frame: &crate::platform::FrameBuffer) -> Option<Self> {
+        const TARGET_MAX: u32 = 32;
+        const TARGET_MIN: u32 = 16;
+        if frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let target = frame
+            .width
+            .min(frame.height)
+            .min(TARGET_MAX)
+            .max(TARGET_MIN);
+        let data = downsample_grayscale(frame, target, target)?;
+        Some(Self {
+            width: target,
+            height: target,
+            data,
+        })
+    }
+
+    pub fn similarity(&self, frame: &crate::platform::FrameBuffer) -> Option<f32> {
+        if self.width == 0
+            || self.height == 0
+            || self.data.len() != (self.width as usize * self.height as usize)
+        {
+            return None;
+        }
+        let live = downsample_grayscale(frame, self.width, self.height)?;
+        if live.len() != self.data.len() || live.is_empty() {
+            return None;
+        }
+        let mut diff: u64 = 0;
+        for (a, b) in live.iter().zip(self.data.iter()) {
+            diff += (*a as i32 - *b as i32).unsigned_abs() as u64;
+        }
+        let max = 255u64.saturating_mul(live.len() as u64).max(1);
+        Some(diff as f32 / max as f32)
+    }
+}
+
+fn downsample_grayscale(
+    frame: &crate::platform::FrameBuffer,
+    target_w: u32,
+    target_h: u32,
+) -> Option<Vec<u8>> {
+    if target_w == 0 || target_h == 0 {
+        return None;
+    }
+    let src_w = frame.width as usize;
+    let src_h = frame.height as usize;
+    if src_w == 0 || src_h == 0 || frame.pixels.is_empty() {
+        return None;
+    }
+    let stride = frame.row_stride();
+    if stride == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((target_w * target_h) as usize);
+
+    for ty in 0..target_h as usize {
+        let y0 = ty * src_h / target_h as usize;
+        let y1 = ((ty + 1) * src_h / target_h as usize).max(y0 + 1);
+        for tx in 0..target_w as usize {
+            let x0 = tx * src_w / target_w as usize;
+            let x1 = ((tx + 1) * src_w / target_w as usize).max(x0 + 1);
+
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in y0..y1.min(src_h) {
+                let base_y = y * stride;
+                for x in x0..x1.min(src_w) {
+                    let idx = base_y + x * 4;
+                    if idx + 2 >= frame.pixels.len() {
+                        continue;
+                    }
+                    let b = frame.pixels[idx] as u64;
+                    let g = frame.pixels[idx + 1] as u64;
+                    let r = frame.pixels[idx + 2] as u64;
+                    sum += r + g + b;
+                    count += 1;
+                }
+            }
+            let avg = if count == 0 {
+                0
+            } else {
+                ((sum / count) / 3) as u8
+            };
+            out.push(avg);
+        }
+    }
+
+    // Stretch contrast so the template retains shape even if the box is dim.
+    if let (Some(min), Some(max)) = (out.iter().min(), out.iter().max()) {
+        if min != max {
+            let min = *min as i32;
+            let max = *max as i32;
+            for v in out.iter_mut() {
+                let scaled = ((*v as i32 - min) * 255) / (max - min);
+                *v = scaled.clamp(0, 255) as u8;
+            }
+        }
+    }
+
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -479,6 +601,11 @@ mod tests {
                     height: 40,
                 }),
                 pass_colors: Some(vec![PassColor { r: 1, g: 2, b: 3 }]),
+                pass_template: Some(PassTemplate {
+                    width: 2,
+                    height: 2,
+                    data: vec![10, 20, 30, 40],
+                }),
             },
             ..UserConfig::default()
         };
@@ -493,6 +620,10 @@ mod tests {
         assert_eq!(
             decoded.detection.pass_colors,
             original.detection.pass_colors
+        );
+        assert_eq!(
+            decoded.detection.pass_template,
+            original.detection.pass_template
         );
     }
 
@@ -526,5 +657,23 @@ mod tests {
         assert_eq!(normalized.y, 0);
         assert_eq!(normalized.width, 1);
         assert_eq!(normalized.height, 1);
+    }
+
+    #[test]
+    fn pass_template_from_frame_downsamples() {
+        let frame = crate::platform::FrameBuffer {
+            width: 2,
+            height: 2,
+            pixels: vec![
+                0, 0, 0, 255, // black
+                255, 255, 255, 255, // white
+                30, 60, 90, 255, // mixed
+                10, 20, 30, 255, // darker
+            ],
+        };
+        let template = PassTemplate::from_frame(&frame).expect("template");
+        assert!(template.width >= 16 && template.width <= 32);
+        assert_eq!(template.width, template.height);
+        assert!(!template.data.is_empty());
     }
 }

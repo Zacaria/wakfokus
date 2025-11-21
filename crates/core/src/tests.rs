@@ -19,6 +19,25 @@ fn frame_with_columns(width: u32, height: u32, colors: &[[u8; 3]]) -> FrameBuffe
     }
 }
 
+fn frame_with_stride(width: u32, height: u32, colors: &[[u8; 3]], stride_pixels: usize) -> FrameBuffer {
+    let stride_bytes = stride_pixels * 4;
+    let mut pixels = vec![0u8; stride_bytes * height as usize];
+    for (x, chunk_color) in colors.iter().enumerate() {
+        for y in 0..height as usize {
+            let idx = y * stride_bytes + x.min(stride_pixels - 1) * 4;
+            pixels[idx] = chunk_color[2];
+            pixels[idx + 1] = chunk_color[1];
+            pixels[idx + 2] = chunk_color[0];
+            pixels[idx + 3] = 255;
+        }
+    }
+    FrameBuffer {
+        width,
+        height,
+        pixels,
+    }
+}
+
 #[test]
 fn timeline_pass_rules_detect_highlight() {
     let frame = frame_with_columns(3, 60, &[[219, 177, 115], [59, 60, 48], [219, 177, 115]]);
@@ -29,6 +48,41 @@ fn timeline_pass_rules_detect_highlight() {
 fn timeline_pass_rules_respect_tolerance() {
     let frame = frame_with_columns(3, 60, &[[200, 150, 90], [65, 55, 45], [200, 150, 90]]);
     assert!(rules::matches_timeline_pass(&frame));
+}
+
+#[test]
+fn timeline_pass_rules_handle_stride_padding() {
+    let frame = frame_with_stride(3, 60, &[[219, 177, 115], [59, 60, 48], [219, 177, 115]], 6);
+    assert!(rules::matches_timeline_pass(&frame));
+}
+
+#[test]
+fn timeline_pass_rules_allow_partial_match_as_fallback() {
+    // Hits are below strict thresholds (30 < 40) but above relaxed thresholds.
+    let frame = frame_with_columns(3, 30, &[[219, 177, 115], [59, 60, 48], [0, 0, 0]]);
+    assert!(rules::matches_timeline_pass(&frame));
+}
+
+#[test]
+fn timeline_pass_rules_reject_when_insufficient_hits() {
+    // Too few pixels for either rule; should stay false even with relaxed matching.
+    let frame = frame_with_columns(2, 5, &[[219, 177, 115], [0, 0, 0]]);
+    assert!(!rules::matches_timeline_pass(&frame));
+}
+
+#[test]
+fn pass_template_matches_exact_capture() {
+    let frame = frame_with_columns(3, 3, &[[10, 20, 30], [200, 210, 220], [10, 20, 30]]);
+    let template = crate::config::PassTemplate::from_frame(&frame).expect("template");
+    assert!(rules::matches_pass_template(&frame, &template));
+}
+
+#[test]
+fn pass_template_rejects_different_capture() {
+    let frame = frame_with_columns(3, 3, &[[10, 20, 30], [200, 210, 220], [10, 20, 30]]);
+    let template = crate::config::PassTemplate::from_frame(&frame).expect("template");
+    let other = frame_with_columns(3, 3, &[[255, 255, 255], [255, 255, 255], [255, 255, 255]]);
+    assert!(!rules::matches_pass_template(&other, &template));
 }
 
 #[test]

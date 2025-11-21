@@ -37,6 +37,7 @@ export interface AuxWindowConfig {
 export interface DetectionConfig {
   pass_region?: CaptureRegion | null;
   pass_colors?: PassColor[] | null;
+  pass_template?: PassTemplate | null;
 }
 
 export interface UserConfig {
@@ -51,6 +52,12 @@ export interface UserConfig {
 }
 
 export type PassColor = [number, number, number];
+
+export interface PassTemplate {
+  width: number;
+  height: number;
+  data: number[];
+}
 
 export interface DetectionSnapshot {
   in_fight: boolean;

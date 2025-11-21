@@ -80,6 +80,17 @@ impl FrameBuffer {
     pub fn as_slice(&self) -> &[u8] {
         &self.pixels
     }
+
+    /// Returns the stride (bytes per row) if the buffer includes padding; falls back to width*4.
+    pub fn row_stride(&self) -> usize {
+        if self.height == 0 {
+            return self.width as usize * 4;
+        }
+        self.pixels
+            .len()
+            .checked_div(self.height as usize)
+            .unwrap_or(self.width as usize * 4)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
