@@ -239,9 +239,9 @@ fn process_window(
     entry.set_detection(detection.clone());
     if config.detection.pass_region.is_some() {
         let (r, g, b) = average_rgb(&timeline_frame);
-        let pass_hits_1 = count_matches(&timeline_frame, [219, 177, 115], 30);
-        let pass_hits_2 = count_matches(&timeline_frame, [59, 60, 48], 7);
-        tracing::info!(
+        let pass_hits_1 = count_matches(&timeline_frame, [219, 177, 115], 35);
+        let pass_hits_2 = count_matches(&timeline_frame, [59, 60, 48], 12);
+        tracing::debug!(
             handle = info.handle.0,
             title = %info.title,
             pass_region = ?pass_region,

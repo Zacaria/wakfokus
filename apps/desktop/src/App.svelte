@@ -156,7 +156,6 @@
   }
 
   async function openCalibrator() {
-    console.log("openCalibrator");
     try {
       await openCalibrationWindow();
       toast({ title: "Calibrateur ouvert" });

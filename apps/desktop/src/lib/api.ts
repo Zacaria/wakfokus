@@ -57,7 +57,6 @@ export function setAuxVisible(visible: boolean) {
 }
 
 export async function openCalibrationWindow() {
-  console.log("Opening calibration window");
   const existing = WebviewWindow.getByLabel("calibration");
   if (existing) {
     await existing.show();
