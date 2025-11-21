@@ -16,10 +16,8 @@ mod imp {
     use core_foundation::string::CFString;
     use core_graphics::display::{
         kCGNullWindowID, kCGWindowImageDefault, kCGWindowListOptionIncludingWindow,
-        kCGWindowListOptionOnScreenOnly, CGDisplay, CGWindowListCopyWindowInfo,
+        kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
     };
-    use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton};
-    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
     use foreign_types::ForeignType;
     use libc::pid_t;
@@ -86,6 +84,7 @@ mod imp {
         window_pids: Mutex<HashMap<u64, i32>>,
         window_origins: Mutex<HashMap<u64, (i32, i32)>>,
         window_sizes: Mutex<HashMap<u64, (i32, i32)>>,
+        window_titles: Mutex<HashMap<u64, String>>,
         inspected_pids: Mutex<HashSet<i32>>,
     }
 
@@ -95,6 +94,7 @@ mod imp {
                 window_pids: Mutex::new(HashMap::new()),
                 window_origins: Mutex::new(HashMap::new()),
                 window_sizes: Mutex::new(HashMap::new()),
+                window_titles: Mutex::new(HashMap::new()),
                 inspected_pids: Mutex::new(HashSet::new()),
             }
         }
@@ -152,9 +152,11 @@ mod imp {
             let mut pid_map = self.window_pids.lock();
             let mut origin_map = self.window_origins.lock();
             let mut size_map = self.window_sizes.lock();
+            let mut title_map = self.window_titles.lock();
             pid_map.clear();
             origin_map.clear();
             size_map.clear();
+            title_map.clear();
 
             unsafe {
                 let count = core_foundation_sys::array::CFArrayGetCount(cf_array);
@@ -199,6 +201,7 @@ mod imp {
 
                     let pid = cf_number_i64(dict_ref, &key_pid).unwrap_or_default() as i32;
                     pid_map.insert(window_id, pid);
+                    title_map.insert(window_id, title.clone());
 
                     windows.push(WindowInfo {
                         handle: WindowHandle::new(window_id),
@@ -270,11 +273,21 @@ mod imp {
         }
 
         fn focus_window(&self, handle: WindowHandle) -> Result<()> {
+            // Refresh window metadata to avoid stale PID/geometry before focusing.
+            if let Err(err) = self.enumerate_windows() {
+                tracing::warn!(handle = handle.0, %err, "window refresh failed before focus");
+            }
+
             let pid = {
                 let map = self.window_pids.lock();
                 map.get(&handle.0).copied()
             }
             .ok_or_else(|| anyhow!("unknown window handle"))?;
+
+            let expected_title = {
+                let map = self.window_titles.lock();
+                map.get(&handle.0).cloned()
+            };
 
             if !accessibility_trusted() {
                 return Err(anyhow!(
@@ -288,10 +301,24 @@ mod imp {
 
             let geometry = self.window_geometry(handle);
 
-            focus_via_accessibility(pid, handle.0, geometry).map_err(|err| {
+            let focus_result =
+                focus_via_accessibility(pid, handle.0, geometry, expected_title.as_deref());
+            if let Err(err) = focus_result {
                 tracing::warn!(handle = handle.0, %err, "AX focus failed after activation");
-                err
-            })?;
+                // Retry once after a fresh enumeration to handle transient AXWindow exposure.
+                let _ = self.enumerate_windows();
+                let geometry_retry = self.window_geometry(handle);
+                let expected_title_retry = {
+                    let map = self.window_titles.lock();
+                    map.get(&handle.0).cloned()
+                };
+                focus_via_accessibility(
+                    pid,
+                    handle.0,
+                    geometry_retry,
+                    expected_title_retry.as_deref(),
+                )?;
+            }
 
             unsafe {
                 let app = NSRunningApplication::runningApplicationWithProcessIdentifier(
@@ -492,6 +519,7 @@ mod imp {
         pid: i32,
         window_id: u64,
         geometry: Option<WindowGeometry>,
+        expected_title: Option<&str>,
     ) -> Result<()> {
         unsafe {
             let app = AXUIElementCreateApplication(pid);
@@ -508,11 +536,8 @@ mod imp {
                 let raise_action = CFString::from_static_string("AXRaise");
                 let position_attr = CFString::from_static_string("AXPosition");
                 let size_attr = CFString::from_static_string("AXSize");
+                let title_attr = CFString::from_static_string("AXTitle");
                 let bool_true = CFBoolean::true_value();
-
-                if let Some(geometry) = geometry.as_ref() {
-                    click_window_center(geometry);
-                }
 
                 let windows_attr = CFString::from_static_string("AXWindows");
                 if let Some(array) = ax_window_array(app, &windows_attr, "AXWindows")? {
@@ -522,6 +547,7 @@ mod imp {
                         "AXWindows",
                         window_id,
                         geometry.as_ref(),
+                        expected_title,
                         &window_number_attr,
                         &focused_attr,
                         &main_attr,
@@ -530,6 +556,7 @@ mod imp {
                         &raise_action,
                         &position_attr,
                         &size_attr,
+                        &title_attr,
                         &bool_true,
                     )? {
                         return Ok(());
@@ -544,6 +571,7 @@ mod imp {
                         "AXAllWindows",
                         window_id,
                         geometry.as_ref(),
+                        expected_title,
                         &window_number_attr,
                         &focused_attr,
                         &main_attr,
@@ -552,6 +580,7 @@ mod imp {
                         &raise_action,
                         &position_attr,
                         &size_attr,
+                        &title_attr,
                         &bool_true,
                     )? {
                         return Ok(());
@@ -562,6 +591,7 @@ mod imp {
                     app,
                     window_id,
                     geometry.as_ref(),
+                    expected_title,
                     &window_number_attr,
                     &focused_attr,
                     &main_attr,
@@ -570,6 +600,7 @@ mod imp {
                     &raise_action,
                     &position_attr,
                     &size_attr,
+                    &title_attr,
                     &bool_true,
                 )? {
                     return Ok(());
@@ -585,35 +616,6 @@ mod imp {
 
             CFRelease(app as CFTypeRef);
             result
-        }
-    }
-
-    fn click_window_center(geometry: &WindowGeometry) {
-        let center_x = geometry.origin_x + (geometry.width / 2);
-        let center_y = geometry.origin_y + (geometry.height / 2);
-
-        // Convert from top-left origin (AX) to Quartz absolute coordinates (bottom-left origin).
-        let screen_height = CGDisplay::main().bounds().size.height as i32;
-        let point = CGPoint::new(center_x as f64, (screen_height - center_y).max(0) as f64);
-        if let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) {
-            if let Ok(event) = CGEvent::new_mouse_event(
-                source.clone(),
-                CGEventType::LeftMouseDown,
-                point,
-                CGMouseButton::Left,
-            ) {
-                let _ = event.post(CGEventTapLocation::Session);
-                let _ = event.post(CGEventTapLocation::HID);
-            }
-            if let Ok(event) = CGEvent::new_mouse_event(
-                source,
-                CGEventType::LeftMouseUp,
-                point,
-                CGMouseButton::Left,
-            ) {
-                let _ = event.post(CGEventTapLocation::Session);
-                let _ = event.post(CGEventTapLocation::HID);
-            }
         }
     }
 
@@ -637,6 +639,7 @@ mod imp {
         app: AXUIElementRef,
         window_id: u64,
         geometry: Option<&WindowGeometry>,
+        expected_title: Option<&str>,
         window_number_attr: &CFString,
         focused_attr: &CFString,
         main_attr: &CFString,
@@ -645,6 +648,7 @@ mod imp {
         raise_action: &CFString,
         position_attr: &CFString,
         size_attr: &CFString,
+        title_attr: &CFString,
         bool_true: &CFBoolean,
     ) -> Result<bool> {
         unsafe {
@@ -663,6 +667,7 @@ mod imp {
                         "System.AXWindows",
                         window_id,
                         geometry,
+                        expected_title,
                         window_number_attr,
                         focused_attr,
                         main_attr,
@@ -671,6 +676,7 @@ mod imp {
                         raise_action,
                         position_attr,
                         size_attr,
+                        title_attr,
                         bool_true,
                     )? {
                         return Ok(true);
@@ -685,6 +691,7 @@ mod imp {
                         "System.AXAllWindows",
                         window_id,
                         geometry,
+                        expected_title,
                         window_number_attr,
                         focused_attr,
                         main_attr,
@@ -693,6 +700,7 @@ mod imp {
                         raise_action,
                         position_attr,
                         size_attr,
+                        title_attr,
                         bool_true,
                     )? {
                         return Ok(true);
@@ -713,6 +721,7 @@ mod imp {
         source: &str,
         window_id: u64,
         geometry: Option<&WindowGeometry>,
+        expected_title: Option<&str>,
         window_number_attr: &CFString,
         focused_attr: &CFString,
         main_attr: &CFString,
@@ -721,6 +730,7 @@ mod imp {
         raise_action: &CFString,
         position_attr: &CFString,
         size_attr: &CFString,
+        title_attr: &CFString,
         bool_true: &CFBoolean,
     ) -> Result<bool> {
         if array.len() == 0 {
@@ -750,6 +760,8 @@ mod imp {
                 geometry,
                 position_attr,
                 size_attr,
+                expected_title,
+                title_attr,
             )? {
                 Some(kind) => kind,
                 None => {
@@ -766,6 +778,7 @@ mod imp {
             let match_kind = match match_source {
                 MatchSource::WindowId => "window_id",
                 MatchSource::Geometry => "geometry",
+                MatchSource::Title => "title",
             };
             tracing::trace!(
                 handle = window_id,
@@ -891,6 +904,7 @@ mod imp {
     enum MatchSource {
         WindowId,
         Geometry,
+        Title,
     }
 
     fn window_matches(
@@ -900,10 +914,20 @@ mod imp {
         geometry: Option<&WindowGeometry>,
         position_attr: &CFString,
         size_attr: &CFString,
+        expected_title: Option<&str>,
+        title_attr: &CFString,
     ) -> Result<Option<MatchSource>> {
         if let Some(number) = ax_window_number(ax_window, attr)? {
             if number == target {
                 return Ok(Some(MatchSource::WindowId));
+            }
+        }
+
+        if let (Some(expected), Some(actual)) =
+            (expected_title, ax_window_title(ax_window, title_attr)?)
+        {
+            if actual == expected {
+                return Ok(Some(MatchSource::Title));
             }
         }
 
@@ -946,6 +970,13 @@ mod imp {
             (Some(pos), Some(sz)) => Ok(Some(WindowGeometry::from_ax(pos, sz))),
             _ => Ok(None),
         }
+    }
+
+    fn ax_window_title(
+        ax_window: AXUIElementRef,
+        title_attr: &CFString,
+    ) -> Result<Option<String>> {
+        ax_string_attr(ax_window, title_attr, "AXTitle")
     }
 
     fn ax_point(
