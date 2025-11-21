@@ -660,19 +660,16 @@ fn save_pass_region(
     app_handle: AppHandle,
 ) -> Result<UserConfig, String> {
     state.config.set_pass_region(region);
-    state.config.set_pass_colors(
-        pass_colors
-            .map(|colors| {
-                colors
-                    .into_iter()
-                    .map(|c| wakfocus_core::config::PassColor {
-                        r: c[0],
-                        g: c[1],
-                        b: c[2],
-                    })
-                    .collect()
-            }),
-    );
+    state.config.set_pass_colors(pass_colors.map(|colors| {
+        colors
+            .into_iter()
+            .map(|c| wakfocus_core::config::PassColor {
+                r: c[0],
+                g: c[1],
+                b: c[2],
+            })
+            .collect()
+    }));
     let snapshot = broadcast_config(&app_handle, &state.config);
     let message = if snapshot.detection.pass_region.is_some() {
         "Région PASS enregistrée."
@@ -765,11 +762,12 @@ fn focus_window(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    focus_auxiliary_window(&app_handle);
     state
         .platform
         .focus_window(WindowHandle(handle))
-        .map_err(|err| format!("{err}"))
+        .map_err(|err| format!("{err}"))?;
+    focus_auxiliary_window(&app_handle);
+    Ok(())
 }
 
 #[tauri::command]

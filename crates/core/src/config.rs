@@ -490,7 +490,10 @@ mod tests {
             decoded.detection.pass_region,
             original.detection.pass_region
         );
-        assert_eq!(decoded.detection.pass_colors, original.detection.pass_colors);
+        assert_eq!(
+            decoded.detection.pass_colors,
+            original.detection.pass_colors
+        );
     }
 
     #[test]

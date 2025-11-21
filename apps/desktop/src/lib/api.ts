@@ -45,7 +45,7 @@ export function copySoundFile(path: string) {
 }
 
 export function focusWindow(handle: number) {
-  return invoke<void>("focus_window", { window: handle });
+  return invoke<void>("focus_window", { handle });
 }
 
 export function openPermissionSettings(permission: PermissionState) {

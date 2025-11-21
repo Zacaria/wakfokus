@@ -230,8 +230,7 @@ fn process_window(
         .pass_colors
         .as_ref()
         .map(|colors| colors.iter().map(|c| [c.r, c.g, c.b]).collect());
-    let is_pass =
-        rules::matches_timeline_pass_with_colors(&timeline_frame, pass_colors.as_deref());
+    let is_pass = rules::matches_timeline_pass_with_colors(&timeline_frame, pass_colors.as_deref());
 
     detection.timeline_pass = is_pass;
     detection.timeline_allies = false;
