@@ -8,3 +8,4 @@ anyhow = { workspace = true }
 parking_lot = { workspace = true }
 rodio = { workspace = true }
 wakfocus-core = { path = "../core" }
+tracing = { workspace = true }

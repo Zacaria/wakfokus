@@ -40,7 +40,7 @@
         "transparent": true,
         "visible": true,
         "alwaysOnTop": true,
-        "focus": false,
+        "focus": true,
         "skipTaskbar": true,
         "url": "/index.html?window=notify"
       }

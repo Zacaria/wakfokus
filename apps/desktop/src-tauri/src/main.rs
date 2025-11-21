@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use chrono::Utc;
+use parking_lot::RwLock;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, PhysicalPosition, State, WindowEvent};
 use tokio::sync::broadcast;
@@ -41,6 +42,7 @@ struct AppState {
     platform: SharedPlatform,
     audio: AudioController,
     aux_visible: Arc<AtomicBool>,
+    last_focused: Arc<RwLock<Option<WindowHandle>>>,
 }
 
 #[derive(Clone)]
@@ -190,6 +192,7 @@ fn main() {
     let audio = AudioController::spawn(config.paths().clone());
 
     let aux_visible = Arc::new(AtomicBool::new(initial_aux_visible));
+    let last_focused = Arc::new(RwLock::new(None));
     let config_for_window_events = Arc::clone(&config);
 
     tauri::Builder::default()
@@ -199,6 +202,7 @@ fn main() {
             platform: Arc::clone(&platform),
             audio: audio.clone(),
             aux_visible: Arc::clone(&aux_visible),
+            last_focused: Arc::clone(&last_focused),
         })
         .on_window_event(move |event| {
             if event.window().label() == "notify" {
@@ -245,7 +249,7 @@ fn start_runtime_tasks(handle: AppHandle) {
     let runtime_snapshots = Arc::clone(&state.runtime);
     let config = Arc::clone(&state.config);
     let platform = Arc::clone(&state.platform);
-    let audio = state.audio.clone();
+    let last_focused = Arc::clone(&state.last_focused);
 
     let turn_handle = handle.clone();
     tauri::async_runtime::spawn(async move {
@@ -255,7 +259,13 @@ fn start_runtime_tasks(handle: AppHandle) {
                 Ok(event) => {
                     let payload = serialize_turn_event(&event);
                     let _ = turn_handle.emit_all("turn_event", &payload);
-                    process_turn_event(&turn_handle, &config, &platform, &audio, &event);
+                    process_turn_event(
+                        &turn_handle,
+                        &config,
+                        &platform,
+                        &last_focused,
+                        &event,
+                    );
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -288,7 +298,7 @@ fn process_turn_event(
     handle: &AppHandle,
     config: &Arc<ConfigStore>,
     platform: &SharedPlatform,
-    audio: &AudioController,
+    last_focused: &Arc<RwLock<Option<WindowHandle>>>,
     event: &TurnEvent,
 ) {
     let snapshot = config.snapshot();
@@ -299,32 +309,41 @@ fn process_turn_event(
             timestamp: _,
         } => {
             if snapshot.focus_application {
-                focus_auxiliary_window(handle);
-                if let Err(err) = platform.focus_window(window.handle) {
-                    tracing::warn!(%err, "auto focus failed");
-                    emit_status(
-                        handle,
-                        &format!("Impossible de focus la fenêtre: {err}"),
-                        "error",
+                let previous = {
+                    let guard = last_focused.read();
+                    *guard
+                };
+                let needs_switch = previous.is_none() || previous != Some(window.handle);
+
+                if needs_switch {
+                    tracing::debug!(
+                        handle = window.handle.0,
+                        title = %window.title,
+                        previous_focus = ?previous.as_ref().map(|h| h.0),
+                        "auto focus attempt for player turn (focus main then target window)"
+                    );
+                    focus_main_window(handle);
+                    match platform.focus_window(window.handle) {
+                        Ok(_) => {
+                            let mut guard = last_focused.write();
+                            *guard = Some(window.handle);
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, "auto focus failed");
+                            emit_status(
+                                handle,
+                                &format!("Impossible de focus la fenêtre: {err}"),
+                                "error",
+                            );
+                        }
+                    }
+                } else {
+                    tracing::debug!(
+                        handle = window.handle.0,
+                        title = %window.title,
+                        "auto focus skipped (already focused)"
                     );
                 }
-            }
-            if snapshot.enable_song {
-                audio.play();
-            }
-            if snapshot.notify_user {
-                emit_overlay_notification(
-                    handle,
-                    NotificationPayload {
-                        message: format!("C'est au tour de {character_name}"),
-                        event_type: "player_turn",
-                        character_name: Some(character_name.clone()),
-                        window_handle: Some(window.handle.0),
-                        position: snapshot.notification_position,
-                        duration_ms: 5_000,
-                    },
-                    &snapshot,
-                );
             }
         }
         TurnEvent::EndTurn {
@@ -419,7 +438,7 @@ fn emit_overlay_notification(
     config: &UserConfig,
 ) {
     apply_overlay_position(handle, config);
-    let _ = handle.emit_to("notify", "overlay.show", &payload);
+    let _ = handle.emit_to("notify", "overlay_show", &payload);
 }
 
 fn emit_status(handle: &AppHandle, message: &str, severity: &'static str) {
@@ -603,6 +622,13 @@ fn focus_auxiliary_window(app: &AppHandle) {
     }
 }
 
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 fn serialize_runtime(snapshot: RuntimeSnapshot) -> FrontendRuntimeSnapshot {
     FrontendRuntimeSnapshot {
         permission: snapshot.permission,
@@ -762,12 +788,16 @@ fn focus_window(
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    state
+    let result = state
         .platform
         .focus_window(WindowHandle(handle))
-        .map_err(|err| format!("{err}"))?;
+        .map_err(|err| format!("{err}"));
+    if result.is_ok() {
+        let mut guard = state.last_focused.write();
+        *guard = Some(WindowHandle(handle));
+    }
     focus_auxiliary_window(&app_handle);
-    Ok(())
+    result
 }
 
 #[tauri::command]

@@ -178,7 +178,7 @@ fn process_window(
 ) -> Result<()> {
     let bounds = &info.bounds;
 
-    let previous_pass = entry.detection.timeline_pass;
+    // let previous_pass = entry.detection.timeline_pass;
     let boutique_region = rules::boutique_region(bounds).clamp(bounds);
     let boutique_frame = platform.capture_region(info.handle, boutique_region);
     let pa_pm_region = rules::pa_pm_region(bounds).clamp(bounds);
@@ -236,25 +236,25 @@ fn process_window(
     detection.timeline_allies = false;
     detection.timeline_opponents = false;
     entry.set_detection(detection.clone());
-    if config.detection.pass_region.is_some() {
-        let (r, g, b) = average_rgb(&timeline_frame);
-        let pass_hits_1 = count_matches(&timeline_frame, [219, 177, 115], 35);
-        let pass_hits_2 = count_matches(&timeline_frame, [59, 60, 48], 12);
-        tracing::debug!(
-            handle = info.handle.0,
-            title = %info.title,
-            pass_region = ?pass_region,
-            pass_prev = previous_pass,
-            pass_now = is_pass,
-            in_fight,
-            avg_r = r,
-            avg_g = g,
-            avg_b = b,
-            pass_hits_1 = pass_hits_1,
-            pass_hits_2 = pass_hits_2,
-            "pass detection sample"
-        );
-    }
+    // if config.detection.pass_region.is_some() {
+    //     let (r, g, b) = average_rgb(&timeline_frame);
+    //     let pass_hits_1 = count_matches(&timeline_frame, [219, 177, 115], 35);
+    //     let pass_hits_2 = count_matches(&timeline_frame, [59, 60, 48], 12);
+    //     // tracing::debug!(
+    //     //     handle = info.handle.0,
+    //     //     title = %info.title,
+    //     //     pass_region = ?pass_region,
+    //     //     pass_prev = previous_pass,
+    //     //     pass_now = is_pass,
+    //     //     in_fight,
+    //     //     avg_r = r,
+    //     //     avg_g = g,
+    //     //     avg_b = b,
+    //     //     pass_hits_1 = pass_hits_1,
+    //     //     pass_hits_2 = pass_hits_2,
+    //     //     "pass detection sample"
+    //     // );
+    // }
 
     let allow_turn_detection = in_fight || config.detection.pass_region.is_some();
 

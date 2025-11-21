@@ -16,8 +16,10 @@ mod imp {
     use core_foundation::string::CFString;
     use core_graphics::display::{
         kCGNullWindowID, kCGWindowImageDefault, kCGWindowListOptionIncludingWindow,
-        kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
+        kCGWindowListOptionOnScreenOnly, CGDisplay, CGWindowListCopyWindowInfo,
     };
+    use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
     use foreign_types::ForeignType;
     use libc::pid_t;
@@ -286,13 +288,10 @@ mod imp {
 
             let geometry = self.window_geometry(handle);
 
-            if let Err(err) = focus_via_accessibility(pid, handle.0, geometry) {
-                tracing::warn!(
-                    handle = handle.0,
-                    %err,
-                    "AX focus failed after activation"
-                );
-            }
+            focus_via_accessibility(pid, handle.0, geometry).map_err(|err| {
+                tracing::warn!(handle = handle.0, %err, "AX focus failed after activation");
+                err
+            })?;
 
             unsafe {
                 let app = NSRunningApplication::runningApplicationWithProcessIdentifier(
@@ -511,6 +510,10 @@ mod imp {
                 let size_attr = CFString::from_static_string("AXSize");
                 let bool_true = CFBoolean::true_value();
 
+                if let Some(geometry) = geometry.as_ref() {
+                    click_window_center(geometry);
+                }
+
                 let windows_attr = CFString::from_static_string("AXWindows");
                 if let Some(array) = ax_window_array(app, &windows_attr, "AXWindows")? {
                     if focus_from_window_array(
@@ -582,6 +585,35 @@ mod imp {
 
             CFRelease(app as CFTypeRef);
             result
+        }
+    }
+
+    fn click_window_center(geometry: &WindowGeometry) {
+        let center_x = geometry.origin_x + (geometry.width / 2);
+        let center_y = geometry.origin_y + (geometry.height / 2);
+
+        // Convert from top-left origin (AX) to Quartz absolute coordinates (bottom-left origin).
+        let screen_height = CGDisplay::main().bounds().size.height as i32;
+        let point = CGPoint::new(center_x as f64, (screen_height - center_y).max(0) as f64);
+        if let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) {
+            if let Ok(event) = CGEvent::new_mouse_event(
+                source.clone(),
+                CGEventType::LeftMouseDown,
+                point,
+                CGMouseButton::Left,
+            ) {
+                let _ = event.post(CGEventTapLocation::Session);
+                let _ = event.post(CGEventTapLocation::HID);
+            }
+            if let Ok(event) = CGEvent::new_mouse_event(
+                source,
+                CGEventType::LeftMouseUp,
+                point,
+                CGMouseButton::Left,
+            ) {
+                let _ = event.post(CGEventTapLocation::Session);
+                let _ = event.post(CGEventTapLocation::HID);
+            }
         }
     }
 
