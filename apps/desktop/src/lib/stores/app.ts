@@ -28,7 +28,9 @@ export async function initAppState() {
   config.set(initial.config);
   runtime.set(initial.runtime);
   logs.set(initial.logs);
-  auxVisible.set(initial.aux_visible ?? true);
+  const auxIsVisible =
+    initial.config?.aux_window?.visible ?? initial.aux_visible ?? true;
+  auxVisible.set(auxIsVisible);
   ready.set(true);
   initialized = true;
 
@@ -42,6 +44,9 @@ export async function initAppState() {
   unlisten.push(
     await listen<UserConfig>('config_updated', (event) => {
       config.set(event.payload);
+      if (event.payload.aux_window?.visible !== undefined) {
+        auxVisible.set(event.payload.aux_window.visible);
+      }
     })
   );
 

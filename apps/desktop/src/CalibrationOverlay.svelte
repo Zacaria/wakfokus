@@ -23,6 +23,7 @@ import { appWindow } from '@tauri-apps/api/window';
   let loading = true;
   let capturePending = false;
   let queuedRegion: CaptureRegion | null = null;
+  let lastCapture: RegionCapture | null = null;
   let saving = false;
   let errorMessage = '';
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -128,6 +129,7 @@ import { appWindow } from '@tauri-apps/api/window';
     capturePending = true;
     try {
       const capture = await captureCalibrationRegion(context.window.handle, target);
+      lastCapture = capture;
       previewUrl = buildPreviewUrl(capture);
     } catch (err) {
       toast({ title: `Impossible de capturer la zone: ${String(err)}`, variant: 'error' });
@@ -230,6 +232,23 @@ import { appWindow } from '@tauri-apps/api/window';
     return `x:${value.x}, y:${value.y}, w:${value.width}, h:${value.height}`;
   }
 
+  function extractTopColors(capture: RegionCapture | null): [number, number, number][] {
+    if (!capture || capture.rgba.length === 0) return [];
+    const counts = new Map<string, number>();
+    const data = capture.rgba;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+      if (a === 0) continue;
+      const key = `${r},${g},${b}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    return sorted.slice(0, 2).map(([key]) => key.split(',').map((v) => Number(v)) as [number, number, number]);
+  }
+
   function inputNumber(event: Event): number {
     const target = event.target as HTMLInputElement;
     return Number(target.value);
@@ -250,7 +269,8 @@ import { appWindow } from '@tauri-apps/api/window';
     if (!region) return;
     saving = true;
     try {
-      await savePassRegion(region);
+      const colors = extractTopColors(lastCapture);
+      await savePassRegion(region, colors.length ? colors : null);
       toast({ title: 'Région PASS sauvegardée', description: formatRegion(region) });
     } catch (err) {
       toast({ title: `Sauvegarde impossible: ${String(err)}`, variant: 'error' });
@@ -262,7 +282,7 @@ import { appWindow } from '@tauri-apps/api/window';
   async function handleReset() {
     saving = true;
     try {
-      await savePassRegion(null);
+      await savePassRegion(null, null);
       await loadContext();
       toast({ title: 'Région PASS réinitialisée' });
     } catch (err) {

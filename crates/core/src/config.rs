@@ -22,6 +22,8 @@ pub struct UserConfig {
     pub notification_position: NotificationPosition,
     pub theme: Theme,
     #[serde(default)]
+    pub aux_window: AuxWindowConfig,
+    #[serde(default)]
     pub detection: DetectionConfig,
 }
 
@@ -34,6 +36,7 @@ impl Default for UserConfig {
             enable_song: false,
             notification_position: NotificationPosition::BottomRight,
             theme: Theme::Dark,
+            aux_window: AuxWindowConfig::default(),
             detection: DetectionConfig::default(),
         }
     }
@@ -43,6 +46,37 @@ impl Default for UserConfig {
 pub struct DetectionConfig {
     #[serde(default)]
     pub pass_region: Option<CaptureRegion>,
+    #[serde(default)]
+    pub pass_colors: Option<Vec<PassColor>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PassColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuxWindowConfig {
+    pub visible: bool,
+    #[serde(default)]
+    pub position: Option<WindowPosition>,
+}
+
+impl Default for AuxWindowConfig {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            position: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -160,6 +194,7 @@ impl ConfigStore {
     pub fn set_notification_position(&self, position: NotificationPosition) {
         self.update(|cfg| {
             cfg.notification_position = position;
+            cfg.aux_window.position = None;
             cfg.notification_position
         });
     }
@@ -171,10 +206,34 @@ impl ConfigStore {
         });
     }
 
+    pub fn set_aux_window_visible(&self, visible: bool) -> bool {
+        self.update(|cfg| {
+            cfg.aux_window.visible = visible;
+            cfg.aux_window.visible
+        })
+    }
+
+    pub fn set_aux_window_position(
+        &self,
+        position: Option<WindowPosition>,
+    ) -> Option<WindowPosition> {
+        self.update(|cfg| {
+            cfg.aux_window.position = position;
+            cfg.aux_window.position
+        })
+    }
+
     pub fn set_pass_region(&self, region: Option<CaptureRegion>) {
         self.update(|cfg| {
             cfg.detection.pass_region = region.map(normalize_region);
             cfg.detection.pass_region
+        });
+    }
+
+    pub fn set_pass_colors(&self, colors: Option<Vec<PassColor>>) {
+        self.update(|cfg| {
+            cfg.detection.pass_colors = colors.map(normalize_colors);
+            cfg.detection.pass_colors.clone()
         });
     }
 
@@ -375,6 +434,17 @@ fn normalize_region(region: CaptureRegion) -> CaptureRegion {
     }
 }
 
+fn normalize_colors(colors: Vec<PassColor>) -> Vec<PassColor> {
+    colors
+        .into_iter()
+        .map(|c| PassColor {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -394,6 +464,8 @@ mod tests {
 
         let config: UserConfig = serde_json::from_value(raw).unwrap();
         assert!(config.detection.pass_region.is_none());
+        assert!(config.aux_window.visible);
+        assert!(config.aux_window.position.is_none());
     }
 
     #[test]
@@ -406,6 +478,7 @@ mod tests {
                     width: 30,
                     height: 40,
                 }),
+                pass_colors: Some(vec![PassColor { r: 1, g: 2, b: 3 }]),
             },
             ..UserConfig::default()
         };
@@ -417,6 +490,24 @@ mod tests {
             decoded.detection.pass_region,
             original.detection.pass_region
         );
+        assert_eq!(decoded.detection.pass_colors, original.detection.pass_colors);
+    }
+
+    #[test]
+    fn aux_window_position_round_trips() {
+        let original = UserConfig {
+            aux_window: AuxWindowConfig {
+                visible: false,
+                position: Some(WindowPosition { x: 120, y: -80 }),
+            },
+            ..UserConfig::default()
+        };
+
+        let encoded = serde_json::to_string(&original).unwrap();
+        let decoded: UserConfig = serde_json::from_str(&encoded).unwrap();
+
+        assert!(!decoded.aux_window.visible);
+        assert_eq!(decoded.aux_window.position, original.aux_window.position);
     }
 
     #[test]

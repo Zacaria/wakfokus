@@ -11,5 +11,5 @@
 - [x] 3.2 Provide export/log of chosen region values so users can copy/share.
 
 ## 4. Validation
-- [ ] 4.1 Manual run-through: open calibrator, move/resize box, verify preview matches target, save, restart app and confirm region persists.
+- [x] 4.1 Manual run-through: open calibrator, move/resize box, verify preview matches target, save, restart app and confirm region persists.
 - [x] 4.2 Include minimal tests for config load/save of custom region.

@@ -5,6 +5,7 @@ import type {
   CalibrationContext,
   CaptureRegion,
   NotificationPosition,
+  PassColor,
   PermissionState,
   RegionCapture,
   Theme,
@@ -101,6 +102,9 @@ export function captureCalibrationRegion(
   });
 }
 
-export function savePassRegion(region: CaptureRegion | null) {
-  return invoke<UserConfig>("save_pass_region", { region });
+export function savePassRegion(
+  region: CaptureRegion | null,
+  passColors?: PassColor[] | null
+) {
+  return invoke<UserConfig>("save_pass_region", { region, passColors });
 }

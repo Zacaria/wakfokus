@@ -10,11 +10,13 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::Utc;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, PhysicalPosition, State, WindowEvent};
 use tokio::sync::broadcast;
 
 use wakfocus_audio::AudioEngine;
-use wakfocus_core::config::{ConfigPaths, ConfigStore, NotificationPosition, Theme, UserConfig};
+use wakfocus_core::config::{
+    ConfigPaths, ConfigStore, NotificationPosition, Theme, UserConfig, WindowPosition,
+};
 use wakfocus_core::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
 use wakfocus_core::platform::{
     CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
@@ -180,13 +182,15 @@ fn main() {
 
     let platform: SharedPlatform = Arc::new(PlatformImpl::new());
     let config = Arc::new(ConfigStore::load().expect("Failed to load config"));
+    let initial_aux_visible = config.snapshot().aux_window.visible;
     let runtime = Arc::new(FocusRuntime::spawn(
         Arc::clone(&platform),
         Arc::clone(&config),
     ));
     let audio = AudioController::spawn(config.paths().clone());
 
-    let aux_visible = Arc::new(AtomicBool::new(true));
+    let aux_visible = Arc::new(AtomicBool::new(initial_aux_visible));
+    let config_for_window_events = Arc::clone(&config);
 
     tauri::Builder::default()
         .manage(AppState {
@@ -196,10 +200,23 @@ fn main() {
             audio: audio.clone(),
             aux_visible: Arc::clone(&aux_visible),
         })
+        .on_window_event(move |event| {
+            if event.window().label() == "notify" {
+                if let WindowEvent::Moved(position) = event.event() {
+                    config_for_window_events.set_aux_window_position(Some(WindowPosition {
+                        x: position.x,
+                        y: position.y,
+                    }));
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle();
             start_runtime_tasks(handle.clone());
-            apply_overlay_position(&handle, config.snapshot().notification_position);
+            let state = handle.state::<AppState>();
+            let snapshot = state.config.snapshot();
+            apply_overlay_position(&handle, &snapshot);
+            sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -306,6 +323,7 @@ fn process_turn_event(
                         position: snapshot.notification_position,
                         duration_ms: 5_000,
                     },
+                    &snapshot,
                 );
             }
         }
@@ -325,6 +343,7 @@ fn process_turn_event(
                         position: snapshot.notification_position,
                         duration_ms: 5_000,
                     },
+                    &snapshot,
                 );
             }
         }
@@ -394,8 +413,12 @@ fn serialize_turn_event(event: &TurnEvent) -> TurnEventPayload {
     }
 }
 
-fn emit_overlay_notification(handle: &AppHandle, payload: NotificationPayload) {
-    apply_overlay_position(handle, payload.position);
+fn emit_overlay_notification(
+    handle: &AppHandle,
+    payload: NotificationPayload,
+    config: &UserConfig,
+) {
+    apply_overlay_position(handle, config);
     let _ = handle.emit_to("notify", "overlay.show", &payload);
 }
 
@@ -409,19 +432,26 @@ fn emit_status(handle: &AppHandle, message: &str, severity: &'static str) {
     );
 }
 
-fn apply_overlay_position(app: &AppHandle, position: NotificationPosition) {
+fn apply_overlay_position(app: &AppHandle, config: &UserConfig) {
     if let Some(window) = app.get_window("notify") {
+        if let Some(position) = config.aux_window.position {
+            let _ = window.set_position(tauri::Position::Physical(PhysicalPosition {
+                x: position.x,
+                y: position.y,
+            }));
+            return;
+        }
+
         if let (Ok(size), Ok(Some(monitor))) = (window.outer_size(), window.current_monitor()) {
             let monitor_size = monitor.size();
             let (x, y) = compute_overlay_position(
-                position,
+                config.notification_position,
                 monitor_size.width as i32,
                 monitor_size.height as i32,
                 size.width as i32,
                 size.height as i32,
             );
-            let _ =
-                window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+            let _ = window.set_position(tauri::Position::Physical(PhysicalPosition { x, y }));
         }
     }
 }
@@ -551,6 +581,17 @@ fn broadcast_config(app: &AppHandle, config: &Arc<ConfigStore>) -> UserConfig {
     snapshot
 }
 
+fn sync_aux_window_visibility(app: &AppHandle, visible: bool, aux_visible: &Arc<AtomicBool>) {
+    aux_visible.store(visible, Ordering::SeqCst);
+    if let Some(window) = app.get_window("notify") {
+        if visible {
+            let _ = window.show();
+        } else {
+            let _ = window.hide();
+        }
+    }
+}
+
 fn focus_auxiliary_window(app: &AppHandle) {
     let state = app.state::<AppState>();
     if !state.aux_visible.load(Ordering::SeqCst) {
@@ -614,10 +655,24 @@ fn capture_calibration_region(
 #[tauri::command]
 fn save_pass_region(
     region: Option<CaptureRegion>,
+    pass_colors: Option<Vec<[u8; 3]>>,
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> Result<UserConfig, String> {
     state.config.set_pass_region(region);
+    state.config.set_pass_colors(
+        pass_colors
+            .map(|colors| {
+                colors
+                    .into_iter()
+                    .map(|c| wakfocus_core::config::PassColor {
+                        r: c[0],
+                        g: c[1],
+                        b: c[2],
+                    })
+                    .collect()
+            }),
+    );
     let snapshot = broadcast_config(&app_handle, &state.config);
     let message = if snapshot.detection.pass_region.is_some() {
         "Région PASS enregistrée."
@@ -630,14 +685,13 @@ fn save_pass_region(
 
 #[tauri::command]
 fn get_initial_state(state: State<'_, AppState>, app_handle: AppHandle) -> InitialState {
-    let aux_visible = app_handle
-        .get_window("notify")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(true);
-    state.aux_visible.store(aux_visible, Ordering::SeqCst);
+    let snapshot = state.config.snapshot();
+    let aux_visible = snapshot.aux_window.visible;
+    sync_aux_window_visibility(&app_handle, aux_visible, &state.aux_visible);
+    apply_overlay_position(&app_handle, &snapshot);
 
     InitialState {
-        config: state.config.snapshot(),
+        config: snapshot,
         runtime: serialize_runtime(state.runtime.snapshot()),
         logs: telemetry::read_recent(200),
         aux_visible,
@@ -675,8 +729,9 @@ fn set_notification_position(
     app_handle: AppHandle,
 ) -> UserConfig {
     state.config.set_notification_position(position);
-    apply_overlay_position(&app_handle, position);
-    broadcast_config(&app_handle, &state.config)
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    apply_overlay_position(&app_handle, &snapshot);
+    snapshot
 }
 
 #[tauri::command]
@@ -691,16 +746,17 @@ fn set_aux_window_visible(
     app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    state.aux_visible.store(visible, Ordering::SeqCst);
-    if let Some(window) = app_handle.get_window("notify") {
-        if visible {
-            let _ = window.show();
-        } else {
-            let _ = window.hide();
-        }
-        return Ok(());
+    state.config.set_aux_window_visible(visible);
+    let snapshot = broadcast_config(&app_handle, &state.config);
+
+    if app_handle.get_window("notify").is_none() {
+        state.aux_visible.store(visible, Ordering::SeqCst);
+        return Err("Fenêtre auxiliaire introuvable".into());
     }
-    Err("Fenêtre auxiliaire introuvable".into())
+
+    apply_overlay_position(&app_handle, &snapshot);
+    sync_aux_window_visibility(&app_handle, visible, &state.aux_visible);
+    Ok(())
 }
 
 #[tauri::command]

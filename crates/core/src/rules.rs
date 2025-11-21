@@ -43,13 +43,13 @@ fn is_color_match(r: u8, g: u8, b: u8, target: [u8; 3], tolerance: u8) -> bool {
 const TIMELINE_PASS_RULES: &[ColorRule] = &[
     ColorRule {
         color: [219, 177, 115],
-        tolerance: 30,
-        min_pixels: 50,
+        tolerance: 35,
+        min_pixels: 40,
     },
     ColorRule {
         color: [59, 60, 48],
-        tolerance: 7,
-        min_pixels: 50,
+        tolerance: 12,
+        min_pixels: 30,
     },
 ];
 
@@ -185,6 +185,19 @@ pub fn boutique_region(bounds: &Rect) -> CaptureRegion {
 
 pub fn matches_timeline_pass(frame: &FrameBuffer) -> bool {
     TIMELINE_PASS_RULES.iter().all(|rule| rule.matches(frame))
+}
+
+pub fn matches_timeline_pass_with_colors(frame: &FrameBuffer, colors: Option<&[[u8; 3]]>) -> bool {
+    let mut rules = TIMELINE_PASS_RULES.to_vec();
+    if let Some(cols) = colors {
+        if let Some(c0) = cols.get(0) {
+            rules[0].color = *c0;
+        }
+        if let Some(c1) = cols.get(1) {
+            rules[1].color = *c1;
+        }
+    }
+    rules.iter().all(|rule| rule.matches(frame))
 }
 
 pub fn matches_allies(frame: &FrameBuffer) -> bool {

@@ -24,8 +24,19 @@ export interface Rect {
 
 export type CaptureRegion = Rect;
 
+export interface WindowPosition {
+  x: number;
+  y: number;
+}
+
+export interface AuxWindowConfig {
+  visible: boolean;
+  position?: WindowPosition | null;
+}
+
 export interface DetectionConfig {
   pass_region?: CaptureRegion | null;
+  pass_colors?: PassColor[] | null;
 }
 
 export interface UserConfig {
@@ -35,8 +46,11 @@ export interface UserConfig {
   enable_song: boolean;
   notification_position: NotificationPosition;
   theme: Theme;
+  aux_window: AuxWindowConfig;
   detection: DetectionConfig;
 }
+
+export type PassColor = [number, number, number];
 
 export interface DetectionSnapshot {
   in_fight: boolean;

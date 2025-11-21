@@ -11,7 +11,7 @@ use crate::config::{ConfigStore, UserConfig};
 use crate::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
 #[cfg(feature = "dump-captures")]
 use crate::platform::WindowHandle;
-use crate::platform::{CaptureRegion, PermissionState, Platform, Rect, WindowInfo};
+use crate::platform::{CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowInfo};
 use crate::rules;
 use crate::state::{TurnStateMap, WindowTurnState};
 use crate::telemetry;
@@ -178,6 +178,7 @@ fn process_window(
 ) -> Result<()> {
     let bounds = &info.bounds;
 
+    let previous_pass = entry.detection.timeline_pass;
     let boutique_region = rules::boutique_region(bounds).clamp(bounds);
     let boutique_frame = platform.capture_region(info.handle, boutique_region);
     let pa_pm_region = rules::pa_pm_region(bounds).clamp(bounds);
@@ -210,12 +211,6 @@ fn process_window(
     let in_fight = boutique_ok && pa_pm_ok && !boutique_match && pa_pm_match;
     detection.in_fight = in_fight;
 
-    if !in_fight {
-        entry.set_detection(detection);
-        entry.set_player_turn(false);
-        return Ok(());
-    }
-
     let pass_region = resolve_pass_region(bounds, config);
     let timeline_frame = match platform.capture_region(info.handle, pass_region) {
         Ok(frame) => {
@@ -225,18 +220,46 @@ fn process_window(
         }
         Err(_) => {
             entry.set_detection(detection);
+            entry.set_player_turn(false);
             return Ok(());
         }
     };
 
-    let is_pass = rules::matches_timeline_pass(&timeline_frame);
+    let pass_colors: Option<Vec<[u8; 3]>> = config
+        .detection
+        .pass_colors
+        .as_ref()
+        .map(|colors| colors.iter().map(|c| [c.r, c.g, c.b]).collect());
+    let is_pass =
+        rules::matches_timeline_pass_with_colors(&timeline_frame, pass_colors.as_deref());
 
     detection.timeline_pass = is_pass;
     detection.timeline_allies = false;
     detection.timeline_opponents = false;
     entry.set_detection(detection.clone());
+    if config.detection.pass_region.is_some() {
+        let (r, g, b) = average_rgb(&timeline_frame);
+        let pass_hits_1 = count_matches(&timeline_frame, [219, 177, 115], 30);
+        let pass_hits_2 = count_matches(&timeline_frame, [59, 60, 48], 7);
+        tracing::info!(
+            handle = info.handle.0,
+            title = %info.title,
+            pass_region = ?pass_region,
+            pass_prev = previous_pass,
+            pass_now = is_pass,
+            in_fight,
+            avg_r = r,
+            avg_g = g,
+            avg_b = b,
+            pass_hits_1 = pass_hits_1,
+            pass_hits_2 = pass_hits_2,
+            "pass detection sample"
+        );
+    }
 
-    if is_pass && !entry.is_player_turn && !another_turn_active {
+    let allow_turn_detection = in_fight || config.detection.pass_region.is_some();
+
+    if allow_turn_detection && is_pass && !entry.is_player_turn && !another_turn_active {
         entry.set_player_turn(true);
         let event = TurnEvent::PlayerTurn {
             window: info.clone(),
@@ -248,7 +271,7 @@ fn process_window(
         return Ok(());
     }
 
-    if entry.is_player_turn && !is_pass {
+    if allow_turn_detection && entry.is_player_turn && !is_pass {
         if entry.mark_end_turn() {
             let event = TurnEvent::EndTurn {
                 window: info.clone(),
@@ -269,6 +292,44 @@ fn resolve_pass_region(bounds: &Rect, config: &UserConfig) -> CaptureRegion {
     } else {
         rules::pass_region(bounds).clamp(bounds)
     }
+}
+
+fn average_rgb(frame: &FrameBuffer) -> (u8, u8, u8) {
+    let mut sum_r = 0u64;
+    let mut sum_g = 0u64;
+    let mut sum_b = 0u64;
+    let mut count = 0u64;
+    for chunk in frame.pixels.chunks_exact(4) {
+        sum_b += chunk[0] as u64;
+        sum_g += chunk[1] as u64;
+        sum_r += chunk[2] as u64;
+        count += 1;
+    }
+    if count == 0 {
+        return (0, 0, 0);
+    }
+    (
+        (sum_r / count) as u8,
+        (sum_g / count) as u8,
+        (sum_b / count) as u8,
+    )
+}
+
+fn count_matches(frame: &FrameBuffer, color: [u8; 3], tolerance: u8) -> usize {
+    let t = tolerance as i16;
+    let mut count = 0usize;
+    for chunk in frame.pixels.chunks_exact(4) {
+        let b = chunk[0] as i16;
+        let g = chunk[1] as i16;
+        let r = chunk[2] as i16;
+        if (r - color[0] as i16).abs() <= t
+            && (g - color[1] as i16).abs() <= t
+            && (b - color[2] as i16).abs() <= t
+        {
+            count += 1;
+        }
+    }
+    count
 }
 
 fn update_snapshot(
