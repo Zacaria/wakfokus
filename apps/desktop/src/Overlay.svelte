@@ -3,15 +3,88 @@
   import { appWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { focusNextWindow } from "$lib/api";
-  import type { RuntimeSnapshot, TurnEventPayload } from "$lib/types";
+  import type {
+    RuntimeSnapshot,
+    TurnEventPayload,
+    UserConfig,
+  } from "$lib/types";
 
   let currentName = "En attente…";
   let isFocused = false;
-  let windowStates: { name: string; pass: boolean; fight: boolean }[] = [];
+  let windowStates: {
+    name: string;
+    pass: boolean;
+    fight: boolean;
+    lastCheck: number;
+    similarity?: number;
+    pass_preview_rgba?: number[] | null;
+    pass_preview_width?: number | null;
+    pass_preview_height?: number | null;
+    name_text?: string | null;
+  }[] = [];
+  let now = Date.now();
+  let showPassPreview = true;
+  let showPassSimilarity = true;
+  let showCheckFlash = true;
+  let showFightFlag = true;
+  let showPassFlag = true;
+  let showNameOcr = true;
+
+  function drawPreview(
+    canvas: HTMLCanvasElement | null,
+    win: {
+      pass_preview_rgba?: number[] | null;
+      pass_preview_width?: number | null;
+      pass_preview_height?: number | null;
+    }
+  ) {
+    if (
+      !canvas ||
+      !win.pass_preview_rgba ||
+      !win.pass_preview_width ||
+      !win.pass_preview_height
+    ) {
+      return;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const imgData = new ImageData(
+      new Uint8ClampedArray(win.pass_preview_rgba),
+      win.pass_preview_width,
+      win.pass_preview_height
+    );
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function preview(
+    node: HTMLCanvasElement,
+    win: {
+      pass_preview_rgba?: number[] | null;
+      pass_preview_width?: number | null;
+      pass_preview_height?: number | null;
+    }
+  ) {
+    drawPreview(node, win);
+    return {
+      update(next: typeof win) {
+        drawPreview(node, next);
+      },
+    };
+  }
 
   onMount(() => {
     appWindow.isFocused().then((focused) => {
       isFocused = focused;
+    });
+
+    listen<UserConfig>("config_updated", (event) => {
+      const ov = event.payload.overlay ?? {};
+      showPassPreview = ov.show_pass_preview ?? true;
+      showPassSimilarity = ov.show_pass_similarity ?? true;
+      showCheckFlash = ov.show_check_flash ?? true;
+      showFightFlag = ov.show_fight_flag ?? true;
+      showPassFlag = ov.show_pass_flag ?? true;
+      showNameOcr = ov.show_name_ocr ?? true;
     });
 
     listen<TurnEventPayload>("turn_event", (event) => {
@@ -30,15 +103,33 @@
       if (active) {
         currentName = active.character_name;
       }
-      windowStates = event.payload.runtime.windows.slice(0, 2).map((w) => ({
-        name: w.character_name || w.title,
-        pass: w.detection.timeline_pass,
-        fight: w.detection.in_fight,
-      }));
+      windowStates = event.payload.runtime.windows.slice(0, 2).map((w) => {
+        const nameText = w.detection.name_ocr_text;
+        // Debug log so we can inspect OCR results in the console.
+        console.log(
+          "[Overlay][OCR]",
+          w.character_name || w.title,
+          nameText ?? "<empty>"
+        );
+        return {
+          name: w.character_name || w.title,
+          pass: w.detection.timeline_pass,
+          fight: w.detection.in_fight,
+          lastCheck: Date.now(),
+          similarity: (w.detection as any).pass_similarity,
+          pass_preview_rgba: w.detection.pass_preview_rgba,
+          pass_preview_width: w.detection.pass_preview_width,
+          pass_preview_height: w.detection.pass_preview_height,
+          name_text: nameText,
+        };
+      });
     });
 
     let unlistenFocus: (() => void) | null = null;
     let unlistenBlur: (() => void) | null = null;
+    const tick = setInterval(() => {
+      now = Date.now();
+    }, 50);
 
     appWindow
       .listen("tauri://focus", () => {
@@ -59,6 +150,7 @@
     return () => {
       unlistenFocus?.();
       unlistenBlur?.();
+      clearInterval(tick);
     };
   });
 </script>
@@ -95,20 +187,57 @@
       <div class="mt-2 space-y-1 text-[11px] text-muted-foreground">
         {#each windowStates as win}
           <div
-            class="flex items-center justify-between rounded-md bg-black/20 px-2 py-1"
+            class="flex flex-wrap items-center justify-between gap-1 rounded-md bg-black/20 px-2 py-1"
           >
-            <span class="truncate pr-2 text-foreground">{win.name}</span>
-            <div class="flex items-center gap-1">
-              <span
-                class={`rounded px-1 ${win.fight ? "bg-emerald-500/30 text-emerald-100" : "bg-gray-600/40 text-gray-200"}`}
+            <div class="flex items-center gap-2">
+              {#if showCheckFlash && now - win.lastCheck < 180}
+                <span
+                  class={`h-2 w-2 rounded-full ${win.pass ? "bg-emerald-400" : "bg-gray-400"}`}
+                />
+              {:else}
+                <span class="h-2 w-2 rounded-full bg-transparent" />
+              {/if}
+              <span class="truncate pr-2 text-foreground"
+                >{win.name.slice(0, 15)}</span
               >
-                Fight {win.fight ? "✓" : "·"}
-              </span>
-              <span
-                class={`rounded px-1 ${win.pass ? "bg-amber-500/40 text-amber-100" : "bg-gray-600/40 text-gray-200"}`}
-              >
-                Pass {win.pass ? "✓" : "·"}
-              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1">
+              {#if showFightFlag}
+                <span
+                  class={`rounded px-1 ${win.fight ? "bg-emerald-500/30 text-emerald-100" : "bg-gray-600/40 text-gray-200"}`}
+                >
+                  Fight {win.fight ? "✓" : "·"}
+                </span>
+              {/if}
+              {#if showPassFlag}
+                <span
+                  class={`rounded px-1 ${win.pass ? "bg-amber-500/40 text-amber-100" : "bg-gray-600/40 text-gray-200"}`}
+                >
+                  Pass {win.pass ? "✓" : "·"}
+                </span>
+              {/if}
+              {#if showPassSimilarity && win.similarity !== undefined}
+                <span class="rounded px-1 text-[10px] text-muted-foreground">
+                  {(win.similarity ?? 0).toFixed(2)}
+                </span>
+              {/if}
+              {#if showNameOcr && win.name_text}
+                <span
+                  class="rounded px-1 text-[10px] text-foreground bg-white/10"
+                >
+                  {win.name_text.slice(0, 10)}
+                </span>
+              {/if}
+              {#if showPassPreview && win.pass_preview_rgba && win.pass_preview_width && win.pass_preview_height}
+                {#if win.pass_preview_rgba.length > 0}
+                  <canvas
+                    class="h-6 w-6 rounded border border-border/30"
+                    width={win.pass_preview_width}
+                    height={win.pass_preview_height}
+                    use:preview={win}
+                  />
+                {/if}
+              {/if}
             </div>
           </div>
         {/each}

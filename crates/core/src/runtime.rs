@@ -1,11 +1,15 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::path::PathBuf;
 
 use anyhow::Result;
+use directories::BaseDirs;
 use parking_lot::RwLock;
 use tokio::runtime::Runtime;
 use tokio::sync::{broadcast, watch};
+use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
+use rten::Model;
 
 use crate::config::{ConfigStore, UserConfig};
 use crate::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
@@ -15,6 +19,8 @@ use crate::platform::{CaptureRegion, FrameBuffer, PermissionState, Platform, Rec
 use crate::rules;
 use crate::state::{TurnStateMap, WindowTurnState};
 use crate::telemetry;
+
+const PREVIEW_SIZE: u32 = 48;
 
 pub struct FocusRuntimeHandle {
     event_tx: broadcast::Sender<TurnEvent>,
@@ -71,6 +77,7 @@ impl FocusRuntime {
                     let mut permission_state = PermissionState::Unknown;
                     let mut interval = tokio::time::interval(Duration::from_millis(200));
                     let mut shutdown_rx = shutdown_rx;
+                    let ocr_engine = load_ocr_engine();
 
                     loop {
                         tokio::select! {
@@ -85,6 +92,7 @@ impl FocusRuntime {
                                     &mut state,
                                     &mut permission_state,
                                     &config_clone,
+                                    ocr_engine.as_ref(),
                                 ) {
                                     tracing::error!(%err, "focus runtime cycle failure");
                                 }
@@ -109,6 +117,90 @@ impl FocusRuntime {
     }
 }
 
+fn load_ocr_engine() -> Option<OcrEngine> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(custom) = std::env::var("OCRS_MODELS_DIR") {
+        candidates.push(PathBuf::from(custom));
+    }
+    if let Some(base) = BaseDirs::new() {
+        // Common macOS/Linux cache paths.
+        candidates.push(base.home_dir().join(".cache").join("ocrs"));
+        candidates.push(base.cache_dir().join("ocrs"));
+    }
+    if candidates.is_empty() {
+        tracing::debug!("cannot resolve cache dir for ocr models");
+        return None;
+    }
+
+    let mut detection_model = None;
+    let mut recognition_model = None;
+
+    for base_dir in candidates {
+        let detection_path = base_dir.join("text-detection.rten");
+        let recognition_path = base_dir.join("text-recognition.rten");
+        if !detection_path.exists() || !recognition_path.exists() {
+            tracing::debug!(
+                detection_exists = detection_path.exists(),
+                recognition_exists = recognition_path.exists(),
+                base = %base_dir.display(),
+                "OCR model files not found in candidate directory"
+            );
+            continue;
+        }
+
+        detection_model = match Model::load_file(&detection_path) {
+            Ok(model) => Some(model),
+            Err(err) => {
+                tracing::debug!(
+                    %err,
+                    path = %detection_path.display(),
+                    "failed to load OCR detection model"
+                );
+                None
+            }
+        };
+
+        recognition_model = match Model::load_file(&recognition_path) {
+            Ok(model) => Some(model),
+            Err(err) => {
+                tracing::debug!(
+                    %err,
+                    path = %recognition_path.display(),
+                    "failed to load OCR recognition model"
+                );
+                None
+            }
+        };
+
+        if detection_model.is_some() && recognition_model.is_some() {
+            break;
+        }
+    }
+
+    if detection_model.is_none() || recognition_model.is_none() {
+        tracing::debug!(
+            detection_exists = detection_model.is_some(),
+            recognition_exists = recognition_model.is_some(),
+            "missing OCR models; skipping OCR engine init"
+        );
+        return None;
+    }
+
+    let params = OcrEngineParams {
+        detection_model,
+        recognition_model,
+        ..Default::default()
+    };
+
+    match OcrEngine::new(params) {
+        Ok(engine) => Some(engine),
+        Err(err) => {
+            tracing::debug!(%err, "failed to construct OCR engine");
+            None
+        }
+    }
+}
+
 fn run_cycle(
     platform: &(dyn Platform + 'static),
     events: &broadcast::Sender<TurnEvent>,
@@ -116,6 +208,7 @@ fn run_cycle(
     state: &mut TurnStateMap,
     permission_state: &mut PermissionState,
     config: &ConfigStore,
+    ocr_engine: Option<&OcrEngine>,
 ) -> Result<()> {
     let current_permission = platform.permission_state();
     if current_permission != *permission_state {
@@ -141,11 +234,12 @@ fn run_cycle(
     let all_windows = platform.enumerate_windows()?;
     let wakfu_windows: Vec<WindowInfo> = all_windows
         .into_iter()
-        .filter(|win| win.title.contains("- WAKFU"))
+        .filter(|win| win.title.to_lowercase().contains("wakfu"))
         .collect();
 
     let config_snapshot = config.snapshot();
     let mut active_handles = HashSet::new();
+    let now = Instant::now();
     for info in wakfu_windows.iter() {
         active_handles.insert(info.handle);
         let another_turn_active = state.any_player_turn();
@@ -159,6 +253,9 @@ fn run_cycle(
             info,
             entry,
             &config_snapshot,
+            ocr_engine,
+            now,
+            &wakfu_windows,
         )?;
     }
 
@@ -175,6 +272,9 @@ fn process_window(
     info: &WindowInfo,
     entry: &mut WindowTurnState,
     config: &UserConfig,
+    ocr_engine: Option<&OcrEngine>,
+    now: Instant,
+    windows: &[WindowInfo],
 ) -> Result<()> {
     let bounds = &info.bounds;
 
@@ -225,24 +325,136 @@ fn process_window(
         }
     };
 
-    let template_match = config
+    let template_similarity = config
         .detection
         .pass_template
         .as_ref()
         .map(|tpl| {
-            rules::matches_pass_template(
-                &timeline_frame,
-                tpl,
-                config.detection.match_threshold,
-            )
+            rules::pass_template_similarity(&timeline_frame, tpl)
         })
+        .unwrap_or(None);
+    let is_pass = template_similarity
+        .map(|score| score <= config.detection.match_threshold)
         .unwrap_or(false);
-
-    let is_pass = template_match;
 
     detection.timeline_pass = is_pass;
     detection.timeline_allies = false;
     detection.timeline_opponents = false;
+    detection.pass_similarity = template_similarity;
+    if let Some((w, h, rgba)) = build_preview(&timeline_frame, PREVIEW_SIZE) {
+        detection.pass_preview_width = Some(w);
+        detection.pass_preview_height = Some(h);
+        detection.pass_preview_rgba = Some(rgba);
+    }
+
+    if config.detection.ocr_enabled {
+        let ocr_start = Instant::now();
+        let due = entry
+            .last_name_scan
+            .map(|t| now.duration_since(t) >= Duration::from_millis(300))
+            .unwrap_or(true);
+        if due {
+            tracing::debug!(window = %info.title, "starting ocr scan");
+            entry.last_name_scan = Some(now);
+            let name_region = resolve_player_name_region(bounds, config);
+            let capture_start = Instant::now();
+            if let Ok(name_frame) = platform.capture_region(info.handle, name_region) {
+                let capture_ms = capture_start.elapsed().as_millis();
+                let rgba = frame_to_rgba(&name_frame);
+                let prep_start = Instant::now();
+                if let Ok(source) =
+                    ImageSource::from_bytes(&rgba, (name_frame.width, name_frame.height))
+                {
+                    if let Some(engine) = ocr_engine {
+                        match engine.prepare_input(source) {
+                            Ok(input) => {
+                                let prep_ms = prep_start.elapsed().as_millis();
+                                let infer_start = Instant::now();
+                                match engine.get_text(&input) {
+                                    Ok(text) => {
+                                        let infer_ms = infer_start.elapsed().as_millis();
+                                        let normalized = text.trim().to_string();
+                                        detection.name_ocr_text = Some(normalized.clone());
+                                        detection.name_ocr_confidence = None;
+                                        entry.last_name_text = Some(normalized.clone());
+                                        entry.last_name_confidence = None;
+                                        let total_ms = ocr_start.elapsed().as_millis();
+                                        if total_ms > 1500 {
+                                            tracing::warn!(
+                                                window = %info.title,
+                                                capture_ms,
+                                                prep_ms,
+                                                infer_ms,
+                                                total_ms,
+                                                "ocr pipeline slow"
+                                            );
+                                        } else {
+                                            tracing::debug!(
+                                                window = %info.title,
+                                                capture_ms,
+                                                prep_ms,
+                                                infer_ms,
+                                                total_ms,
+                                                ocr_text = %normalized,
+                                                "ocr player name region"
+                                            );
+                                        }
+
+                                        if !normalized.is_empty() {
+                                            // Try to match another window title/character.
+                                            let norm_lower = normalized.to_lowercase();
+                                            for candidate in windows {
+                                                if candidate.handle == info.handle {
+                                                    continue;
+                                                }
+                                                let title = candidate.title.to_lowercase();
+                                                let cname = candidate.character_name().to_lowercase();
+                                                if title.contains(&norm_lower) || cname.contains(&norm_lower)
+                                                {
+                                                    let event = TurnEvent::PlayerTurn {
+                                                        window: candidate.clone(),
+                                                        character_name: candidate.character_name(),
+                                                        timestamp: entry.last_update,
+                                                    };
+                                                    telemetry::log_event(&event);
+                                                    let _ = events.send(event);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(err) => tracing::debug!(
+                                        %err,
+                                        window = %info.title,
+                                        "ocr get_text failed"
+                                    ),
+                                }
+                            }
+                            Err(err) => {
+                                tracing::debug!(
+                                    %err,
+                                    window = %info.title,
+                                    "ocr prepare_input failed"
+                                )
+                            }
+                        }
+                    } else {
+                        tracing::debug!(window = %info.title, "ocr engine unavailable");
+                    }
+                }
+            } else {
+                tracing::debug!(window = %info.title, "capture for ocr failed");
+            }
+        }
+    } else {
+        tracing::debug!(window = %info.title, "ocr disabled in config");
+    }
+
+    detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
+    detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;
+    detection.overlay_show_check_flash = config.overlay.show_check_flash;
+    detection.overlay_show_fight_flag = config.overlay.show_fight_flag;
+    detection.overlay_show_pass_flag = config.overlay.show_pass_flag;
     entry.set_detection(detection.clone());
     // if config.detection.pass_region.is_some() {
     //     let (r, g, b) = average_rgb(&timeline_frame);
@@ -301,42 +513,96 @@ fn resolve_pass_region(bounds: &Rect, config: &UserConfig) -> CaptureRegion {
     }
 }
 
-fn average_rgb(frame: &FrameBuffer) -> (u8, u8, u8) {
-    let mut sum_r = 0u64;
-    let mut sum_g = 0u64;
-    let mut sum_b = 0u64;
-    let mut count = 0u64;
-    for chunk in frame.pixels.chunks_exact(4) {
-        sum_b += chunk[0] as u64;
-        sum_g += chunk[1] as u64;
-        sum_r += chunk[2] as u64;
-        count += 1;
+fn resolve_player_name_region(bounds: &Rect, config: &UserConfig) -> CaptureRegion {
+    if let Some(region) = config.detection.player_name_region {
+        region.clamp(bounds)
+    } else {
+        resolve_pass_region(bounds, config)
     }
-    if count == 0 {
-        return (0, 0, 0);
-    }
-    (
-        (sum_r / count) as u8,
-        (sum_g / count) as u8,
-        (sum_b / count) as u8,
-    )
 }
 
-fn count_matches(frame: &FrameBuffer, color: [u8; 3], tolerance: u8) -> usize {
-    let t = tolerance as i16;
-    let mut count = 0usize;
-    for chunk in frame.pixels.chunks_exact(4) {
-        let b = chunk[0] as i16;
-        let g = chunk[1] as i16;
-        let r = chunk[2] as i16;
-        if (r - color[0] as i16).abs() <= t
-            && (g - color[1] as i16).abs() <= t
-            && (b - color[2] as i16).abs() <= t
-        {
-            count += 1;
+fn build_preview(frame: &FrameBuffer, target: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if target == 0 || frame.width == 0 || frame.height == 0 {
+        return None;
+    }
+    let src_w = frame.width as usize;
+    let src_h = frame.height as usize;
+    let stride = frame.row_stride();
+    let target_w = target.min(frame.width).max(1);
+    let target_h = target.min(frame.height).max(1);
+    let mut out = vec![0u8; (target_w * target_h * 4) as usize];
+
+    for ty in 0..target_h as usize {
+        let y0 = ty * src_h / target_h as usize;
+        let y1 = ((ty + 1) * src_h / target_h as usize).max(y0 + 1);
+        for tx in 0..target_w as usize {
+            let x0 = tx * src_w / target_w as usize;
+            let x1 = ((tx + 1) * src_w / target_w as usize).max(x0 + 1);
+
+            let mut sum_r = 0u64;
+            let mut sum_g = 0u64;
+            let mut sum_b = 0u64;
+            let mut count = 0u64;
+            for y in y0..y1.min(src_h) {
+                let base_y = y * stride;
+                for x in x0..x1.min(src_w) {
+                    let idx = base_y + x * 4;
+                    if idx + 2 >= frame.pixels.len() {
+                        continue;
+                    }
+                    let b = frame.pixels[idx] as u64;
+                    let g = frame.pixels[idx + 1] as u64;
+                    let r = frame.pixels[idx + 2] as u64;
+                    sum_r += r;
+                    sum_g += g;
+                    sum_b += b;
+                    count += 1;
+                }
+            }
+            let (r, g, b) = if count == 0 {
+                (0u8, 0u8, 0u8)
+            } else {
+                (
+                    (sum_r / count) as u8,
+                    (sum_g / count) as u8,
+                    (sum_b / count) as u8,
+                )
+            };
+            let out_idx = (ty * target_w as usize + tx) * 4;
+            out[out_idx] = r;
+            out[out_idx + 1] = g;
+            out[out_idx + 2] = b;
+            out[out_idx + 3] = 255;
         }
     }
-    count
+
+    Some((target_w, target_h, out))
+}
+
+fn frame_to_rgba(frame: &FrameBuffer) -> Vec<u8> {
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    let stride = frame.row_stride();
+    let mut out = vec![0u8; width * height * 4];
+    for y in 0..height {
+        let base = y * stride;
+        for x in 0..width {
+            let idx = base + x * 4;
+            let out_idx = (y * width + x) * 4;
+            if idx + 3 >= frame.pixels.len() || out_idx + 3 >= out.len() {
+                continue;
+            }
+            let b = frame.pixels[idx];
+            let g = frame.pixels[idx + 1];
+            let r = frame.pixels[idx + 2];
+            let a = frame.pixels[idx + 3];
+            out[out_idx] = r;
+            out[out_idx + 1] = g;
+            out[out_idx + 2] = b;
+            out[out_idx + 3] = a;
+        }
+    }
+    out
 }
 
 fn update_snapshot(

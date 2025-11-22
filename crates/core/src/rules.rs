@@ -241,6 +241,10 @@ pub fn matches_pass_template(
     }
 }
 
+pub fn pass_template_similarity(frame: &FrameBuffer, template: &PassTemplate) -> Option<f32> {
+    template.similarity(frame)
+}
+
 fn matches_timeline_pass_with_rules(frame: &FrameBuffer, rules: &[ColorRule]) -> bool {
     if rules.is_empty() {
         return false;

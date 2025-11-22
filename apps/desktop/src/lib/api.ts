@@ -131,3 +131,39 @@ export function savePassRegion(
 ) {
   return invoke<UserConfig>("save_pass_region", { region, passColors });
 }
+
+export function savePlayerNameRegion(region: CaptureRegion | null) {
+  return invoke<UserConfig>("save_player_name_region", { region });
+}
+
+export function saveCurrentPlayerRegion(region: CaptureRegion | null) {
+  return invoke<UserConfig>("save_current_player_region", { region });
+}
+
+export function setOcrEnabled(enabled: boolean) {
+  return invoke<UserConfig>("set_ocr_enabled", { enabled });
+}
+
+export function setShowPassPreview(enabled: boolean) {
+  return invoke<UserConfig>("set_show_pass_preview", { enabled });
+}
+
+export function setShowPassSimilarity(enabled: boolean) {
+  return invoke<UserConfig>("set_show_pass_similarity", { enabled });
+}
+
+export function setShowCheckFlash(enabled: boolean) {
+  return invoke<UserConfig>("set_show_check_flash", { enabled });
+}
+
+export function setShowFightFlag(enabled: boolean) {
+  return invoke<UserConfig>("set_show_fight_flag", { enabled });
+}
+
+export function setShowPassFlag(enabled: boolean) {
+  return invoke<UserConfig>("set_show_pass_flag", { enabled });
+}
+
+export function setShowNameOcr(enabled: boolean) {
+  return invoke<UserConfig>("set_show_name_ocr", { enabled });
+}

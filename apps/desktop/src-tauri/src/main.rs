@@ -153,8 +153,10 @@ struct CalibrationWindow {
 #[derive(Serialize)]
 struct CalibrationContext {
     window: CalibrationWindow,
-    region: CaptureRegion,
-    custom_region: Option<CaptureRegion>,
+    pass_region: CaptureRegion,
+    pass_custom_region: Option<CaptureRegion>,
+    name_region: CaptureRegion,
+    name_custom_region: Option<CaptureRegion>,
 }
 
 #[derive(Serialize)]
@@ -228,8 +230,16 @@ fn main() {
             get_calibration_context,
             capture_calibration_region,
             save_pass_region,
+            save_player_name_region,
             set_match_threshold,
             set_template_size,
+            set_ocr_enabled,
+    set_show_pass_preview,
+    set_show_pass_similarity,
+    set_show_check_flash,
+    set_show_fight_flag,
+    set_show_pass_flag,
+    set_show_name_ocr,
             save_profile,
             load_profile,
             delete_profile,
@@ -256,6 +266,7 @@ fn start_runtime_tasks(handle: AppHandle) {
     let config = Arc::clone(&state.config);
     let platform = Arc::clone(&state.platform);
     let last_focused = Arc::clone(&state.last_focused);
+    let audio = state.audio.clone();
 
     let turn_handle = handle.clone();
     tauri::async_runtime::spawn(async move {
@@ -265,13 +276,7 @@ fn start_runtime_tasks(handle: AppHandle) {
                 Ok(event) => {
                     let payload = serialize_turn_event(&event);
                     let _ = turn_handle.emit_all("turn_event", &payload);
-                    process_turn_event(
-                        &turn_handle,
-                        &config,
-                        &platform,
-                        &last_focused,
-                        &event,
-                    );
+                    process_turn_event(&turn_handle, &config, &platform, &last_focused, &audio, &event);
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -305,6 +310,7 @@ fn process_turn_event(
     config: &Arc<ConfigStore>,
     platform: &SharedPlatform,
     last_focused: &Arc<RwLock<Option<WindowHandle>>>,
+    audio: &AudioController,
     event: &TurnEvent,
 ) {
     let snapshot = config.snapshot();
@@ -314,6 +320,10 @@ fn process_turn_event(
             character_name,
             timestamp: _,
         } => {
+            if snapshot.enable_song {
+                audio.play();
+            }
+
             if snapshot.focus_application {
                 let previous = {
                     let guard = last_focused.read();
@@ -325,6 +335,7 @@ fn process_turn_event(
                     tracing::debug!(
                         handle = window.handle.0,
                         title = %window.title,
+                        character = %character_name,
                         previous_focus = ?previous.as_ref().map(|h| h.0),
                         "auto focus attempt for player turn (focus main then target window)"
                     );
@@ -373,19 +384,21 @@ fn process_turn_event(
             }
         }
         TurnEvent::PermissionRequired(state) => {
-            emit_status(
-                handle,
-                match state {
-                    PermissionState::ScreenRecordingRequired => {
-                        "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran."
-                    }
-                    PermissionState::AccessibilityRequired => {
-                        "Autorisez WakFocus dans Confidentialité > Accessibilité."
-                    }
-                    _ => "Autorisation requise pour continuer",
-                },
-                "warning",
-            );
+            let missing_permission = format!("{state:?}");
+            let message = match state {
+                PermissionState::ScreenRecordingRequired => {
+                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran."
+                        .to_string()
+                }
+                PermissionState::AccessibilityRequired => {
+                    "Autorisez WakFocus dans Confidentialité > Accessibilité.".to_string()
+                }
+                _ => format!(
+                    "Autorisation requise pour continuer (permission manquante : {missing_permission})"
+                ),
+            };
+
+            emit_status(handle, &message, "warning");
         }
         TurnEvent::PermissionRestored => {
             emit_status(handle, "Permissions restaurées.", "success");
@@ -557,6 +570,18 @@ fn resolved_pass_region(
     (active, custom)
 }
 
+fn resolved_player_name_region(
+    bounds: &Rect,
+    config: &UserConfig,
+) -> (CaptureRegion, Option<CaptureRegion>) {
+    let custom = config
+        .detection
+        .player_name_region
+        .map(|region| region.clamp(bounds));
+    let active = custom.unwrap_or_else(|| rules::pass_region(bounds).clamp(bounds));
+    (active, custom)
+}
+
 fn select_wakfu_window(
     platform: &SharedPlatform,
     preferred: Option<u64>,
@@ -568,7 +593,7 @@ fn select_wakfu_window(
         return Err("Aucune fenêtre détectée".into());
     }
 
-    let mut candidates: Vec<WindowInfo> = windows
+    let candidates: Vec<WindowInfo> = windows
         .iter()
         .filter(|win| {
             let t = win.title.to_lowercase();
@@ -657,7 +682,8 @@ fn serialize_window(window: WindowSnapshot) -> FrontendWindowSnapshot {
 fn get_calibration_context(state: State<'_, AppState>) -> Result<CalibrationContext, String> {
     let window = select_wakfu_window(&state.platform, None)?;
     let snapshot = state.config.snapshot();
-    let (region, custom_region) = resolved_pass_region(&window.bounds, &snapshot);
+    let (pass_region, pass_custom_region) = resolved_pass_region(&window.bounds, &snapshot);
+    let (name_region, name_custom_region) = resolved_player_name_region(&window.bounds, &snapshot);
 
     Ok(CalibrationContext {
         window: CalibrationWindow {
@@ -665,8 +691,10 @@ fn get_calibration_context(state: State<'_, AppState>) -> Result<CalibrationCont
             title: window.title,
             bounds: window.bounds,
         },
-        region,
-        custom_region,
+        pass_region,
+        pass_custom_region,
+        name_region,
+        name_custom_region,
     })
 }
 
@@ -721,6 +749,27 @@ fn save_pass_region(
         "Région PASS enregistrée."
     } else {
         "Région PASS réinitialisée."
+    };
+    emit_status(&app_handle, message, "success");
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn save_player_name_region(
+    region: Option<CaptureRegion>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    let window = select_wakfu_window(&state.platform, None)?;
+    state
+        .config
+        .set_player_name_region(region.map(|reg| reg.clamp(&window.bounds)));
+
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    let message = if snapshot.detection.player_name_region.is_some() {
+        "Région du nom enregistrée."
+    } else {
+        "Région du nom réinitialisée."
     };
     emit_status(&app_handle, message, "success");
     Ok(snapshot)
@@ -819,6 +868,76 @@ fn set_template_size(
         "success",
     );
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_ocr_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_ocr_enabled(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_pass_preview(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_pass_preview(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_pass_similarity(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_pass_similarity(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_check_flash(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_check_flash(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_fight_flag(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_fight_flag(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_pass_flag(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_pass_flag(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_name_ocr(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_name_ocr(enabled);
+    broadcast_config(&app_handle, &state.config)
 }
 
 #[tauri::command]

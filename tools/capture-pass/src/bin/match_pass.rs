@@ -76,7 +76,7 @@ fn sad(full: &RgbImage, tpl: &RgbImage, ox: u32, oy: u32, tw: u32, th: u32) -> u
     let tb = tpl.as_raw();
     for ty in 0..th {
         let f_off = ((oy + ty) as usize * full_stride) + (ox as usize * 3);
-        let t_off = (ty as usize * tpl_stride);
+        let t_off = ty as usize * tpl_stride;
         for tx in 0..tw as usize {
             let fi = f_off + tx * 3;
             let ti = t_off + tx * 3;

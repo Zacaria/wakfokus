@@ -12,6 +12,9 @@ pub struct WindowTurnState {
     pub end_turn_sent: bool,
     pub last_update: DateTime<Utc>,
     pub detection: DetectionSnapshot,
+    pub last_name_scan: Option<std::time::Instant>,
+    pub last_name_text: Option<String>,
+    pub last_name_confidence: Option<f32>,
 }
 
 impl WindowTurnState {
@@ -22,6 +25,9 @@ impl WindowTurnState {
             end_turn_sent: false,
             last_update: Utc::now(),
             detection: DetectionSnapshot::default(),
+            last_name_scan: None,
+            last_name_text: None,
+            last_name_confidence: None,
         }
     }
 

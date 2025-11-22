@@ -3,7 +3,7 @@
 import { appWindow } from '@tauri-apps/api/window';
   import Button from '$lib/components/ui/button/Button.svelte';
   import { Toaster, toast } from '$lib/components/ui/toast';
-  import { captureCalibrationRegion, getCalibrationContext, savePassRegion } from '$lib/api';
+  import { captureCalibrationRegion, getCalibrationContext, savePassRegion, savePlayerNameRegion, saveCurrentPlayerRegion } from '$lib/api';
   import type { CalibrationContext, CaptureRegion, RegionCapture } from '$lib/types';
 
   type DragMode =
@@ -19,6 +19,9 @@ import { appWindow } from '@tauri-apps/api/window';
 
   let context: CalibrationContext | null = null;
   let region: CaptureRegion | null = null;
+  let nameRegion: CaptureRegion | null = null;
+  let playerRegion: CaptureRegion | null = null;
+  let target: 'pass' | 'name' | 'player' = 'pass';
   let previewUrl = '';
   let loading = true;
   let capturePending = false;
@@ -76,9 +79,17 @@ import { appWindow } from '@tauri-apps/api/window';
     try {
       const snapshot = await getCalibrationContext();
       context = snapshot;
-      region = snapshot.region;
-      if (region) {
+      region = snapshot.pass_region;
+      nameRegion = snapshot.name_region;
+      playerRegion = snapshot.player_region;
+      if (target === 'pass' && region) {
         schedulePreview(region);
+      }
+      if (target === 'name' && nameRegion) {
+        schedulePreview(nameRegion);
+      }
+      if (target === 'player' && playerRegion) {
+        schedulePreview(playerRegion);
       }
     } catch (err) {
       errorMessage = `Aucune fenêtre Wakfu détectée (${String(err)})`;
@@ -87,6 +98,8 @@ import { appWindow } from '@tauri-apps/api/window';
       loading = false;
     }
   }
+
+  $: activeRegion = target === 'pass' ? region : target === 'name' ? nameRegion : playerRegion;
 
   function clampRegion(next: CaptureRegion): CaptureRegion {
     if (!context) return next;
@@ -104,8 +117,15 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   function updateRegion(next: CaptureRegion) {
-    region = clampRegion(next);
-    schedulePreview(region);
+    const clamped = clampRegion(next);
+    if (target === 'pass') {
+      region = clamped;
+    } else if (target === 'name') {
+      nameRegion = clamped;
+    } else {
+      playerRegion = clamped;
+    }
+    schedulePreview(clamped);
   }
 
   function schedulePreview(next: CaptureRegion) {
@@ -118,9 +138,9 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   async function refreshPreview() {
-    if (!context || (!region && !queuedRegion)) return;
+    if (!context || (!activeRegion && !queuedRegion)) return;
     if (capturePending) return;
-    const target = queuedRegion ?? region;
+    const target = queuedRegion ?? activeRegion;
     if (!target) {
       capturePending = false;
       return;
@@ -154,19 +174,19 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   function startDrag(event: PointerEvent, mode: DragMode) {
-    if (!region) return;
+    if (!activeRegion) return;
     event.preventDefault();
     dragState = {
       mode,
       start: { x: event.clientX, y: event.clientY },
-      region: { ...region },
+      region: { ...activeRegion },
     };
     window.addEventListener('pointermove', handleDragMove);
     window.addEventListener('pointerup', endDrag);
   }
 
   function handleDragMove(event: PointerEvent) {
-    if (!dragState || !region) return;
+    if (!dragState || !activeRegion) return;
     event.preventDefault();
     const scale = pixelRatio();
     const dx = (event.clientX - dragState.start.x) * scale;
@@ -255,8 +275,8 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   async function copyValues() {
-    if (!region) return;
-    const text = `${region.x},${region.y},${region.width},${region.height}`;
+    if (!activeRegion) return;
+    const text = `${activeRegion.x},${activeRegion.y},${activeRegion.width},${activeRegion.height}`;
     try {
       await navigator.clipboard.writeText(text);
       toast({ title: 'Valeurs copiées', description: text });
@@ -266,12 +286,20 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   async function handleSave() {
-    if (!region) return;
+    if (!activeRegion) return;
     saving = true;
     try {
-      const colors = extractTopColors(lastCapture);
-      await savePassRegion(region, colors.length ? colors : null);
-      toast({ title: 'Région PASS sauvegardée', description: formatRegion(region) });
+      if (target === 'pass') {
+        const colors = extractTopColors(lastCapture);
+        await savePassRegion(activeRegion, colors.length ? colors : null);
+        toast({ title: 'Région PASS sauvegardée', description: formatRegion(activeRegion) });
+      } else if (target === 'name') {
+        await savePlayerNameRegion(activeRegion);
+        toast({ title: 'Région NOM sauvegardée', description: formatRegion(activeRegion) });
+      } else {
+        await saveCurrentPlayerRegion(activeRegion);
+        toast({ title: 'Région JOUEUR sauvegardée', description: formatRegion(activeRegion) });
+      }
     } catch (err) {
       toast({ title: `Sauvegarde impossible: ${String(err)}`, variant: 'error' });
     } finally {
@@ -282,9 +310,22 @@ import { appWindow } from '@tauri-apps/api/window';
   async function handleReset() {
     saving = true;
     try {
-      await savePassRegion(null, null);
+      if (target === 'pass') {
+        await savePassRegion(null, null);
+      } else if (target === 'name') {
+        await savePlayerNameRegion(null);
+      } else {
+        await saveCurrentPlayerRegion(null);
+      }
       await loadContext();
-      toast({ title: 'Région PASS réinitialisée' });
+      toast({
+        title:
+          target === 'pass'
+            ? 'Région PASS réinitialisée'
+            : target === 'name'
+              ? 'Région NOM réinitialisée'
+              : 'Région JOUEUR réinitialisée',
+      });
     } catch (err) {
       toast({ title: `Réinitialisation impossible: ${String(err)}`, variant: 'error' });
     } finally {
@@ -303,12 +344,12 @@ import { appWindow } from '@tauri-apps/api/window';
       : null;
 
   $: selectionBox =
-    context && region
+    context && activeRegion
       ? {
-          left: (context.window.bounds.x + region.x) / pixelRatio(),
-          top: (context.window.bounds.y + region.y) / pixelRatio(),
-          width: region.width / pixelRatio(),
-          height: region.height / pixelRatio(),
+          left: (context.window.bounds.x + activeRegion.x) / pixelRatio(),
+          top: (context.window.bounds.y + activeRegion.y) / pixelRatio(),
+          width: activeRegion.width / pixelRatio(),
+          height: activeRegion.height / pixelRatio(),
         }
       : null;
 </script>
@@ -341,8 +382,10 @@ import { appWindow } from '@tauri-apps/api/window';
   <div class="absolute right-4 top-4 w-[360px] rounded-2xl border border-border/60 bg-[rgba(10,12,20,0.92)] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.55)] backdrop-blur-sm">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <p class="text-sm font-semibold">Calibrer la zone PASS</p>
-        <p class="text-xs text-muted-foreground">Glissez le cadre sur l'icône PASS puis sauvegardez.</p>
+        <p class="text-sm font-semibold">
+          Calibrer la zone {target === 'pass' ? 'PASS' : 'Nom du joueur'}
+        </p>
+        <p class="text-xs text-muted-foreground">Glissez le cadre puis sauvegardez.</p>
         {#if context}
           <p class="mt-1 text-[11px] text-muted-foreground">Fenêtre: {context.window.title}</p>
         {/if}
@@ -355,17 +398,32 @@ import { appWindow } from '@tauri-apps/api/window';
     {/if}
 
     <div class="mt-3 space-y-2">
-      <p class="text-xs uppercase tracking-wide text-muted-foreground">Coordonnées</p>
+      <div class="flex items-center gap-2">
+       <p class="text-xs uppercase tracking-wide text-muted-foreground">Coordonnées</p>
+       <div class="flex items-center gap-1 rounded-full bg-black/30 px-2 py-1 text-[11px] text-muted-foreground">
+          <button class={target === 'pass' ? 'text-primary' : ''} on:click={() => { target = 'pass'; if (region) schedulePreview(region); }}>
+            PASS
+          </button>
+          <span class="text-muted-foreground">|</span>
+          <button class={target === 'name' ? 'text-primary' : ''} on:click={() => { target = 'name'; if (nameRegion) schedulePreview(nameRegion); }}>
+            NOM
+          </button>
+          <span class="text-muted-foreground">|</span>
+          <button class={target === 'player' ? 'text-primary' : ''} on:click={() => { target = 'player'; if (playerRegion) schedulePreview(playerRegion); }}>
+            JOUEUR
+          </button>
+        </div>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <label class="space-y-1 text-[11px] uppercase text-muted-foreground">
           <span>X</span>
           <input
             class="w-full rounded-lg border border-border/50 bg-black/30 px-3 py-2 text-sm"
             type="number"
-            value={region ? region.x : ''}
+            value={activeRegion ? activeRegion.x : ''}
             on:input={(event) => {
-              if (!region) return;
-              updateRegion({ ...region, x: inputNumber(event) });
+              if (!activeRegion) return;
+              updateRegion({ ...activeRegion, x: inputNumber(event) });
             }}
           />
         </label>
@@ -374,10 +432,10 @@ import { appWindow } from '@tauri-apps/api/window';
           <input
             class="w-full rounded-lg border border-border/50 bg-black/30 px-3 py-2 text-sm"
             type="number"
-            value={region ? region.y : ''}
+            value={activeRegion ? activeRegion.y : ''}
             on:input={(event) => {
-              if (!region) return;
-              updateRegion({ ...region, y: inputNumber(event) });
+              if (!activeRegion) return;
+              updateRegion({ ...activeRegion, y: inputNumber(event) });
             }}
           />
         </label>
@@ -387,10 +445,10 @@ import { appWindow } from '@tauri-apps/api/window';
             class="w-full rounded-lg border border-border/50 bg-black/30 px-3 py-2 text-sm"
             type="number"
             min="1"
-            value={region ? region.width : ''}
+            value={activeRegion ? activeRegion.width : ''}
             on:input={(event) => {
-              if (!region) return;
-              updateRegion({ ...region, width: inputNumber(event) });
+              if (!activeRegion) return;
+              updateRegion({ ...activeRegion, width: inputNumber(event) });
             }}
           />
         </label>
@@ -400,15 +458,15 @@ import { appWindow } from '@tauri-apps/api/window';
             class="w-full rounded-lg border border-border/50 bg-black/30 px-3 py-2 text-sm"
             type="number"
             min="1"
-            value={region ? region.height : ''}
+            value={activeRegion ? activeRegion.height : ''}
             on:input={(event) => {
-              if (!region) return;
-              updateRegion({ ...region, height: inputNumber(event) });
+              if (!activeRegion) return;
+              updateRegion({ ...activeRegion, height: inputNumber(event) });
             }}
           />
         </label>
       </div>
-      <p class="text-[11px] text-muted-foreground">{formatRegion(region)}</p>
+      <p class="text-[11px] text-muted-foreground">{formatRegion(activeRegion)}</p>
     </div>
 
     <div class="mt-4 space-y-2">
@@ -430,9 +488,9 @@ import { appWindow } from '@tauri-apps/api/window';
     </div>
 
     <div class="mt-4 flex flex-wrap gap-2">
-      <Button size="sm" on:click={handleSave} disabled={saving || !region}>Sauvegarder</Button>
+      <Button size="sm" on:click={handleSave} disabled={saving || !activeRegion}>Sauvegarder</Button>
       <Button size="sm" variant="secondary" on:click={handleReset} disabled={saving}>Réinitialiser</Button>
-      <Button size="sm" variant="ghost" on:click={copyValues} disabled={!region}>Copier</Button>
+      <Button size="sm" variant="ghost" on:click={copyValues} disabled={!activeRegion}>Copier</Button>
     </div>
   </div>
 </div>

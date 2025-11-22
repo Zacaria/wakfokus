@@ -39,6 +39,15 @@ export interface DetectionConfig {
   pass_colors?: PassColor[] | null;
   pass_template?: PassTemplate | null;
   match_threshold?: number;
+  player_name_region?: CaptureRegion | null;
+  ocr_enabled?: boolean;
+  show_pass_debug?: boolean;
+  show_name_debug?: boolean;
+  show_pass_preview?: boolean;
+  show_pass_similarity?: boolean;
+  show_check_flash?: boolean;
+  show_fight_flag?: boolean;
+  show_pass_flag?: boolean;
 }
 
 export interface UserConfig {
@@ -52,6 +61,7 @@ export interface UserConfig {
   detection: DetectionConfig;
   detection_profiles?: DetectionProfile[];
   active_profile?: string | null;
+  overlay?: OverlayConfig;
 }
 
 export type PassColor = [number, number, number];
@@ -67,6 +77,15 @@ export interface DetectionProfile {
   detection: DetectionConfig;
 }
 
+export interface OverlayConfig {
+  show_pass_preview?: boolean;
+  show_pass_similarity?: boolean;
+  show_check_flash?: boolean;
+  show_fight_flag?: boolean;
+  show_pass_flag?: boolean;
+  show_name_ocr?: boolean;
+}
+
 export interface DetectionSnapshot {
   in_fight: boolean;
   boutique_match: boolean;
@@ -74,6 +93,12 @@ export interface DetectionSnapshot {
   timeline_pass: boolean;
   timeline_allies: boolean;
   timeline_opponents: boolean;
+  pass_similarity?: number | null;
+  pass_preview_width?: number | null;
+  pass_preview_height?: number | null;
+  pass_preview_rgba?: number[] | null;
+  name_ocr_text?: string | null;
+  name_ocr_confidence?: number | null;
 }
 
 export interface WindowSnapshot {
@@ -128,8 +153,12 @@ export interface CalibrationWindow {
 
 export interface CalibrationContext {
   window: CalibrationWindow;
-  region: CaptureRegion;
-  custom_region?: CaptureRegion | null;
+  pass_region: CaptureRegion;
+  pass_custom_region?: CaptureRegion | null;
+  name_region: CaptureRegion;
+  name_custom_region?: CaptureRegion | null;
+  player_region: CaptureRegion;
+  player_custom_region?: CaptureRegion | null;
 }
 
 export interface RegionCapture {

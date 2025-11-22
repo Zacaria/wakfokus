@@ -16,6 +16,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 directories = { workspace = true }
 image = { version = "0.25", optional = true }
+ocrs = "0.7"
+rten = "0.9"
 
 [features]
 default = []

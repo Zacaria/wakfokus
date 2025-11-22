@@ -29,6 +29,8 @@ pub struct UserConfig {
     pub detection_profiles: Vec<DetectionProfile>,
     #[serde(default)]
     pub active_profile: Option<String>,
+    #[serde(default)]
+    pub overlay: OverlayConfig,
 }
 
 impl Default for UserConfig {
@@ -44,6 +46,7 @@ impl Default for UserConfig {
             detection: DetectionConfig::default(),
             detection_profiles: Vec::new(),
             active_profile: None,
+            overlay: OverlayConfig::default(),
         }
     }
 }
@@ -60,6 +63,10 @@ pub struct DetectionConfig {
     pub pass_template_size: u32,
     #[serde(default = "default_match_threshold")]
     pub match_threshold: f32,
+    #[serde(default)]
+    pub player_name_region: Option<CaptureRegion>,
+    #[serde(default)]
+    pub ocr_enabled: bool,
 }
 
 fn default_match_threshold() -> f32 {
@@ -68,6 +75,39 @@ fn default_match_threshold() -> f32 {
 
 fn default_pattern_size() -> u32 {
     32
+}
+
+fn default_show_debug() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverlayConfig {
+    #[serde(default = "default_show_debug")]
+    pub show_pass_preview: bool,
+    #[serde(default = "default_show_debug")]
+    pub show_pass_similarity: bool,
+    #[serde(default = "default_show_debug")]
+    pub show_check_flash: bool,
+    #[serde(default = "default_show_debug")]
+    pub show_fight_flag: bool,
+    #[serde(default = "default_show_debug")]
+    pub show_pass_flag: bool,
+    #[serde(default = "default_show_debug")]
+    pub show_name_ocr: bool,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            show_pass_preview: true,
+            show_pass_similarity: true,
+            show_check_flash: true,
+            show_fight_flag: true,
+            show_pass_flag: true,
+            show_name_ocr: true,
+        }
+    }
 }
 
 fn round_match_threshold(value: f32) -> f32 {
@@ -262,6 +302,14 @@ impl ConfigStore {
         });
     }
 
+    pub fn set_player_name_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.player_name_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.player_name_region
+        });
+    }
+
     pub fn set_pass_colors(&self, colors: Option<Vec<PassColor>>) {
         self.update(|cfg| {
             cfg.detection.pass_colors = colors.map(normalize_colors);
@@ -292,6 +340,56 @@ impl ConfigStore {
             cfg.detection.match_threshold = rounded;
             normalize_profiles(cfg);
             cfg.detection.match_threshold
+        })
+    }
+
+    pub fn set_ocr_enabled(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.detection.ocr_enabled = enabled;
+            normalize_profiles(cfg);
+            cfg.detection.ocr_enabled
+        })
+    }
+
+    pub fn set_show_pass_preview(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_pass_preview = enabled;
+            cfg.overlay.show_pass_preview
+        })
+    }
+
+    pub fn set_show_pass_similarity(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_pass_similarity = enabled;
+            cfg.overlay.show_pass_similarity
+        })
+    }
+
+    pub fn set_show_check_flash(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_check_flash = enabled;
+            cfg.overlay.show_check_flash
+        })
+    }
+
+    pub fn set_show_fight_flag(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_fight_flag = enabled;
+            cfg.overlay.show_fight_flag
+        })
+    }
+
+    pub fn set_show_pass_flag(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_pass_flag = enabled;
+            cfg.overlay.show_pass_flag
+        })
+    }
+
+    pub fn set_show_name_ocr(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_name_ocr = enabled;
+            cfg.overlay.show_name_ocr
         })
     }
 
@@ -783,6 +881,8 @@ mod tests {
                 pass_colors: Some(vec![PassColor { r: 1, g: 2, b: 3 }]),
                 pass_template_size: default_pattern_size(),
                 match_threshold: default_match_threshold(),
+                player_name_region: None,
+                ocr_enabled: false,
                 pass_template: Some(PassTemplate {
                     width: 2,
                     height: 2,

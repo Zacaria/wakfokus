@@ -9,6 +9,12 @@ run:
 	set -euo pipefail
 	cargo run -p wakfocus-desktop
 
+# Build and run the desktop app in release mode (for faster OCR/compute paths)
+run-release:
+	set -euo pipefail
+	pnpm --dir apps/desktop build
+	cargo run -p wakfocus-desktop --release
+
 # Launch the Tauri dev environment (frontend + backend hot reload)
 tauri-dev:
 	set -euo pipefail; cd apps/desktop; pnpm tauri dev

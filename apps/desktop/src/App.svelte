@@ -47,6 +47,13 @@
     savePassRegion,
     setMatchThreshold,
     setTemplateSize,
+    setOcrEnabled,
+    setShowPassPreview,
+    setShowPassSimilarity,
+    setShowCheckFlash,
+    setShowFightFlag,
+    setShowPassFlag,
+    setShowNameOcr,
     saveProfile,
     loadProfile,
     deleteProfile,
@@ -82,6 +89,13 @@
   let matchThreshold = 0.1;
   $: matchThresholdDisplay = Number(matchThreshold).toFixed(2);
   let templateSize = 32;
+  let ocrEnabled = false;
+  let showPassPreview = true;
+  let showPassSimilarity = true;
+  let showCheckFlash = true;
+  let showFightFlag = true;
+  let showPassFlag = true;
+  let showNameOcr = true;
 
   onMount(() => {
     initAppState();
@@ -101,6 +115,19 @@
 
   $: if ($config?.detection?.pass_template_size !== undefined) {
     templateSize = $config.detection.pass_template_size;
+  }
+
+  $: if ($config?.detection?.ocr_enabled !== undefined) {
+    ocrEnabled = $config.detection.ocr_enabled ?? false;
+  }
+
+  $: if ($config?.overlay) {
+    showPassPreview = $config.overlay.show_pass_preview ?? true;
+    showPassSimilarity = $config.overlay.show_pass_similarity ?? true;
+    showCheckFlash = $config.overlay.show_check_flash ?? true;
+    showFightFlag = $config.overlay.show_fight_flag ?? true;
+    showPassFlag = $config.overlay.show_pass_flag ?? true;
+    showNameOcr = $config.overlay.show_name_ocr ?? true;
   }
 
   async function handleToggle(action: () => Promise<unknown>) {
@@ -181,6 +208,8 @@
     return `x:${region.x}, y:${region.y}, w:${region.width}, h:${region.height}`;
   }
 
+  const nameRegionText = passRegionText;
+
   async function openCalibrator() {
     try {
       await openCalibrationWindow();
@@ -232,6 +261,40 @@
     const num = typeof value === "string" ? Number(value) : value;
     templateSize = num;
     await handleToggle(() => setTemplateSize(num));
+  }
+
+  async function handleOcrToggle(next: boolean) {
+    ocrEnabled = next;
+    await handleToggle(() => setOcrEnabled(next));
+  }
+
+  async function handleAuxToggle(kind: 'preview' | 'similarity' | 'flash' | 'fight' | 'pass', next: boolean) {
+    switch (kind) {
+      case 'preview':
+        showPassPreview = next;
+        await handleToggle(() => setShowPassPreview(next));
+        break;
+      case 'similarity':
+        showPassSimilarity = next;
+        await handleToggle(() => setShowPassSimilarity(next));
+        break;
+      case 'flash':
+        showCheckFlash = next;
+        await handleToggle(() => setShowCheckFlash(next));
+        break;
+      case 'fight':
+        showFightFlag = next;
+        await handleToggle(() => setShowFightFlag(next));
+        break;
+      case 'pass':
+        showPassFlag = next;
+        await handleToggle(() => setShowPassFlag(next));
+        break;
+      case 'name':
+        showNameOcr = next;
+        await handleToggle(() => setShowNameOcr(next));
+        break;
+    }
   }
 
   async function handleSaveProfile(name?: string) {
@@ -301,6 +364,7 @@
         <TabsList>
           <TabsTrigger value="settings">Paramètres</TabsTrigger>
           <TabsTrigger value="profiles">Profils</TabsTrigger>
+          <TabsTrigger value="aux">Aux</TabsTrigger>
           <TabsTrigger value="logs">Logs</TabsTrigger>
         </TabsList>
 
@@ -602,6 +666,28 @@
           >
             <div class="flex items-center justify-between gap-3">
               <div>
+                <h2 class="text-base font-semibold">OCR du nom</h2>
+                <p class="text-xs text-muted-foreground">
+                  Active l'OCR sur la zone du nom (scan toutes les fenêtres).
+                </p>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={ocrEnabled}
+                  on:change={(event) => handleOcrToggle(event.target.checked)}
+                />
+                <span class="text-xs text-muted-foreground">Activer</span>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
                 <h2 class="text-base font-semibold">Match Threshold</h2>
                 <p class="text-xs text-muted-foreground">
                   Ajuste la tolérance de similarité du template PASS (0 = strict, 1 = très tolérant).
@@ -691,6 +777,9 @@
                 <p class="text-xs text-muted-foreground">
                   {passRegionText($config?.detection?.pass_region ?? null)}
                 </p>
+                <p class="text-xs text-muted-foreground">
+                  Nom: {nameRegionText($config?.detection?.player_name_region ?? null)}
+                </p>
               </div>
               <div class="flex gap-2">
                 <Button size="sm" variant="secondary" on:click={copyPassRegion}
@@ -705,6 +794,81 @@
                   Réinitialiser
                 </Button>
               </div>
+            </div>
+          </section>
+        </TabsContent>
+
+        <TabsContent
+          value="aux"
+          className="mt-4 space-y-4 border-none p-0"
+        >
+          <section
+            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-semibold">Affichage overlay</h2>
+                <p class="text-xs text-muted-foreground">
+                  Contrôle ce qui s'affiche dans la fenêtre auxiliaire.
+                </p>
+              </div>
+            </div>
+
+            <div class="grid gap-3 md:grid-cols-2">
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showCheckFlash}
+                  on:change={(event) => handleAuxToggle('flash', event.target.checked)}
+                />
+                <span>Flash de vérification</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showFightFlag}
+                  on:change={(event) => handleAuxToggle('fight', event.target.checked)}
+                />
+                <span>État Fight</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showPassFlag}
+                  on:change={(event) => handleAuxToggle('pass', event.target.checked)}
+                />
+                <span>État Pass</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showPassSimilarity}
+                  on:change={(event) => handleAuxToggle('similarity', event.target.checked)}
+                />
+                <span>Seuil (similarité)</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showPassPreview}
+                  on:change={(event) => handleAuxToggle('preview', event.target.checked)}
+                />
+                <span>Vignette PASS</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showNameOcr}
+                  on:change={(event) => handleAuxToggle('name', event.target.checked)}
+                />
+                <span>Texte OCR</span>
+              </label>
             </div>
           </section>
         </TabsContent>
