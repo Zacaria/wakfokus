@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use directories::BaseDirs;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,10 @@ pub struct UserConfig {
     pub aux_window: AuxWindowConfig,
     #[serde(default)]
     pub detection: DetectionConfig,
+    #[serde(default)]
+    pub detection_profiles: Vec<DetectionProfile>,
+    #[serde(default)]
+    pub active_profile: Option<String>,
 }
 
 impl Default for UserConfig {
@@ -38,6 +42,8 @@ impl Default for UserConfig {
             theme: Theme::Dark,
             aux_window: AuxWindowConfig::default(),
             detection: DetectionConfig::default(),
+            detection_profiles: Vec::new(),
+            active_profile: None,
         }
     }
 }
@@ -50,6 +56,22 @@ pub struct DetectionConfig {
     pub pass_colors: Option<Vec<PassColor>>,
     #[serde(default)]
     pub pass_template: Option<PassTemplate>,
+    #[serde(default = "default_pattern_size")]
+    pub pass_template_size: u32,
+    #[serde(default = "default_match_threshold")]
+    pub match_threshold: f32,
+}
+
+fn default_match_threshold() -> f32 {
+    0.10
+}
+
+fn default_pattern_size() -> u32 {
+    32
+}
+
+fn round_match_threshold(value: f32) -> f32 {
+    ((value * 100.0).round() / 100.0).clamp(0.0, 1.0)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,13 +166,20 @@ pub struct ConfigStore {
     state: RwLock<UserConfig>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectionProfile {
+    pub name: String,
+    pub detection: DetectionConfig,
+}
+
 impl ConfigStore {
     pub fn load() -> Result<Self> {
         let paths = ConfigPaths::discover()?;
-        let state = match load_config_from_disk(&paths) {
+        let mut state = match load_config_from_disk(&paths) {
             Ok(config) => config,
             Err(_) => UserConfig::default(),
         };
+        normalize_profiles(&mut state);
 
         // Always persist once so the file exists for future runs.
         save_config(&paths.config_file, &state)?;
@@ -228,6 +257,7 @@ impl ConfigStore {
     pub fn set_pass_region(&self, region: Option<CaptureRegion>) {
         self.update(|cfg| {
             cfg.detection.pass_region = region.map(normalize_region);
+            normalize_profiles(cfg);
             cfg.detection.pass_region
         });
     }
@@ -235,6 +265,7 @@ impl ConfigStore {
     pub fn set_pass_colors(&self, colors: Option<Vec<PassColor>>) {
         self.update(|cfg| {
             cfg.detection.pass_colors = colors.map(normalize_colors);
+            normalize_profiles(cfg);
             cfg.detection.pass_colors.clone()
         });
     }
@@ -242,8 +273,84 @@ impl ConfigStore {
     pub fn set_pass_template(&self, template: Option<PassTemplate>) {
         self.update(|cfg| {
             cfg.detection.pass_template = template;
+            normalize_profiles(cfg);
             cfg.detection.pass_template.clone()
         });
+    }
+
+    pub fn set_pass_template_size(&self, size: u32) -> u32 {
+        self.update(|cfg| {
+            cfg.detection.pass_template_size = clamp_template_size(size);
+            normalize_profiles(cfg);
+            cfg.detection.pass_template_size
+        })
+    }
+
+    pub fn set_match_threshold(&self, value: f32) -> f32 {
+        self.update(|cfg| {
+            let rounded = round_match_threshold(value);
+            cfg.detection.match_threshold = rounded;
+            normalize_profiles(cfg);
+            cfg.detection.match_threshold
+        })
+    }
+
+    pub fn save_detection_profile(&self, name: String) -> UserConfig {
+        self.update(|cfg| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return cfg.clone();
+            }
+            upsert_profile(cfg, trimmed.to_string(), cfg.detection.clone());
+            cfg.active_profile = Some(trimmed.to_string());
+            normalize_profiles(cfg);
+            cfg.clone()
+        })
+    }
+
+    pub fn load_detection_profile(&self, name: String) -> Result<UserConfig> {
+        self.update(|cfg| {
+            let target = name.trim();
+            if target.is_empty() {
+                return Err(anyhow!("profile name required"));
+            }
+            if let Some(profile) = cfg
+                .detection_profiles
+                .iter()
+                .find(|p| p.name == target)
+                .cloned()
+            {
+                cfg.detection = profile.detection;
+                cfg.active_profile = Some(profile.name);
+                normalize_profiles(cfg);
+                Ok(cfg.clone())
+            } else {
+                Err(anyhow!("profile not found"))
+            }
+        })
+    }
+
+    pub fn delete_detection_profile(&self, name: String) -> UserConfig {
+        self.update(|cfg| {
+            let target = name.trim();
+            cfg.detection_profiles.retain(|p| p.name != target);
+            if cfg.detection_profiles.is_empty() {
+                cfg.detection_profiles.push(DetectionProfile {
+                    name: "default".into(),
+                    detection: cfg.detection.clone(),
+                });
+            }
+            if cfg.active_profile.as_deref() == Some(target) {
+                if let Some(first) = cfg.detection_profiles.first() {
+                    cfg.active_profile = Some(first.name.clone());
+                    cfg.detection = first.detection.clone();
+                } else {
+                    cfg.active_profile = None;
+                }
+            }
+            normalize_profiles(cfg);
+            cfg.clone()
+        })
     }
 
     pub fn paths(&self) -> &ConfigPaths {
@@ -454,6 +561,71 @@ fn normalize_colors(colors: Vec<PassColor>) -> Vec<PassColor> {
         .collect()
 }
 
+fn normalize_profiles(config: &mut UserConfig) {
+    config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
+    if config.detection_profiles.is_empty() {
+        config.detection_profiles.push(DetectionProfile {
+            name: "default".into(),
+            detection: config.detection.clone(),
+        });
+    }
+    if config.active_profile.is_none() {
+        config
+            .active_profile
+            .clone_from(&config.detection_profiles.first().map(|p| p.name.clone()));
+    }
+    if let Some(active) = &config.active_profile {
+        if !config
+            .detection_profiles
+            .iter()
+            .any(|p| p.name == *active)
+        {
+            if let Some(first) = config.detection_profiles.first() {
+                config.active_profile = Some(first.name.clone());
+            }
+        }
+    }
+
+    sync_active_profile_data(config);
+}
+
+fn sync_active_profile_data(config: &mut UserConfig) {
+    config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
+    config.detection.pass_template_size = clamp_template_size(config.detection.pass_template_size);
+    if let Some(active) = &config.active_profile {
+        if let Some(profile) = config
+            .detection_profiles
+            .iter_mut()
+            .find(|p| p.name == *active)
+        {
+            profile.detection = config.detection.clone();
+        }
+    }
+}
+
+fn upsert_profile(config: &mut UserConfig, name: String, detection: DetectionConfig) {
+    if let Some(profile) = config
+        .detection_profiles
+        .iter_mut()
+        .find(|p| p.name == name)
+    {
+        profile.detection = detection;
+    } else {
+        config.detection_profiles.push(DetectionProfile { name, detection });
+    }
+}
+
+fn clamp_template_size(size: u32) -> u32 {
+    match size {
+        12 => 12,
+        32 => 32,
+        64 => 64,
+        128 => 128,
+        256 => 256,
+        _ => default_pattern_size(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PassTemplate {
     pub width: u32,
@@ -463,20 +635,28 @@ pub struct PassTemplate {
 
 impl PassTemplate {
     pub fn from_frame(frame: &crate::platform::FrameBuffer) -> Option<Self> {
-        const TARGET_MAX: u32 = 32;
-        const TARGET_MIN: u32 = 16;
+        Self::from_frame_with_size(frame, default_pattern_size())
+    }
+
+    pub fn from_frame_with_size(
+        frame: &crate::platform::FrameBuffer,
+        target: u32,
+    ) -> Option<Self> {
+        const TARGET_MAX: u32 = 256;
+        const TARGET_MIN: u32 = 12;
         if frame.width == 0 || frame.height == 0 {
             return None;
         }
-        let target = frame
+        let side = frame
             .width
             .min(frame.height)
             .min(TARGET_MAX)
-            .max(TARGET_MIN);
-        let data = downsample_grayscale(frame, target, target)?;
+            .max(TARGET_MIN)
+            .min(target.max(TARGET_MIN));
+        let data = downsample_grayscale(frame, side, side)?;
         Some(Self {
-            width: target,
-            height: target,
+            width: side,
+            height: side,
             data,
         })
     }
@@ -601,6 +781,8 @@ mod tests {
                     height: 40,
                 }),
                 pass_colors: Some(vec![PassColor { r: 1, g: 2, b: 3 }]),
+                pass_template_size: default_pattern_size(),
+                match_threshold: default_match_threshold(),
                 pass_template: Some(PassTemplate {
                     width: 2,
                     height: 2,
@@ -660,20 +842,20 @@ mod tests {
     }
 
     #[test]
-    fn pass_template_from_frame_downsamples() {
-        let frame = crate::platform::FrameBuffer {
-            width: 2,
-            height: 2,
-            pixels: vec![
+fn pass_template_from_frame_downsamples() {
+    let frame = crate::platform::FrameBuffer {
+        width: 2,
+        height: 2,
+        pixels: vec![
                 0, 0, 0, 255, // black
                 255, 255, 255, 255, // white
                 30, 60, 90, 255, // mixed
-                10, 20, 30, 255, // darker
-            ],
-        };
-        let template = PassTemplate::from_frame(&frame).expect("template");
-        assert!(template.width >= 16 && template.width <= 32);
-        assert_eq!(template.width, template.height);
-        assert!(!template.data.is_empty());
-    }
+            10, 20, 30, 255, // darker
+        ],
+    };
+    let template = PassTemplate::from_frame_with_size(&frame, 64).expect("template");
+    assert!(template.width >= 12 && template.width <= 64);
+    assert_eq!(template.width, template.height);
+    assert!(!template.data.is_empty());
+}
 }

@@ -40,12 +40,36 @@ export function setTheme(theme: Theme) {
   return invoke<UserConfig>("set_theme", { theme });
 }
 
+export function setMatchThreshold(value: number) {
+  return invoke<UserConfig>("set_match_threshold", { value });
+}
+
+export function setTemplateSize(value: number) {
+  return invoke<UserConfig>("set_template_size", { value });
+}
+
+export function saveProfile(name: string) {
+  return invoke<UserConfig>("save_profile", { name });
+}
+
+export function loadProfile(name: string) {
+  return invoke<UserConfig>("load_profile", { name });
+}
+
+export function deleteProfile(name: string) {
+  return invoke<UserConfig>("delete_profile", { name });
+}
+
 export function copySoundFile(path: string) {
   return invoke<void>("copy_sound_file", { path });
 }
 
 export function focusWindow(handle: number) {
   return invoke<void>("focus_window", { handle });
+}
+
+export function focusNextWindow() {
+  return invoke<void>("focus_next_window");
 }
 
 export function openPermissionSettings(permission: PermissionState) {

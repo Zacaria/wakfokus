@@ -229,10 +229,14 @@ pub fn matches_boutique(frame: &FrameBuffer) -> bool {
     BOUTIQUE_RULES.iter().all(|rule| rule.matches(frame))
 }
 
-pub fn matches_pass_template(frame: &FrameBuffer, template: &PassTemplate) -> bool {
-    const MAX_DIFF: f32 = 0.22; // lower is more similar
+pub fn matches_pass_template(
+    frame: &FrameBuffer,
+    template: &PassTemplate,
+    max_diff: f32,
+) -> bool {
+    let threshold = max_diff.max(0.0);
     match template.similarity(frame) {
-        Some(score) => score <= MAX_DIFF,
+        Some(score) => score <= threshold,
         None => false,
     }
 }

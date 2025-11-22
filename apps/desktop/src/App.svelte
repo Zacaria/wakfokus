@@ -45,6 +45,11 @@
     setAuxVisible,
     openCalibrationWindow,
     savePassRegion,
+    setMatchThreshold,
+    setTemplateSize,
+    saveProfile,
+    loadProfile,
+    deleteProfile,
   } from "$lib/api";
 
   const positionOptions: { value: NotificationPosition; label: string }[] = [
@@ -72,10 +77,31 @@
   };
 
   let activeTab = "settings";
+  let profileName = "";
+  let lastActiveProfile = "";
+  let matchThreshold = 0.1;
+  $: matchThresholdDisplay = Number(matchThreshold).toFixed(2);
+  let templateSize = 32;
 
   onMount(() => {
     initAppState();
   });
+
+  $: if (
+    $config?.active_profile &&
+    $config.active_profile !== lastActiveProfile
+  ) {
+    profileName = $config.active_profile;
+    lastActiveProfile = $config.active_profile;
+  }
+
+  $: if ($config?.detection?.match_threshold !== undefined) {
+    matchThreshold = $config.detection.match_threshold;
+  }
+
+  $: if ($config?.detection?.pass_template_size !== undefined) {
+    templateSize = $config.detection.pass_template_size;
+  }
 
   async function handleToggle(action: () => Promise<unknown>) {
     try {
@@ -194,6 +220,46 @@
       toast({ title: "Région PASS réinitialisée" });
     });
   }
+
+  async function handleMatchThresholdChange(value: number | string) {
+    const num = Math.round(Number(value) * 100) / 100;
+    if (Number.isNaN(num)) return;
+    matchThreshold = num;
+    await handleToggle(() => setMatchThreshold(num));
+  }
+
+  async function handleTemplateSizeChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    templateSize = num;
+    await handleToggle(() => setTemplateSize(num));
+  }
+
+  async function handleSaveProfile(name?: string) {
+    const target = (name ?? profileName).trim();
+    if (!target) {
+      toast({ title: "Nom de profil requis", variant: "error" });
+      return;
+    }
+    await handleToggle(() => saveProfile(target));
+    profileName = target;
+  }
+
+  async function handleLoadProfile(name: string) {
+    const target = name.trim();
+    if (!target) return;
+    await handleToggle(() => loadProfile(target));
+    profileName = target;
+  }
+
+  async function handleDeleteProfile(name: string) {
+    const target = name.trim();
+    if (!target) return;
+    if (!confirm(`Supprimer le profil "${target}" ?`)) return;
+    await handleToggle(() => deleteProfile(target));
+    if (profileName === target) {
+      profileName = $config?.active_profile ?? "";
+    }
+  }
 </script>
 
 <div class="h-screen w-full bg-transparent text-foreground">
@@ -234,6 +300,7 @@
       >
         <TabsList>
           <TabsTrigger value="settings">Paramètres</TabsTrigger>
+          <TabsTrigger value="profiles">Profils</TabsTrigger>
           <TabsTrigger value="logs">Logs</TabsTrigger>
         </TabsList>
 
@@ -378,43 +445,6 @@
           <section
             class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
           >
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <h2 class="text-base font-semibold">Calibration PASS</h2>
-                <p class="text-xs text-muted-foreground">
-                  Ajustez la zone du bouton PASS sans relancer l'app.
-                </p>
-              </div>
-              <Button size="sm" on:click={openCalibrator}>Calibrer</Button>
-            </div>
-            <div
-              class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/40 bg-black/20 px-3 py-3"
-            >
-              <div>
-                <p class="text-sm font-medium">Région actuelle</p>
-                <p class="text-xs text-muted-foreground">
-                  {passRegionText($config?.detection?.pass_region ?? null)}
-                </p>
-              </div>
-              <div class="flex gap-2">
-                <Button size="sm" variant="secondary" on:click={copyPassRegion}
-                  >Copier</Button
-                >
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  on:click={resetPassRegion}
-                  disabled={!$config?.detection?.pass_region}
-                >
-                  Réinitialiser
-                </Button>
-              </div>
-            </div>
-          </section>
-
-          <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
-          >
             <div class="flex items-center justify-between">
               <h2 class="text-base font-semibold">Fenêtres détectées</h2>
               <span class="text-sm text-muted-foreground"
@@ -483,6 +513,200 @@
               Dernier événement: {$lastEvent.kind} — {#if $lastEvent.character_name}{$lastEvent.character_name}{/if}
             </div>
           {/if}
+        </TabsContent>
+
+        <TabsContent
+          value="profiles"
+          className="mt-4 space-y-4 border-none p-0"
+        >
+          <section
+            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-semibold">Profils de détection</h2>
+                <p class="text-xs text-muted-foreground">
+                  Créez, chargez ou supprimez des profils pour tester différentes
+                  configurations.
+                </p>
+              </div>
+            </div>
+
+            <div class="grid gap-4 md:grid-cols-2">
+              <div class="space-y-2">
+                <label class="text-sm font-medium" for="profile-active">Profil actif</label>
+                <p class="text-xs text-muted-foreground">
+                  {$config?.active_profile ?? "Aucun"}
+                </p>
+                <div class="flex items-center gap-2">
+                  <input
+                    id="profile-active"
+                    class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
+                    placeholder="Nom du profil"
+                    bind:value={profileName}
+                  />
+                  <Button size="sm" on:click={() => handleSaveProfile(profileName)}>
+                    Sauver
+                  </Button>
+                </div>
+                <p class="text-[11px] text-muted-foreground">
+                  Sauvegarde ou écrase le profil indiqué avec les réglages actuels.
+                </p>
+              </div>
+
+              <div class="space-y-2">
+                <label class="text-sm font-medium" for="profile-list">Profils disponibles</label>
+                <div
+                  id="profile-list"
+                  class="space-y-2 rounded-lg border border-border/40 bg-black/20 p-2 text-sm"
+                >
+                  {#if $config?.detection_profiles && $config.detection_profiles.length > 0}
+                    {#each $config.detection_profiles as profile (profile.name)}
+                      <div
+                        class="flex items-center justify-between rounded-md px-2 py-1 hover:bg-white/5"
+                      >
+                        <div class="text-xs">
+                          <p class="font-semibold">{profile.name}</p>
+                          <p class="text-[11px] text-muted-foreground">
+                            Match Threshold: {(profile.detection?.match_threshold ?? 0.1).toFixed(2)}
+                          </p>
+                        </div>
+                        <div class="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            on:click={() => handleLoadProfile(profile.name)}
+                          >
+                            Charger
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            on:click={() => handleDeleteProfile(profile.name)}
+                          >
+                            Suppr
+                          </Button>
+                        </div>
+                      </div>
+                    {/each}
+                  {:else}
+                    <p class="text-xs text-muted-foreground">Aucun profil.</p>
+                  {/if}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-semibold">Match Threshold</h2>
+                <p class="text-xs text-muted-foreground">
+                  Ajuste la tolérance de similarité du template PASS (0 = strict, 1 = très tolérant).
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-col gap-3 md:flex-row md:items-center">
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={matchThreshold}
+                on:input={(event) => handleMatchThresholdChange(event.target.value)}
+                class="w-full md:w-2/3"
+              />
+              <div class="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  class="w-24 rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
+                  value={matchThresholdDisplay}
+                  on:input={(event) => handleMatchThresholdChange(event.target.value)}
+                />
+                <span class="text-xs text-muted-foreground">Actif</span>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-semibold">Taille du template PASS</h2>
+                <p class="text-xs text-muted-foreground">
+                  Choisissez la taille de la capture du bouton PASS (recalibrée automatiquement).
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-col gap-3 md:flex-row md:items-center">
+              <div class="flex flex-wrap gap-2">
+                {#each [12, 32, 64, 128, 256] as size}
+                  <Button
+                    size="sm"
+                    variant={templateSize === size ? "secondary" : "outline"}
+                    on:click={() => handleTemplateSizeChange(size)}
+                  >
+                    {size}px
+                  </Button>
+                {/each}
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="12"
+                  max="256"
+                  step="1"
+                  class="w-24 rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
+                  bind:value={templateSize}
+                  on:input={() => handleTemplateSizeChange(templateSize)}
+                />
+                <span class="text-xs text-muted-foreground">Actif</span>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-semibold">Calibration PASS (Profil)</h2>
+                <p class="text-xs text-muted-foreground">
+                  Ajuste la zone du bouton PASS pour le profil actif. La région est sauvée dans le profil.
+                </p>
+              </div>
+              <Button size="sm" on:click={openCalibrator}>Calibrer</Button>
+            </div>
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/40 bg-black/20 px-3 py-3"
+            >
+              <div>
+                <p class="text-sm font-medium">Région actuelle</p>
+                <p class="text-xs text-muted-foreground">
+                  {passRegionText($config?.detection?.pass_region ?? null)}
+                </p>
+              </div>
+              <div class="flex gap-2">
+                <Button size="sm" variant="secondary" on:click={copyPassRegion}
+                  >Copier</Button
+                >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  on:click={resetPassRegion}
+                  disabled={!$config?.detection?.pass_region}
+                >
+                  Réinitialiser
+                </Button>
+              </div>
+            </div>
+          </section>
         </TabsContent>
 
         <TabsContent

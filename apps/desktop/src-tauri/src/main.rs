@@ -228,6 +228,12 @@ fn main() {
             get_calibration_context,
             capture_calibration_region,
             save_pass_region,
+            set_match_threshold,
+            set_template_size,
+            save_profile,
+            load_profile,
+            delete_profile,
+            focus_next_window,
             toggle_focus,
             toggle_notify,
             toggle_notify_end,
@@ -688,11 +694,14 @@ fn save_pass_region(
     let window = select_wakfu_window(&state.platform, None)?;
     let region_to_use = region.unwrap_or_else(|| rules::pass_region(&window.bounds));
     let clamped_region = region_to_use.clamp(&window.bounds);
+    let template_size = state.config.snapshot().detection.pass_template_size;
     let pass_template = state
         .platform
         .capture_region(window.handle, clamped_region)
         .ok()
-        .and_then(|frame| wakfocus_core::config::PassTemplate::from_frame(&frame));
+        .and_then(|frame| {
+            wakfocus_core::config::PassTemplate::from_frame_with_size(&frame, template_size)
+        });
 
     state.config.set_pass_region(region);
     state.config.set_pass_colors(pass_colors.map(|colors| {
@@ -775,6 +784,104 @@ fn set_theme(theme: Theme, state: State<'_, AppState>, app_handle: AppHandle) ->
 }
 
 #[tauri::command]
+fn set_match_threshold(
+    value: f32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_match_threshold(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_template_size(
+    value: u32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    let size = state.config.set_pass_template_size(value);
+
+    // Try to regenerate template with new size using current region.
+    let snapshot = state.config.snapshot();
+    let window = select_wakfu_window(&state.platform, None)?;
+    let (region, _) = resolved_pass_region(&window.bounds, &snapshot);
+    let pass_template = state
+        .platform
+        .capture_region(window.handle, region)
+        .ok()
+        .and_then(|frame| wakfocus_core::config::PassTemplate::from_frame_with_size(&frame, size));
+    state.config.set_pass_template(pass_template);
+
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Taille du template PASS définie sur {size}px"),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn save_profile(
+    name: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    if name.trim().is_empty() {
+        return Err("Nom du profil requis".into());
+    }
+    state.config.save_detection_profile(name.clone());
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Profil \"{}\" enregistré.", name.trim()),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn load_profile(
+    name: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    if name.trim().is_empty() {
+        return Err("Nom du profil requis".into());
+    }
+    state
+        .config
+        .load_detection_profile(name.clone())
+        .map_err(|err| err.to_string())?;
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Profil \"{}\" chargé.", name.trim()),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn delete_profile(
+    name: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    if name.trim().is_empty() {
+        return Err("Nom du profil requis".into());
+    }
+    state.config.delete_detection_profile(name.clone());
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Profil \"{}\" supprimé.", name.trim()),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
 fn set_aux_window_visible(
     visible: bool,
     app_handle: AppHandle,
@@ -806,6 +913,41 @@ fn focus_window(
     if result.is_ok() {
         let mut guard = state.last_focused.write();
         *guard = Some(WindowHandle(handle));
+    }
+    focus_auxiliary_window(&app_handle);
+    result
+}
+
+#[tauri::command]
+fn focus_next_window(
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    let snapshot = state.runtime.snapshot();
+    if snapshot.windows.is_empty() {
+        return Err("Aucune fenêtre Wakfu détectée".into());
+    }
+
+    let current = { *state.last_focused.read() };
+    let mut idx = 0usize;
+    if let Some(handle) = current {
+        if let Some(pos) = snapshot
+            .windows
+            .iter()
+            .position(|w| w.handle == handle)
+        {
+            idx = (pos + 1) % snapshot.windows.len();
+        }
+    }
+
+    let target = snapshot.windows[idx].handle;
+    let result = state
+        .platform
+        .focus_window(target)
+        .map_err(|err| format!("{err}"));
+    if result.is_ok() {
+        let mut guard = state.last_focused.write();
+        *guard = Some(target);
     }
     focus_auxiliary_window(&app_handle);
     result

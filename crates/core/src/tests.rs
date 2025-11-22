@@ -73,16 +73,16 @@ fn timeline_pass_rules_reject_when_insufficient_hits() {
 #[test]
 fn pass_template_matches_exact_capture() {
     let frame = frame_with_columns(3, 3, &[[10, 20, 30], [200, 210, 220], [10, 20, 30]]);
-    let template = crate::config::PassTemplate::from_frame(&frame).expect("template");
-    assert!(rules::matches_pass_template(&frame, &template));
+    let template = crate::config::PassTemplate::from_frame_with_size(&frame, 32).expect("template");
+    assert!(rules::matches_pass_template(&frame, &template, 0.10));
 }
 
 #[test]
 fn pass_template_rejects_different_capture() {
     let frame = frame_with_columns(3, 3, &[[10, 20, 30], [200, 210, 220], [10, 20, 30]]);
-    let template = crate::config::PassTemplate::from_frame(&frame).expect("template");
+    let template = crate::config::PassTemplate::from_frame_with_size(&frame, 32).expect("template");
     let other = frame_with_columns(3, 3, &[[255, 255, 255], [255, 255, 255], [255, 255, 255]]);
-    assert!(!rules::matches_pass_template(&other, &template));
+    assert!(!rules::matches_pass_template(&other, &template, 0.10));
 }
 
 #[test]

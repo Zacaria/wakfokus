@@ -38,6 +38,7 @@ export interface DetectionConfig {
   pass_region?: CaptureRegion | null;
   pass_colors?: PassColor[] | null;
   pass_template?: PassTemplate | null;
+  match_threshold?: number;
 }
 
 export interface UserConfig {
@@ -49,6 +50,8 @@ export interface UserConfig {
   theme: Theme;
   aux_window: AuxWindowConfig;
   detection: DetectionConfig;
+  detection_profiles?: DetectionProfile[];
+  active_profile?: string | null;
 }
 
 export type PassColor = [number, number, number];
@@ -57,6 +60,11 @@ export interface PassTemplate {
   width: number;
   height: number;
   data: number[];
+}
+
+export interface DetectionProfile {
+  name: string;
+  detection: DetectionConfig;
 }
 
 export interface DetectionSnapshot {
