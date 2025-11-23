@@ -20,4 +20,4 @@ wakfocus-core = { path = "../../../crates/core" }
 wakfocus-platform-win = { path = "../../../crates/platform-win" }
 wakfocus-platform-mac = { path = "../../../crates/platform-mac" }
 wakfocus-audio = { path = "../../../crates/audio" }
-tauri = { version = "1.5", features = ["macos-private-api", "api-all"] }
+tauri = { version = "1.5", features = ["macos-private-api", "api-all", "devtools"] }

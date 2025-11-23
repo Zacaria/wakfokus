@@ -79,8 +79,9 @@
     screen_recording_required:
       "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran pour activer la détection.",
     accessibility_required:
-      "Donnez accès à Accessibilité pour cliquer automatiquement sur la fenêtre Wakfu.",
-    unknown: "Autorisation requise pour continuer.",
+      "Autorisez WakFocus dans Confidentialité > Accessibilité pour cliquer automatiquement sur la fenêtre Wakfu.",
+    unknown:
+      "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran et Accessibilité pour activer la détection.",
   };
 
   let activeTab = "settings";

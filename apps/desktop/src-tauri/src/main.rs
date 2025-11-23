@@ -184,6 +184,10 @@ fn main() {
         return;
     }
 
+    // Guard against devserver URLs leaking into release runs (blank window if localhost:1420 is down).
+    std::env::remove_var("TAURI_DEV_SERVER_URL");
+    std::env::remove_var("TAURI_DEVSERVER_URL");
+
     let platform: SharedPlatform = Arc::new(PlatformImpl::new());
     let config = Arc::new(ConfigStore::load().expect("Failed to load config"));
     let initial_aux_visible = config.snapshot().aux_window.visible;
@@ -223,6 +227,41 @@ fn main() {
             let snapshot = state.config.snapshot();
             apply_overlay_position(&handle, &snapshot);
             sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
+
+            // Trace loaded URLs for debugging blank windows / devserver leaks.
+            if let Some(window) = handle.get_window("main") {
+                let url = window.url();
+                tracing::info!(%url, "main window url");
+            } else {
+                tracing::warn!("main window missing during setup");
+            }
+            if let Some(window) = handle.get_window("notify") {
+                let url = window.url();
+                tracing::info!(%url, "notify window url");
+            } else {
+                tracing::warn!("notify window missing during setup");
+            }
+
+            // Trace the resolved page URL inside the webview; helps diagnose blank windows.
+            if let Some(window) = handle.get_window("main") {
+                let _ = window.eval(
+                    "console.log('[Tauri bootstrap][main]', { href: window.location.href, origin: window.location.origin });",
+                );
+            }
+            if let Some(window) = handle.get_window("notify") {
+                let _ = window.eval(
+                    "console.log('[Tauri bootstrap][notify]', { href: window.location.href, origin: window.location.origin });",
+                );
+            }
+
+            if std::env::var("TAURI_DEVTOOLS").is_ok() {
+                if let Some(window) = handle.get_window("main") {
+                    let _ = window.open_devtools();
+                }
+                if let Some(window) = handle.get_window("notify") {
+                    let _ = window.open_devtools();
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -384,7 +423,6 @@ fn process_turn_event(
             }
         }
         TurnEvent::PermissionRequired(state) => {
-            let missing_permission = format!("{state:?}");
             let message = match state {
                 PermissionState::ScreenRecordingRequired => {
                     "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran."
@@ -393,9 +431,10 @@ fn process_turn_event(
                 PermissionState::AccessibilityRequired => {
                     "Autorisez WakFocus dans Confidentialité > Accessibilité.".to_string()
                 }
-                _ => format!(
-                    "Autorisation requise pour continuer (permission manquante : {missing_permission})"
-                ),
+                PermissionState::Unknown | PermissionState::Granted => {
+                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran et Accessibilité."
+                        .to_string()
+                }
             };
 
             emit_status(handle, &message, "warning");

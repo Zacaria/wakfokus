@@ -347,7 +347,7 @@ fn process_window(
         detection.pass_preview_rgba = Some(rgba);
     }
 
-    if config.detection.ocr_enabled {
+    if in_fight && config.detection.ocr_enabled {
         let ocr_start = Instant::now();
         let due = entry
             .last_name_scan
@@ -446,9 +446,13 @@ fn process_window(
                 tracing::debug!(window = %info.title, "capture for ocr failed");
             }
         }
+    } else if !in_fight {
+        tracing::debug!(window = %info.title, "ocr skipped (not in fight)");
     } else {
         tracing::debug!(window = %info.title, "ocr disabled in config");
     }
+
+    let allow_turn_detection = in_fight;
 
     detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
     detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;
@@ -456,6 +460,11 @@ fn process_window(
     detection.overlay_show_fight_flag = config.overlay.show_fight_flag;
     detection.overlay_show_pass_flag = config.overlay.show_pass_flag;
     entry.set_detection(detection.clone());
+
+    if !allow_turn_detection {
+        entry.set_player_turn(false);
+        return Ok(());
+    }
     // if config.detection.pass_region.is_some() {
     //     let (r, g, b) = average_rgb(&timeline_frame);
     //     let pass_hits_1 = count_matches(&timeline_frame, [219, 177, 115], 35);
@@ -475,8 +484,6 @@ fn process_window(
     //     //     "pass detection sample"
     //     // );
     // }
-
-    let allow_turn_detection = in_fight || config.detection.pass_region.is_some();
 
     if allow_turn_detection && is_pass && !entry.is_player_turn && !another_turn_active {
         entry.set_player_turn(true);
