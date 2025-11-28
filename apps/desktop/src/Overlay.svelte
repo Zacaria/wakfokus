@@ -20,7 +20,10 @@
     pass_preview_rgba?: number[] | null;
     pass_preview_width?: number | null;
     pass_preview_height?: number | null;
-    name_text?: string | null;
+    accepted_name?: string | null;
+    raw_name?: string | null;
+    raw_confirmed?: boolean;
+    confirm_count?: number;
   }[] = [];
   let now = Date.now();
   let showPassPreview = true;
@@ -29,6 +32,8 @@
   let showFightFlag = true;
   let showPassFlag = true;
   let showNameOcr = true;
+  let showOcrDebug = false;
+  let ocrConfirmations = 5;
 
   function drawPreview(
     canvas: HTMLCanvasElement | null,
@@ -85,6 +90,9 @@
       showFightFlag = ov.show_fight_flag ?? true;
       showPassFlag = ov.show_pass_flag ?? true;
       showNameOcr = ov.show_name_ocr ?? true;
+      showOcrDebug = ov.show_ocr_debug ?? false;
+      const det = event.payload.detection as any;
+      ocrConfirmations = det?.ocr_confirmations ?? 5;
     });
 
     listen<TurnEventPayload>("turn_event", (event) => {
@@ -104,12 +112,24 @@
         currentName = active.character_name;
       }
       windowStates = event.payload.runtime.windows.slice(0, 2).map((w) => {
-        const nameText = w.detection.name_ocr_text;
+        const acceptedName = w.detection.name_ocr_text;
+        const rawName = (w.detection as any).raw_name_ocr_text;
+        const rawConfirmed = Boolean(
+          (w.detection as any).raw_name_ocr_confirmed
+        );
+        const confirmCount = (w.detection as any).raw_name_ocr_count ?? 0;
         // Debug log so we can inspect OCR results in the console.
         console.log(
           "[Overlay][OCR]",
           w.character_name || w.title,
-          nameText ?? "<empty>"
+          "accepted=",
+          acceptedName ?? "<empty>",
+          "raw=",
+          rawName ?? "<empty>",
+          "confirmed=",
+          rawConfirmed,
+          "count=",
+          confirmCount
         );
         return {
           name: w.character_name || w.title,
@@ -120,7 +140,10 @@
           pass_preview_rgba: w.detection.pass_preview_rgba,
           pass_preview_width: w.detection.pass_preview_width,
           pass_preview_height: w.detection.pass_preview_height,
-          name_text: nameText,
+          accepted_name: acceptedName,
+          raw_name: rawName,
+          raw_confirmed: rawConfirmed,
+          confirm_count: confirmCount,
         };
       });
     });
@@ -221,12 +244,30 @@
                   {(win.similarity ?? 0).toFixed(2)}
                 </span>
               {/if}
-              {#if showNameOcr && win.name_text}
-                <span
-                  class="rounded px-1 text-[10px] text-foreground bg-white/10"
-                >
-                  {win.name_text.slice(0, 10)}
+              {#if showOcrDebug && win.raw_name && !win.raw_confirmed}
+                <span class="rounded px-1 text-[10px] text-muted-foreground">
+                  {win.confirm_count ?? 0}/{ocrConfirmations}
                 </span>
+              {/if}
+              {#if showNameOcr && (win.accepted_name || win.raw_name)}
+                {#if win.accepted_name}
+                  <span
+                    class="rounded px-1 text-[10px] text-foreground bg-white/10"
+                  >
+                    {win.accepted_name.slice(0, 10)}
+                  </span>
+                {/if}
+                {#if win.raw_name}
+                  <span
+                    class={`rounded px-1 text-[10px] ${
+                      win.raw_confirmed
+                        ? "bg-emerald-500/40 text-emerald-100"
+                        : "bg-red-500/40 text-red-100"
+                    }`}
+                  >
+                    {win.raw_name.slice(0, 10)}
+                  </span>
+                {/if}
               {/if}
               {#if showPassPreview && win.pass_preview_rgba && win.pass_preview_width && win.pass_preview_height}
                 {#if win.pass_preview_rgba.length > 0}

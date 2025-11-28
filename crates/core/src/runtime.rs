@@ -348,13 +348,18 @@ fn process_window(
     }
 
     if in_fight && config.detection.ocr_enabled {
+        let interval_ms = config
+            .detection
+            .ocr_sample_interval_ms
+            .max(10)
+            .min(10_000);
         let ocr_start = Instant::now();
         let due = entry
             .last_name_scan
-            .map(|t| now.duration_since(t) >= Duration::from_millis(300))
+            .map(|t| now.duration_since(t) >= Duration::from_millis(interval_ms))
             .unwrap_or(true);
         if due {
-            tracing::debug!(window = %info.title, "starting ocr scan");
+            tracing::debug!(window = %info.title, interval_ms, "starting ocr scan");
             entry.last_name_scan = Some(now);
             let name_region = resolve_player_name_region(bounds, config);
             let capture_start = Instant::now();
@@ -374,10 +379,73 @@ fn process_window(
                                     Ok(text) => {
                                         let infer_ms = infer_start.elapsed().as_millis();
                                         let normalized = text.trim().to_string();
-                                        detection.name_ocr_text = Some(normalized.clone());
-                                        detection.name_ocr_confidence = None;
-                                        entry.last_name_text = Some(normalized.clone());
-                                        entry.last_name_confidence = None;
+
+                                        // Track the latest raw OCR value.
+                                        entry.ocr_raw_text = if normalized.is_empty() {
+                                            None
+                                        } else {
+                                            Some(normalized.clone())
+                                        };
+
+                                        // Debounce updates to the accepted OCR name.
+                                        let confirmations =
+                                            config.detection.ocr_confirmations.max(1);
+                                        if normalized.is_empty() {
+                                            entry.ocr_pending_text = None;
+                                            entry.ocr_pending_count = 0;
+                                        } else {
+                                            if entry
+                                                .ocr_pending_text
+                                                .as_deref()
+                                                == Some(normalized.as_str())
+                                            {
+                                                entry.ocr_pending_count = entry
+                                                    .ocr_pending_count
+                                                    .saturating_add(1);
+                                            } else {
+                                                entry.ocr_pending_text = Some(normalized.clone());
+                                                entry.ocr_pending_count = 1;
+                                            }
+
+                                            if entry.ocr_pending_count >= confirmations
+                                                && entry
+                                                    .last_name_text
+                                                    .as_deref()
+                                                    != Some(normalized.as_str())
+                                            {
+                                                entry.last_name_text = Some(normalized.clone());
+                                                entry.last_name_confidence = None;
+
+                                                if !normalized.is_empty() {
+                                                    // Try to match another window title/character
+                                                    // using the debounced value.
+                                                    let norm_lower = normalized.to_lowercase();
+                                                    for candidate in windows {
+                                                        if candidate.handle == info.handle {
+                                                            continue;
+                                                        }
+                                                        let title =
+                                                            candidate.title.to_lowercase();
+                                                        let cname =
+                                                            candidate.character_name().to_lowercase();
+                                                        if title.contains(&norm_lower)
+                                                            || cname.contains(&norm_lower)
+                                                        {
+                                                            let event = TurnEvent::PlayerTurn {
+                                                                window: candidate.clone(),
+                                                                character_name: candidate
+                                                                    .character_name(),
+                                                                timestamp: entry.last_update,
+                                                            };
+                                                            telemetry::log_event(&event);
+                                                            let _ = events.send(event);
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         let total_ms = ocr_start.elapsed().as_millis();
                                         if total_ms > 1500 {
                                             tracing::warn!(
@@ -396,31 +464,10 @@ fn process_window(
                                                 infer_ms,
                                                 total_ms,
                                                 ocr_text = %normalized,
+                                                pending = entry.ocr_pending_count,
+                                                confirmations,
                                                 "ocr player name region"
                                             );
-                                        }
-
-                                        if !normalized.is_empty() {
-                                            // Try to match another window title/character.
-                                            let norm_lower = normalized.to_lowercase();
-                                            for candidate in windows {
-                                                if candidate.handle == info.handle {
-                                                    continue;
-                                                }
-                                                let title = candidate.title.to_lowercase();
-                                                let cname = candidate.character_name().to_lowercase();
-                                                if title.contains(&norm_lower) || cname.contains(&norm_lower)
-                                                {
-                                                    let event = TurnEvent::PlayerTurn {
-                                                        window: candidate.clone(),
-                                                        character_name: candidate.character_name(),
-                                                        timestamp: entry.last_update,
-                                                    };
-                                                    telemetry::log_event(&event);
-                                                    let _ = events.send(event);
-                                                    break;
-                                                }
-                                            }
                                         }
                                     }
                                     Err(err) => tracing::debug!(
@@ -446,13 +493,23 @@ fn process_window(
                 tracing::debug!(window = %info.title, "capture for ocr failed");
             }
         }
+
+        // Surface the debounced and raw OCR values into the detection snapshot.
+        detection.name_ocr_text = entry.last_name_text.clone();
+        detection.name_ocr_confidence = entry.last_name_confidence;
+        detection.raw_name_ocr_text = entry.ocr_raw_text.clone();
+        detection.raw_name_ocr_confirmed = match (&entry.ocr_raw_text, &entry.last_name_text) {
+            (Some(raw), Some(accepted)) => !raw.is_empty() && raw == accepted,
+            _ => false,
+        };
+        detection.raw_name_ocr_count = entry.ocr_pending_count;
     } else if !in_fight {
         tracing::debug!(window = %info.title, "ocr skipped (not in fight)");
     } else {
         tracing::debug!(window = %info.title, "ocr disabled in config");
     }
 
-    let allow_turn_detection = in_fight;
+    let allow_turn_detection = in_fight && config.detection.pass_detection_enabled;
 
     detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
     detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;

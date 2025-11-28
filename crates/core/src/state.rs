@@ -15,6 +15,9 @@ pub struct WindowTurnState {
     pub last_name_scan: Option<std::time::Instant>,
     pub last_name_text: Option<String>,
     pub last_name_confidence: Option<f32>,
+    pub ocr_pending_text: Option<String>,
+    pub ocr_pending_count: u32,
+    pub ocr_raw_text: Option<String>,
 }
 
 impl WindowTurnState {
@@ -28,6 +31,9 @@ impl WindowTurnState {
             last_name_scan: None,
             last_name_text: None,
             last_name_confidence: None,
+            ocr_pending_text: None,
+            ocr_pending_count: 0,
+            ocr_raw_text: None,
         }
     }
 

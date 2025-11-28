@@ -271,14 +271,18 @@ fn main() {
             save_pass_region,
             save_player_name_region,
             set_match_threshold,
+            set_pass_detection_enabled,
+            set_ocr_sample_interval,
+            set_ocr_confirmations,
             set_template_size,
             set_ocr_enabled,
-    set_show_pass_preview,
-    set_show_pass_similarity,
-    set_show_check_flash,
-    set_show_fight_flag,
-    set_show_pass_flag,
-    set_show_name_ocr,
+            set_show_pass_preview,
+            set_show_pass_similarity,
+            set_show_check_flash,
+            set_show_fight_flag,
+            set_show_pass_flag,
+            set_show_name_ocr,
+            set_show_ocr_debug,
             save_profile,
             load_profile,
             delete_profile,
@@ -882,6 +886,36 @@ fn set_match_threshold(
 }
 
 #[tauri::command]
+fn set_pass_detection_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_pass_detection_enabled(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_ocr_sample_interval(
+    value: u64,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_ocr_sample_interval_ms(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_ocr_confirmations(
+    value: u32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_ocr_confirmations(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
 fn set_template_size(
     value: u32,
     state: State<'_, AppState>,
@@ -976,6 +1010,16 @@ fn set_show_name_ocr(
     app_handle: AppHandle,
 ) -> UserConfig {
     state.config.set_show_name_ocr(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_show_ocr_debug(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_show_ocr_debug(enabled);
     broadcast_config(&app_handle, &state.config)
 }
 

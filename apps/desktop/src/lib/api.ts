@@ -140,6 +140,18 @@ export function saveCurrentPlayerRegion(region: CaptureRegion | null) {
   return invoke<UserConfig>("save_current_player_region", { region });
 }
 
+export function setPassDetectionEnabled(enabled: boolean) {
+  return invoke<UserConfig>("set_pass_detection_enabled", { enabled });
+}
+
+export function setOcrSampleInterval(ms: number) {
+  return invoke<UserConfig>("set_ocr_sample_interval", { value: ms });
+}
+
+export function setOcrConfirmations(count: number) {
+  return invoke<UserConfig>("set_ocr_confirmations", { value: count });
+}
+
 export function setOcrEnabled(enabled: boolean) {
   return invoke<UserConfig>("set_ocr_enabled", { enabled });
 }
@@ -166,4 +178,8 @@ export function setShowPassFlag(enabled: boolean) {
 
 export function setShowNameOcr(enabled: boolean) {
   return invoke<UserConfig>("set_show_name_ocr", { enabled });
+}
+
+export function setShowOcrDebug(enabled: boolean) {
+  return invoke<UserConfig>("set_show_ocr_debug", { enabled });
 }

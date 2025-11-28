@@ -39,8 +39,11 @@ export interface DetectionConfig {
   pass_colors?: PassColor[] | null;
   pass_template?: PassTemplate | null;
   match_threshold?: number;
+  pass_detection_enabled?: boolean;
   player_name_region?: CaptureRegion | null;
   ocr_enabled?: boolean;
+  ocr_sample_interval_ms?: number;
+  ocr_confirmations?: number;
   show_pass_debug?: boolean;
   show_name_debug?: boolean;
   show_pass_preview?: boolean;
@@ -84,6 +87,7 @@ export interface OverlayConfig {
   show_fight_flag?: boolean;
   show_pass_flag?: boolean;
   show_name_ocr?: boolean;
+  show_ocr_debug?: boolean;
 }
 
 export interface DetectionSnapshot {
@@ -99,6 +103,9 @@ export interface DetectionSnapshot {
   pass_preview_rgba?: number[] | null;
   name_ocr_text?: string | null;
   name_ocr_confidence?: number | null;
+  raw_name_ocr_text?: string | null;
+  raw_name_ocr_confirmed?: boolean;
+  raw_name_ocr_count?: number | null;
 }
 
 export interface WindowSnapshot {

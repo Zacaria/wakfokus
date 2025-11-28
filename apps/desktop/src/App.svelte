@@ -46,7 +46,10 @@
     openCalibrationWindow,
     savePassRegion,
     setMatchThreshold,
+    setPassDetectionEnabled,
     setTemplateSize,
+    setOcrSampleInterval,
+    setOcrConfirmations,
     setOcrEnabled,
     setShowPassPreview,
     setShowPassSimilarity,
@@ -54,6 +57,7 @@
     setShowFightFlag,
     setShowPassFlag,
     setShowNameOcr,
+    setShowOcrDebug,
     saveProfile,
     loadProfile,
     deleteProfile,
@@ -90,13 +94,17 @@
   let matchThreshold = 0.1;
   $: matchThresholdDisplay = Number(matchThreshold).toFixed(2);
   let templateSize = 32;
+  let passDetectionEnabled = true;
   let ocrEnabled = false;
+  let ocrSampleInterval = 100;
+  let ocrConfirmations = 5;
   let showPassPreview = true;
   let showPassSimilarity = true;
   let showCheckFlash = true;
   let showFightFlag = true;
   let showPassFlag = true;
   let showNameOcr = true;
+  let showOcrDebug = false;
 
   onMount(() => {
     initAppState();
@@ -114,12 +122,24 @@
     matchThreshold = $config.detection.match_threshold;
   }
 
+  $: if ($config?.detection?.pass_detection_enabled !== undefined) {
+    passDetectionEnabled = $config.detection.pass_detection_enabled ?? true;
+  }
+
   $: if ($config?.detection?.pass_template_size !== undefined) {
     templateSize = $config.detection.pass_template_size;
   }
 
   $: if ($config?.detection?.ocr_enabled !== undefined) {
     ocrEnabled = $config.detection.ocr_enabled ?? false;
+  }
+
+  $: if ($config?.detection?.ocr_sample_interval_ms !== undefined) {
+    ocrSampleInterval = $config.detection.ocr_sample_interval_ms ?? 100;
+  }
+
+  $: if ($config?.detection?.ocr_confirmations !== undefined) {
+    ocrConfirmations = $config.detection.ocr_confirmations ?? 5;
   }
 
   $: if ($config?.overlay) {
@@ -129,6 +149,7 @@
     showFightFlag = $config.overlay.show_fight_flag ?? true;
     showPassFlag = $config.overlay.show_pass_flag ?? true;
     showNameOcr = $config.overlay.show_name_ocr ?? true;
+    showOcrDebug = $config.overlay.show_ocr_debug ?? false;
   }
 
   async function handleToggle(action: () => Promise<unknown>) {
@@ -258,10 +279,29 @@
     await handleToggle(() => setMatchThreshold(num));
   }
 
+  async function handlePassDetectionToggle(next: boolean) {
+    passDetectionEnabled = next;
+    await handleToggle(() => setPassDetectionEnabled(next));
+  }
+
   async function handleTemplateSizeChange(value: number | string) {
     const num = typeof value === "string" ? Number(value) : value;
     templateSize = num;
     await handleToggle(() => setTemplateSize(num));
+  }
+
+  async function handleOcrSampleIntervalChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    if (Number.isNaN(num)) return;
+    ocrSampleInterval = num;
+    await handleToggle(() => setOcrSampleInterval(num));
+  }
+
+  async function handleOcrConfirmationsChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    if (Number.isNaN(num)) return;
+    ocrConfirmations = num;
+    await handleToggle(() => setOcrConfirmations(num));
   }
 
   async function handleOcrToggle(next: boolean) {
@@ -269,7 +309,17 @@
     await handleToggle(() => setOcrEnabled(next));
   }
 
-  async function handleAuxToggle(kind: 'preview' | 'similarity' | 'flash' | 'fight' | 'pass', next: boolean) {
+  async function handleAuxToggle(
+    kind:
+      | "preview"
+      | "similarity"
+      | "flash"
+      | "fight"
+      | "pass"
+      | "name"
+      | "ocr_debug",
+    next: boolean
+  ) {
     switch (kind) {
       case 'preview':
         showPassPreview = next;
@@ -294,6 +344,10 @@
       case 'name':
         showNameOcr = next;
         await handleToggle(() => setShowNameOcr(next));
+        break;
+      case 'ocr_debug':
+        showOcrDebug = next;
+        await handleToggle(() => setShowOcrDebug(next));
         break;
     }
   }
@@ -667,19 +721,66 @@
           >
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-semibold">OCR du nom</h2>
+                <h2 class="text-base font-semibold">Détection (profil)</h2>
                 <p class="text-xs text-muted-foreground">
-                  Active l'OCR sur la zone du nom (scan toutes les fenêtres).
+                  Active ou désactive la détection PASS et l&apos;OCR pour ce profil.
                 </p>
               </div>
               <div class="flex items-center gap-2">
+                <label class="flex items-center gap-1 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    class="h-4 w-4"
+                    checked={passDetectionEnabled}
+                    on:change={(event) =>
+                      handlePassDetectionToggle(event.target.checked)
+                    }
+                  />
+                  <span>PASS</span>
+                </label>
                 <input
                   type="checkbox"
                   class="h-4 w-4"
                   checked={ocrEnabled}
                   on:change={(event) => handleOcrToggle(event.target.checked)}
                 />
-                <span class="text-xs text-muted-foreground">Activer</span>
+                <span class="text-xs text-muted-foreground">OCR nom</span>
+              </div>
+            </div>
+            <div class="grid gap-3 md:grid-cols-2">
+              <div class="space-y-1">
+                <p class="text-xs font-medium">Fréquence OCR (ms)</p>
+                <input
+                  type="number"
+                  min="50"
+                  max="2000"
+                  step="10"
+                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
+                  value={ocrSampleInterval}
+                  on:input={(event) =>
+                    handleOcrSampleIntervalChange(event.target.value)
+                  }
+                />
+                <p class="text-[11px] text-muted-foreground">
+                  Intervalle entre chaque scan du nom (par défaut 100 ms).
+                </p>
+              </div>
+              <div class="space-y-1">
+                <p class="text-xs font-medium">Confirmations nécessaires</p>
+                <input
+                  type="number"
+                  min="1"
+                  max="10"
+                  step="1"
+                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
+                  value={ocrConfirmations}
+                  on:input={(event) =>
+                    handleOcrConfirmationsChange(event.target.value)
+                  }
+                />
+                <p class="text-[11px] text-muted-foreground">
+                  Nombre de lectures identiques avant de valider un nouveau nom (par défaut 5).
+                </p>
               </div>
             </div>
           </section>
@@ -869,6 +970,15 @@
                   on:change={(event) => handleAuxToggle('name', event.target.checked)}
                 />
                 <span>Texte OCR</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="h-4 w-4"
+                  checked={showOcrDebug}
+                  on:change={(event) => handleAuxToggle('ocr_debug', event.target.checked)}
+                />
+                <span>Compteur OCR</span>
               </label>
             </div>
           </section>

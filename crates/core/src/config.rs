@@ -63,10 +63,16 @@ pub struct DetectionConfig {
     pub pass_template_size: u32,
     #[serde(default = "default_match_threshold")]
     pub match_threshold: f32,
+    #[serde(default = "default_pass_detection_enabled")]
+    pub pass_detection_enabled: bool,
     #[serde(default)]
     pub player_name_region: Option<CaptureRegion>,
     #[serde(default)]
     pub ocr_enabled: bool,
+    #[serde(default = "default_ocr_sample_interval_ms")]
+    pub ocr_sample_interval_ms: u64,
+    #[serde(default = "default_ocr_confirmations")]
+    pub ocr_confirmations: u32,
 }
 
 fn default_match_threshold() -> f32 {
@@ -79,6 +85,22 @@ fn default_pattern_size() -> u32 {
 
 fn default_show_debug() -> bool {
     true
+}
+
+fn default_show_ocr_debug() -> bool {
+    false
+}
+
+fn default_pass_detection_enabled() -> bool {
+    true
+}
+
+fn default_ocr_sample_interval_ms() -> u64 {
+    100
+}
+
+fn default_ocr_confirmations() -> u32 {
+    5
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +117,8 @@ pub struct OverlayConfig {
     pub show_pass_flag: bool,
     #[serde(default = "default_show_debug")]
     pub show_name_ocr: bool,
+    #[serde(default = "default_show_ocr_debug")]
+    pub show_ocr_debug: bool,
 }
 
 impl Default for OverlayConfig {
@@ -106,6 +130,7 @@ impl Default for OverlayConfig {
             show_fight_flag: true,
             show_pass_flag: true,
             show_name_ocr: true,
+            show_ocr_debug: false,
         }
     }
 }
@@ -343,6 +368,32 @@ impl ConfigStore {
         })
     }
 
+    pub fn set_pass_detection_enabled(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.detection.pass_detection_enabled = enabled;
+            normalize_profiles(cfg);
+            cfg.detection.pass_detection_enabled
+        })
+    }
+
+    pub fn set_ocr_sample_interval_ms(&self, value: u64) -> u64 {
+        self.update(|cfg| {
+            let clamped = clamp_ocr_sample_interval_ms(value);
+            cfg.detection.ocr_sample_interval_ms = clamped;
+            normalize_profiles(cfg);
+            cfg.detection.ocr_sample_interval_ms
+        })
+    }
+
+    pub fn set_ocr_confirmations(&self, value: u32) -> u32 {
+        self.update(|cfg| {
+            let clamped = clamp_ocr_confirmations(value);
+            cfg.detection.ocr_confirmations = clamped;
+            normalize_profiles(cfg);
+            cfg.detection.ocr_confirmations
+        })
+    }
+
     pub fn set_ocr_enabled(&self, enabled: bool) -> bool {
         self.update(|cfg| {
             cfg.detection.ocr_enabled = enabled;
@@ -390,6 +441,13 @@ impl ConfigStore {
         self.update(|cfg| {
             cfg.overlay.show_name_ocr = enabled;
             cfg.overlay.show_name_ocr
+        })
+    }
+
+    pub fn set_show_ocr_debug(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.overlay.show_ocr_debug = enabled;
+            cfg.overlay.show_ocr_debug
         })
     }
 
@@ -661,6 +719,9 @@ fn normalize_colors(colors: Vec<PassColor>) -> Vec<PassColor> {
 
 fn normalize_profiles(config: &mut UserConfig) {
     config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
+    config.detection.ocr_sample_interval_ms =
+        clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
+    config.detection.ocr_confirmations = clamp_ocr_confirmations(config.detection.ocr_confirmations);
     if config.detection_profiles.is_empty() {
         config.detection_profiles.push(DetectionProfile {
             name: "default".into(),
@@ -690,6 +751,9 @@ fn normalize_profiles(config: &mut UserConfig) {
 fn sync_active_profile_data(config: &mut UserConfig) {
     config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
     config.detection.pass_template_size = clamp_template_size(config.detection.pass_template_size);
+    config.detection.ocr_sample_interval_ms =
+        clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
+    config.detection.ocr_confirmations = clamp_ocr_confirmations(config.detection.ocr_confirmations);
     if let Some(active) = &config.active_profile {
         if let Some(profile) = config
             .detection_profiles
@@ -722,6 +786,14 @@ fn clamp_template_size(size: u32) -> u32 {
         256 => 256,
         _ => default_pattern_size(),
     }
+}
+
+fn clamp_ocr_sample_interval_ms(value: u64) -> u64 {
+    value.clamp(50, 2_000)
+}
+
+fn clamp_ocr_confirmations(value: u32) -> u32 {
+    value.clamp(1, 10)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
