@@ -26,6 +26,7 @@
     confirm_count?: number;
   }[] = [];
   let now = Date.now();
+  let flashTimer: ReturnType<typeof setTimeout> | null = null;
   let showPassPreview = true;
   let showPassSimilarity = true;
   let showCheckFlash = true;
@@ -111,6 +112,7 @@
       if (active) {
         currentName = active.character_name;
       }
+      const checkedAt = Date.now();
       windowStates = event.payload.runtime.windows.slice(0, 2).map((w) => {
         const acceptedName = w.detection.name_ocr_text;
         const rawName = (w.detection as any).raw_name_ocr_text;
@@ -135,7 +137,7 @@
           name: w.character_name || w.title,
           pass: w.detection.timeline_pass,
           fight: w.detection.in_fight,
-          lastCheck: Date.now(),
+          lastCheck: checkedAt,
           similarity: (w.detection as any).pass_similarity,
           pass_preview_rgba: w.detection.pass_preview_rgba,
           pass_preview_width: w.detection.pass_preview_width,
@@ -146,13 +148,15 @@
           confirm_count: confirmCount,
         };
       });
+      now = checkedAt;
+      if (flashTimer) clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => {
+        now = Date.now();
+      }, 180);
     });
 
     let unlistenFocus: (() => void) | null = null;
     let unlistenBlur: (() => void) | null = null;
-    const tick = setInterval(() => {
-      now = Date.now();
-    }, 50);
 
     appWindow
       .listen("tauri://focus", () => {
@@ -173,7 +177,7 @@
     return () => {
       unlistenFocus?.();
       unlistenBlur?.();
-      clearInterval(tick);
+      if (flashTimer) clearTimeout(flashTimer);
     };
   });
 </script>

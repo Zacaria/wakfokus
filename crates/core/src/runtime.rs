@@ -1,15 +1,15 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::path::PathBuf;
 
 use anyhow::Result;
 use directories::BaseDirs;
+use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
 use parking_lot::RwLock;
+use rten::Model;
 use tokio::runtime::Runtime;
 use tokio::sync::{broadcast, watch};
-use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
-use rten::Model;
 
 use crate::config::{ConfigStore, UserConfig};
 use crate::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
@@ -21,6 +21,13 @@ use crate::state::{TurnStateMap, WindowTurnState};
 use crate::telemetry;
 
 const PREVIEW_SIZE: u32 = 48;
+const FOCUS_SCAN_INTERVAL: Duration = Duration::from_millis(500);
+const OCR_WORKER_THREADS: usize = 1;
+
+struct OcrRuntime {
+    engine: OcrEngine,
+    worker_pool: rayon::ThreadPool,
+}
 
 pub struct FocusRuntimeHandle {
     event_tx: broadcast::Sender<TurnEvent>,
@@ -75,9 +82,10 @@ impl FocusRuntime {
                 runtime.block_on(async move {
                     let mut state = TurnStateMap::default();
                     let mut permission_state = PermissionState::Unknown;
-                    let mut interval = tokio::time::interval(Duration::from_millis(200));
+                    let mut interval = tokio::time::interval(FOCUS_SCAN_INTERVAL);
+                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     let mut shutdown_rx = shutdown_rx;
-                    let ocr_engine = load_ocr_engine();
+                    let ocr_runtime = load_ocr_runtime();
 
                     loop {
                         tokio::select! {
@@ -92,7 +100,7 @@ impl FocusRuntime {
                                     &mut state,
                                     &mut permission_state,
                                     &config_clone,
-                                    ocr_engine.as_ref(),
+                                    ocr_runtime.as_ref(),
                                 ) {
                                     tracing::error!(%err, "focus runtime cycle failure");
                                 }
@@ -115,6 +123,28 @@ impl FocusRuntime {
             thread_handle: Some(thread_handle),
         }
     }
+}
+
+fn build_ocr_thread_pool() -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(OCR_WORKER_THREADS)
+        .thread_name(|index| format!("wakfocus-ocr-{index}"))
+        .build()
+}
+
+fn load_ocr_runtime() -> Option<OcrRuntime> {
+    let worker_pool = match build_ocr_thread_pool() {
+        Ok(pool) => pool,
+        Err(error) => {
+            tracing::warn!(%error, "failed to create bounded OCR worker pool");
+            return None;
+        }
+    };
+    let engine = worker_pool.install(load_ocr_engine)?;
+    Some(OcrRuntime {
+        engine,
+        worker_pool,
+    })
 }
 
 fn load_ocr_engine() -> Option<OcrEngine> {
@@ -208,7 +238,7 @@ fn run_cycle(
     state: &mut TurnStateMap,
     permission_state: &mut PermissionState,
     config: &ConfigStore,
-    ocr_engine: Option<&OcrEngine>,
+    ocr_runtime: Option<&OcrRuntime>,
 ) -> Result<()> {
     let current_permission = platform.permission_state();
     if current_permission != *permission_state {
@@ -239,6 +269,7 @@ fn run_cycle(
 
     let config_snapshot = config.snapshot();
     let mut active_handles = HashSet::new();
+    let mut ocr_available = true;
     let now = Instant::now();
     for info in wakfu_windows.iter() {
         active_handles.insert(info.handle);
@@ -253,7 +284,8 @@ fn run_cycle(
             info,
             entry,
             &config_snapshot,
-            ocr_engine,
+            ocr_runtime,
+            &mut ocr_available,
             now,
             &wakfu_windows,
         )?;
@@ -265,6 +297,26 @@ fn run_cycle(
     Ok(())
 }
 
+fn is_confirmed_fight(
+    boutique_ok: bool,
+    boutique_match: bool,
+    pa_pm_ok: bool,
+    pa_pm_match: bool,
+    timeline_allies: bool,
+    timeline_opponents: bool,
+) -> bool {
+    boutique_ok
+        && pa_pm_ok
+        && !boutique_match
+        && pa_pm_match
+        && timeline_allies
+        && timeline_opponents
+}
+
+fn claim_ocr_budget(available: &mut bool) -> bool {
+    std::mem::take(available)
+}
+
 fn process_window(
     platform: &(dyn Platform + 'static),
     events: &broadcast::Sender<TurnEvent>,
@@ -272,7 +324,8 @@ fn process_window(
     info: &WindowInfo,
     entry: &mut WindowTurnState,
     config: &UserConfig,
-    ocr_engine: Option<&OcrEngine>,
+    ocr_runtime: Option<&OcrRuntime>,
+    ocr_available: &mut bool,
     now: Instant,
     windows: &[WindowInfo],
 ) -> Result<()> {
@@ -308,8 +361,55 @@ fn process_window(
     };
     detection.pa_pm_match = pa_pm_match;
 
-    let in_fight = boutique_ok && pa_pm_ok && !boutique_match && pa_pm_match;
+    let fight_candidate = boutique_ok && pa_pm_ok && !boutique_match && pa_pm_match;
+    if !fight_candidate {
+        detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
+        detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;
+        detection.overlay_show_check_flash = config.overlay.show_check_flash;
+        detection.overlay_show_fight_flag = config.overlay.show_fight_flag;
+        detection.overlay_show_pass_flag = config.overlay.show_pass_flag;
+        entry.set_detection(detection);
+        entry.set_player_turn(false);
+        return Ok(());
+    }
+
+    let timeline_region = rules::timeline_region(bounds).clamp(bounds);
+    let timeline_frame = match platform.capture_region(info.handle, timeline_region) {
+        Ok(frame) => {
+            #[cfg(feature = "dump-captures")]
+            dump_capture("timeline", info.handle, bounds, timeline_region, &frame);
+            frame
+        }
+        Err(_) => {
+            entry.set_detection(detection);
+            entry.set_player_turn(false);
+            return Ok(());
+        }
+    };
+    let timeline_allies = rules::matches_allies(&timeline_frame);
+    let timeline_opponents = rules::matches_opponents(&timeline_frame);
+    detection.timeline_allies = timeline_allies;
+    detection.timeline_opponents = timeline_opponents;
+
+    let in_fight = is_confirmed_fight(
+        boutique_ok,
+        boutique_match,
+        pa_pm_ok,
+        pa_pm_match,
+        timeline_allies,
+        timeline_opponents,
+    );
     detection.in_fight = in_fight;
+    if !in_fight {
+        detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
+        detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;
+        detection.overlay_show_check_flash = config.overlay.show_check_flash;
+        detection.overlay_show_fight_flag = config.overlay.show_fight_flag;
+        detection.overlay_show_pass_flag = config.overlay.show_pass_flag;
+        entry.set_detection(detection);
+        entry.set_player_turn(false);
+        return Ok(());
+    }
 
     let pass_region = resolve_pass_region(bounds, config);
     let timeline_frame = match platform.capture_region(info.handle, pass_region) {
@@ -329,17 +429,13 @@ fn process_window(
         .detection
         .pass_template
         .as_ref()
-        .map(|tpl| {
-            rules::pass_template_similarity(&timeline_frame, tpl)
-        })
+        .map(|tpl| rules::pass_template_similarity(&timeline_frame, tpl))
         .unwrap_or(None);
     let is_pass = template_similarity
         .map(|score| score <= config.detection.match_threshold)
         .unwrap_or(false);
 
     detection.timeline_pass = is_pass;
-    detection.timeline_allies = false;
-    detection.timeline_opponents = false;
     detection.pass_similarity = template_similarity;
     if let Some((w, h, rgba)) = build_preview(&timeline_frame, PREVIEW_SIZE) {
         detection.pass_preview_width = Some(w);
@@ -348,17 +444,13 @@ fn process_window(
     }
 
     if in_fight && config.detection.ocr_enabled {
-        let interval_ms = config
-            .detection
-            .ocr_sample_interval_ms
-            .max(10)
-            .min(10_000);
+        let interval_ms = config.detection.ocr_sample_interval_ms.max(10).min(10_000);
         let ocr_start = Instant::now();
         let due = entry
             .last_name_scan
             .map(|t| now.duration_since(t) >= Duration::from_millis(interval_ms))
             .unwrap_or(true);
-        if due {
+        if due && claim_ocr_budget(ocr_available) {
             tracing::debug!(window = %info.title, interval_ms, "starting ocr scan");
             entry.last_name_scan = Some(now);
             let name_region = resolve_player_name_region(bounds, config);
@@ -370,12 +462,18 @@ fn process_window(
                 if let Ok(source) =
                     ImageSource::from_bytes(&rgba, (name_frame.width, name_frame.height))
                 {
-                    if let Some(engine) = ocr_engine {
-                        match engine.prepare_input(source) {
+                    if let Some(ocr_runtime) = ocr_runtime {
+                        match ocr_runtime
+                            .worker_pool
+                            .install(|| ocr_runtime.engine.prepare_input(source))
+                        {
                             Ok(input) => {
                                 let prep_ms = prep_start.elapsed().as_millis();
                                 let infer_start = Instant::now();
-                                match engine.get_text(&input) {
+                                match ocr_runtime
+                                    .worker_pool
+                                    .install(|| ocr_runtime.engine.get_text(&input))
+                                {
                                     Ok(text) => {
                                         let infer_ms = infer_start.elapsed().as_millis();
                                         let normalized = text.trim().to_string();
@@ -394,23 +492,18 @@ fn process_window(
                                             entry.ocr_pending_text = None;
                                             entry.ocr_pending_count = 0;
                                         } else {
-                                            if entry
-                                                .ocr_pending_text
-                                                .as_deref()
+                                            if entry.ocr_pending_text.as_deref()
                                                 == Some(normalized.as_str())
                                             {
-                                                entry.ocr_pending_count = entry
-                                                    .ocr_pending_count
-                                                    .saturating_add(1);
+                                                entry.ocr_pending_count =
+                                                    entry.ocr_pending_count.saturating_add(1);
                                             } else {
                                                 entry.ocr_pending_text = Some(normalized.clone());
                                                 entry.ocr_pending_count = 1;
                                             }
 
                                             if entry.ocr_pending_count >= confirmations
-                                                && entry
-                                                    .last_name_text
-                                                    .as_deref()
+                                                && entry.last_name_text.as_deref()
                                                     != Some(normalized.as_str())
                                             {
                                                 entry.last_name_text = Some(normalized.clone());
@@ -424,10 +517,10 @@ fn process_window(
                                                         if candidate.handle == info.handle {
                                                             continue;
                                                         }
-                                                        let title =
-                                                            candidate.title.to_lowercase();
-                                                        let cname =
-                                                            candidate.character_name().to_lowercase();
+                                                        let title = candidate.title.to_lowercase();
+                                                        let cname = candidate
+                                                            .character_name()
+                                                            .to_lowercase();
                                                         if title.contains(&norm_lower)
                                                             || cname.contains(&norm_lower)
                                                         {
@@ -581,7 +674,7 @@ fn resolve_player_name_region(bounds: &Rect, config: &UserConfig) -> CaptureRegi
     if let Some(region) = config.detection.player_name_region {
         region.clamp(bounds)
     } else {
-        resolve_pass_region(bounds, config)
+        rules::player_name_region(bounds).clamp(bounds)
     }
 }
 
@@ -690,6 +783,38 @@ fn update_snapshot(
     }
 
     *snapshot.write() = new_snapshot;
+}
+
+#[cfg(test)]
+mod performance_tests {
+    use super::*;
+
+    #[test]
+    fn scan_cadence_limits_capture_pressure() {
+        assert!(FOCUS_SCAN_INTERVAL >= Duration::from_millis(500));
+    }
+
+    #[test]
+    fn ocr_worker_pool_is_single_threaded() {
+        let pool = build_ocr_thread_pool().expect("OCR worker pool should initialize");
+
+        assert_eq!(pool.current_num_threads(), 1);
+    }
+
+    #[test]
+    fn fight_requires_timeline_allies_and_opponents() {
+        assert!(!is_confirmed_fight(true, false, true, true, true, false));
+        assert!(!is_confirmed_fight(true, false, true, true, false, true));
+        assert!(is_confirmed_fight(true, false, true, true, true, true));
+    }
+
+    #[test]
+    fn ocr_budget_allows_only_one_scan_per_cycle() {
+        let mut available = true;
+
+        assert!(claim_ocr_budget(&mut available));
+        assert!(!claim_ocr_budget(&mut available));
+    }
 }
 
 #[cfg(feature = "dump-captures")]

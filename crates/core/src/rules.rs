@@ -135,12 +135,25 @@ const BOUTIQUE_RULES: &[ColorRule] = &[
 ];
 
 pub fn timeline_region(bounds: &Rect) -> CaptureRegion {
-    let crop_height = (bounds.height() as f32 * 0.12).max(12.0) as i32;
-    let crop_width = (bounds.width() as f32 * 0.04).max(12.0) as i32;
-    let x_margin = (bounds.width() as f32 * 0.02) as i32;
-    let y_margin = (bounds.height() as f32 * 0.02) as i32;
+    let crop_height = (bounds.height() as f32 * 0.18).max(12.0) as i32;
+    let crop_width = (bounds.width() as f32 * 0.035).max(12.0) as i32;
+    let x_margin = (bounds.width() as f32 * 0.005) as i32;
     let x = (bounds.width() - crop_width - x_margin).max(0);
-    let y = (bounds.height() - crop_height - y_margin).max(0);
+    let y = (bounds.height() as f32 * 0.72) as i32;
+    CaptureRegion {
+        x,
+        y,
+        width: crop_width,
+        height: crop_height,
+    }
+}
+
+pub fn player_name_region(bounds: &Rect) -> CaptureRegion {
+    let crop_width = (bounds.width() as f32 * 0.065).max(32.0) as i32;
+    let crop_height = (bounds.height() as f32 * 0.026).max(16.0) as i32;
+    let x_margin = (bounds.width() as f32 * 0.002) as i32;
+    let x = (bounds.width() - crop_width - x_margin).max(0);
+    let y = (bounds.height() as f32 * 0.88) as i32;
     CaptureRegion {
         x,
         y,
@@ -229,11 +242,7 @@ pub fn matches_boutique(frame: &FrameBuffer) -> bool {
     BOUTIQUE_RULES.iter().all(|rule| rule.matches(frame))
 }
 
-pub fn matches_pass_template(
-    frame: &FrameBuffer,
-    template: &PassTemplate,
-    max_diff: f32,
-) -> bool {
+pub fn matches_pass_template(frame: &FrameBuffer, template: &PassTemplate, max_diff: f32) -> bool {
     let threshold = max_diff.max(0.0);
     match template.similarity(frame) {
         Some(score) => score <= threshold,
@@ -261,7 +270,9 @@ fn matches_timeline_pass_with_rules(frame: &FrameBuffer, rules: &[ColorRule]) ->
 
     // Looser fallback: accept slightly under threshold when most pixels align with the target
     // colors. This helps when animation artifacts partially occlude the PASS icon.
-    let area = (frame.width as usize).saturating_mul(frame.height as usize).max(1);
+    let area = (frame.width as usize)
+        .saturating_mul(frame.height as usize)
+        .max(1);
     let min_area_hits = ((area as f32) * 0.01).ceil() as usize; // require at least 1% of region
     hits[0] >= min_area_hits
         && hits

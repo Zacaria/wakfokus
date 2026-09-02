@@ -12,7 +12,16 @@
   },
   "tauri": {
     "allowlist": {
-      "all": true
+      "all": false,
+      "dialog": {
+        "open": true
+      },
+      "shell": {
+        "open": "^((https://support\\.microsoft\\.com/windows/manage-app-permissions-2140d28c-d5da-1e8e-6b00-380fd2671afa)|(x-apple\\.systempreferences:com\\.apple\\.preference\\.security(\\?Privacy_(ScreenRecording|Accessibility))?))$"
+      },
+      "window": {
+        "all": true
+      }
     },
     "macOSPrivateApi": true,
     "security": {
@@ -43,6 +52,34 @@
         "focus": true,
         "skipTaskbar": true,
         "url": "/index.html?window=notify"
+      },
+      {
+        "label": "kikimeter",
+        "title": "WakFocus Kikimeter",
+        "width": 420,
+        "height": 145,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "alwaysOnTop": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "url": "/index.html?window=kikimeter"
+      },
+      {
+        "label": "kikimeter-handle",
+        "title": "WakFocus Kikimeter Handle",
+        "width": 30,
+        "height": 30,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "alwaysOnTop": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "url": "/index.html?window=kikimeter-handle"
       }
     ],
     "bundle": {
@@ -50,7 +87,8 @@
       "identifier": "com.naquos.wakfocus",
       "targets": "all",
       "macOS": {
-        "minimumSystemVersion": "12.0"
+        "minimumSystemVersion": "12.0",
+        "signingIdentity": "Developer ID Application: Havesomecode (B7Q8NZ5YZZ)"
       }
     }
   }

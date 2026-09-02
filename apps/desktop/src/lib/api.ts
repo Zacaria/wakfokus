@@ -4,6 +4,8 @@ import type {
   AppStatePayload,
   CalibrationContext,
   CaptureRegion,
+  KikimeterMetric,
+  KikimeterStatePayload,
   NotificationPosition,
   PassColor,
   PermissionState,
@@ -78,6 +80,54 @@ export function openPermissionSettings(permission: PermissionState) {
 
 export function setAuxVisible(visible: boolean) {
   return invoke<void>("set_aux_window_visible", { visible });
+}
+
+export function getKikimeterState() {
+  return invoke<KikimeterStatePayload>("get_kikimeter_state");
+}
+
+export function setKikimeterVisible(visible: boolean) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_visible", { visible });
+}
+
+export function setKikimeterLogPath(path: string | null) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_log_path", { path });
+}
+
+export function setKikimeterOpacity(opacity: number) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_opacity", { opacity });
+}
+
+export function setKikimeterScale(scale: number) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_scale", { scale });
+}
+
+export function setKikimeterClickThrough(enabled: boolean) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_click_through", { enabled });
+}
+
+export function setKikimeterAlwaysOnTop(enabled: boolean) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_always_on_top", { enabled });
+}
+
+export function setKikimeterMetric(metric: KikimeterMetric) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_metric", { metric });
+}
+
+export function setKikimeterPaused(paused: boolean) {
+  return invoke<KikimeterStatePayload>("pause_kikimeter", { paused });
+}
+
+export function resetKikimeter() {
+  return invoke<KikimeterStatePayload>("reset_kikimeter");
+}
+
+export function setKikimeterExpanded(expanded: boolean) {
+  return invoke<void>("set_kikimeter_expanded", { expanded });
+}
+
+export function nudgeKikimeter(deltaX: number, deltaY: number) {
+  return invoke<void>("nudge_kikimeter", { deltaX, deltaY });
 }
 
 export async function openCalibrationWindow() {

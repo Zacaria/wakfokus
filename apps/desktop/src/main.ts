@@ -2,6 +2,8 @@ import './app.css';
 import App from './App.svelte';
 import Overlay from './Overlay.svelte';
 import CalibrationOverlay from './CalibrationOverlay.svelte';
+import Kikimeter from './Kikimeter.svelte';
+import KikimeterHandle from './KikimeterHandle.svelte';
 
 const target = document.getElementById('app');
 
@@ -11,7 +13,7 @@ if (!target) {
 
 const mode = new URLSearchParams(window.location.search).get('window');
 
-if (mode === 'notify' || mode === 'calibrate') {
+if (mode === 'notify' || mode === 'calibrate' || mode === 'kikimeter' || mode === 'kikimeter-handle') {
   document.body.classList.add('overlay-window');
   document.documentElement.classList.add('overlay-window');
   target.classList.add('overlay-window');
@@ -22,6 +24,10 @@ const app =
     ? new Overlay({ target })
     : mode === 'calibrate'
       ? new CalibrationOverlay({ target, props: { } })
+      : mode === 'kikimeter'
+        ? new Kikimeter({ target })
+        : mode === 'kikimeter-handle'
+          ? new KikimeterHandle({ target })
       : new App({ target });
 
 export default app;

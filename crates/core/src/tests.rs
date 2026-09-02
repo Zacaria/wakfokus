@@ -19,7 +19,12 @@ fn frame_with_columns(width: u32, height: u32, colors: &[[u8; 3]]) -> FrameBuffe
     }
 }
 
-fn frame_with_stride(width: u32, height: u32, colors: &[[u8; 3]], stride_pixels: usize) -> FrameBuffer {
+fn frame_with_stride(
+    width: u32,
+    height: u32,
+    colors: &[[u8; 3]],
+    stride_pixels: usize,
+) -> FrameBuffer {
     let stride_bytes = stride_pixels * 4;
     let mut pixels = vec![0u8; stride_bytes * height as usize];
     for (x, chunk_color) in colors.iter().enumerate() {
@@ -107,4 +112,36 @@ fn pa_pm_region_within_bounds() {
     assert!(region.x >= 0 && region.y >= 0);
     assert!(region.x + region.width <= rect.width);
     assert!(region.y + region.height <= rect.height);
+}
+
+#[test]
+fn timeline_region_covers_the_live_combat_portrait_stack() {
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 3440,
+        height: 1415,
+    };
+    let region = rules::timeline_region(&rect);
+
+    assert!(region.x <= 3327);
+    assert!(region.x + region.width >= 3416);
+    assert!(region.y <= 1043);
+    assert!(region.y + region.height >= 1227);
+}
+
+#[test]
+fn player_name_region_covers_the_live_active_character_label() {
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 3440,
+        height: 1415,
+    };
+    let region = rules::player_name_region(&rect);
+
+    assert!(region.x <= 3228);
+    assert!(region.x + region.width >= 3434);
+    assert!(region.y <= 1260);
+    assert!(region.y + region.height >= 1281);
 }

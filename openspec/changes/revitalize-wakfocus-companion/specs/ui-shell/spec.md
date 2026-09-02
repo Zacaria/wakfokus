@@ -1,0 +1,119 @@
+## ADDED Requirements
+### Requirement: Tray-first modular shell
+WakFocus MUST run as a tray-first companion with independently openable Focus and Kikimeter module windows.
+
+#### Scenario: Launch after onboarding
+- **GIVEN** onboarding is complete
+- **WHEN** WakFocus launches
+- **THEN** the tray surface becomes available without forcing a settings window in front of the game.
+
+#### Scenario: Close a module window
+- **GIVEN** the Focus or Kikimeter window is open
+- **WHEN** the user closes it
+- **THEN** that window hides, the other module remains unaffected, and the tray process continues until the user explicitly quits.
+
+#### Scenario: Module health at a glance
+- **GIVEN** one module needs permission, configuration, or recovery
+- **WHEN** the tray menu opens
+- **THEN** it shows concise module-level status and one direct recovery action without exposing raw diagnostics.
+
+### Requirement: Compact Focus module
+The Focus window MUST prioritize detected clients, current-turn ownership, automatic-switch state, and actionable focus failures.
+
+#### Scenario: Healthy multi-client session
+- **GIVEN** multiple Wakfu clients are detected and automatic switching is healthy
+- **WHEN** the Focus window is visible
+- **THEN** the current-turn client is visually primary and secondary clients remain readable without debug telemetry.
+
+#### Scenario: Focus confirmation fails
+- **GIVEN** a focus request cannot be confirmed
+- **WHEN** the Focus window or tray status updates
+- **THEN** it shows a concise failure state with retry/permission guidance and keeps detailed native diagnostics in Advanced/Diagnostics.
+
+### Requirement: Compact Kikimeter module
+The Kikimeter window MUST present the current encounter and one selected metric without requiring the settings shell.
+
+#### Scenario: Active encounter
+- **GIVEN** an encounter has player metrics
+- **WHEN** the Kikimeter window is visible
+- **THEN** it shows encounter status, ranked players, selected metric values, and restrained pause/reset controls in a compact resizable layout.
+
+#### Scenario: Empty or partial encounter
+- **GIVEN** no complete encounter is available or monitoring began mid-fight
+- **WHEN** the Kikimeter window is visible
+- **THEN** it distinguishes waiting from partial data and offers the smallest relevant recovery action.
+
+### Requirement: Controllable Kikimeter overlay
+The Kikimeter overlay MUST support persistent placement, adjustable opacity and scale, a dedicated move handle, and optional click-through behavior without reclaiming keyboard focus from Wakfu.
+
+#### Scenario: Move and restore the overlay
+- **GIVEN** the Kikimeter overlay is visible
+- **WHEN** the user drags its move handle or repositions that handle with the keyboard
+- **THEN** the complete overlay moves as one surface and its last valid on-screen position is restored on the next launch.
+
+#### Scenario: Configure overlay presentation
+- **GIVEN** the Kikimeter configuration is open
+- **WHEN** the user adjusts opacity or scale
+- **THEN** the complete overlay updates immediately and the selected values are persisted independently of the Focus window.
+
+#### Scenario: Play with click-through enabled
+- **GIVEN** click-through is enabled for Kikimeter
+- **WHEN** the user points or clicks over overlay content outside the dedicated move handle
+- **THEN** pointer input reaches Wakfu while the move handle remains available without activating the WakFocus settings window.
+
+#### Scenario: Recover interactive controls
+- **GIVEN** click-through is enabled and normal overlay controls do not accept pointer input
+- **WHEN** the user activates the move handle recovery action or the tray recovery action
+- **THEN** click-through is disabled and the overlay controls become interactive again.
+
+### Requirement: Progressive disclosure of advanced controls
+Calibration geometry, OCR thresholds, capture previews, profiles, raw logs, and resource telemetry MUST live outside the normal module views.
+
+#### Scenario: Normal play
+- **GIVEN** Focus and Kikimeter are configured and healthy
+- **WHEN** the user opens either compact module
+- **THEN** advanced detection and diagnostic controls are not part of the primary attention order.
+
+#### Scenario: Open diagnostics
+- **GIVEN** troubleshooting is needed
+- **WHEN** the user opens Advanced/Diagnostics from the tray or a failure state
+- **THEN** the existing calibration/profile/log capabilities remain available with clear module grouping.
+
+### Requirement: First-run setup
+The shell MUST guide users through required Focus permissions and Kikimeter log configuration without implying that both modules must be enabled.
+
+#### Scenario: Enable Focus only
+- **GIVEN** a new installation
+- **WHEN** the user enables Focus and leaves Kikimeter disabled
+- **THEN** onboarding requests only Screen Recording and Accessibility guidance and completes successfully.
+
+#### Scenario: Enable Kikimeter
+- **GIVEN** the user enables Kikimeter
+- **WHEN** automatic log discovery fails
+- **THEN** onboarding offers manual local file selection, validates readability, and explains that combat data remains local.
+
+### Requirement: Accepted visual contract
+Visual implementation MUST follow a user-accepted OpenDesign checkpoint with editable source and explicit state coverage.
+
+#### Scenario: Direction is not accepted
+- **GIVEN** OpenDesign has produced exploratory variants but the user has not accepted one
+- **WHEN** implementation work is considered
+- **THEN** visual implementation remains blocked while technical spikes may proceed independently.
+
+#### Scenario: Small icon rendering
+- **GIVEN** the accepted icon family is bundled
+- **WHEN** it renders at 16, 32, and 128 pixels
+- **THEN** the WakFocus mark remains identifiable, avoids weapon-crosshair imagery, and no placeholder/transparent icon is shipped.
+
+### Requirement: Accessible interaction states
+Tray, module, onboarding, and Diagnostics surfaces MUST support keyboard operation, visible focus, adequate contrast, and explicit non-happy states.
+
+#### Scenario: Keyboard-only operation
+- **GIVEN** the user does not use a pointer
+- **WHEN** they navigate any WakFocus control surface
+- **THEN** every actionable control is reachable in a logical order and has a visible focus indicator.
+
+#### Scenario: Reduced motion
+- **GIVEN** the operating system requests reduced motion
+- **WHEN** status or ranking changes occur
+- **THEN** the UI avoids non-essential animation while preserving state change clarity.

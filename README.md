@@ -6,6 +6,7 @@ This workspace hosts the cross-platform WakFocus rewrite built in Rust. The lega
 
 - `apps/desktop` – Tauri desktop shell (Rust backend + Svelte/shadcn frontend) that renders the frameless settings window and notification overlay.
 - `crates/core` – shared runtime (config, heuristics, async polling) reused by every platform.
+- `crates/combat-meter` – local-only Wakfu log tailing and deterministic direct-metric aggregation.
 - `crates/platform-win` / `crates/platform-mac` – low-level bindings per OS.
 - `crates/audio` – rodio-based playback for bundled/custom notification sounds.
 - `openspec/` – specs, proposals, and tasks that describe the desired behaviour.
@@ -22,11 +23,19 @@ pnpm install
 pnpm tauri dev
 ```
 
-The Tauri process bootstraps the shared Rust runtime (`wakfocus-core` + platform crates) and renders the UI through the bundled Svelte/shadcn frontend. Player-turn notifications open in a dedicated always-on-top window; toggles, dropdowns, and logs live inside the main settings window.
+The Tauri process bootstraps the shared Rust runtime (`wakfocus-core` + platform crates) and renders the UI through the bundled Svelte/shadcn frontend. Player-turn notifications and Kikimeter use independent always-on-top windows; toggles, dropdowns, and diagnostics live inside the main settings window.
+
+## Kikimeter direct-metric slice
+
+Open Kikimeter from the main settings window. It discovers the local Wakfu log automatically on supported installations, or accepts an explicit log path from its options panel. The compact overlay exposes damage dealt, damage received, healing, and shields, with persistent opacity, scale, position, and click-through preferences. Click-through mode keeps a separate 30 × 30 move/recovery handle available.
+
+Combat logs and derived encounter metrics remain inside the desktop process: the watcher reads appended lines locally and only sends structured snapshots to the app's own Tauri webviews. Raw log lines are neither persisted by Kikimeter nor sent over the network.
+
+This is the verified **direct-metric slice**, not the advertised full Amaliassistant-parity release. Summon attribution, XP/progress, loot, and the remaining parity matrix stay behind the release gate in `openspec/changes/revitalize-wakfocus-companion/tasks.md`.
 
 ## Development notes
 
-- The Tauri app ships two windows: `main` (settings/logs) and `notify` (overlay). Both talk to the same runtime over Tauri commands/events.
+- The Tauri app ships independent `main`, `notify`, `kikimeter`, and `kikimeter-handle` windows. They talk to the same local runtime over Tauri commands/events.
 - Install Node.js 18+ and pnpm (`corepack enable pnpm`) before running UI commands. Rust 1.78+ is required for the backend crates.
 - All user-facing toggles persist to `~/.wakfocus/config.json` (or the macOS Application Support path) and migrate the legacy `.properties` file on first launch.
 - The legacy Java artifacts are **not** part of the build; keep them untouched unless you need to refresh reference screenshots/specs.
@@ -41,7 +50,7 @@ cd apps/desktop
 pnpm tauri build
 ```
 
-The build artefacts land under `apps/desktop/src-tauri/target/release/bundle/` (MSI, NSIS, `.app`, DMG). Follow Apple's notarisation/codesign process on the generated `.app` if you plan to distribute outside of the local machine.
+The build artefacts land under `target/release/bundle/` (MSI, NSIS, `.app`, DMG). Follow Apple's notarisation/codesign process on the generated `.app` if you plan to distribute outside of the local machine. The bundled Stratfu-derived Kikimeter images remain distribution-blocked until their reuse terms are confirmed; see `apps/desktop/THIRD_PARTY_ASSETS.md`.
 
 ### Deployment checklist
 

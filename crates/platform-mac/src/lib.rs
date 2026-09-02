@@ -504,7 +504,7 @@ mod imp {
         }
 
         unsafe {
-            let key = CFString::from_static_string("kAXTrustedCheckOptionPrompt");
+            let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
             let value = CFBoolean::true_value();
             let dict = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), value.as_CFType())]);
             AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef());
@@ -1087,6 +1087,8 @@ mod imp {
     }
 
     extern "C" {
+        static kAXTrustedCheckOptionPrompt: core_foundation::string::CFStringRef;
+
         fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
         fn AXUIElementCreateApplication(pid: pid_t) -> AXUIElementRef;
         fn AXUIElementCreateSystemWide() -> AXUIElementRef;

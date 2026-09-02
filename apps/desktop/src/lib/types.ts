@@ -14,6 +14,8 @@ export type NotificationPosition =
   | 'bottom_right';
 
 export type Theme = 'dark' | 'light';
+export type KikimeterMetric = 'dealt' | 'received' | 'healing' | 'shields';
+export type KikimeterStatus = 'waiting' | 'active' | 'partial' | 'ended' | 'paused' | 'error';
 
 export interface Rect {
   x: number;
@@ -38,6 +40,7 @@ export interface DetectionConfig {
   pass_region?: CaptureRegion | null;
   pass_colors?: PassColor[] | null;
   pass_template?: PassTemplate | null;
+  pass_template_size?: number;
   match_threshold?: number;
   pass_detection_enabled?: boolean;
   player_name_region?: CaptureRegion | null;
@@ -65,6 +68,44 @@ export interface UserConfig {
   detection_profiles?: DetectionProfile[];
   active_profile?: string | null;
   overlay?: OverlayConfig;
+  kikimeter: KikimeterConfig;
+}
+
+export interface KikimeterConfig {
+  enabled: boolean;
+  visible: boolean;
+  log_path?: string | null;
+  position?: WindowPosition | null;
+  opacity: number;
+  scale: number;
+  click_through: boolean;
+  always_on_top: boolean;
+  selected_metric: KikimeterMetric;
+}
+
+export interface KikimeterPlayer {
+  name: string;
+  breed?: number | null;
+  player_id?: number | null;
+  damage_dealt: number;
+  damage_received: number;
+  healing: number;
+  shields: number;
+}
+
+export interface KikimeterSnapshot {
+  status: KikimeterStatus;
+  partial: boolean;
+  players: KikimeterPlayer[];
+  ignored_lines: number;
+}
+
+export interface KikimeterStatePayload {
+  config: KikimeterConfig;
+  snapshot: KikimeterSnapshot;
+  log_path?: string | null;
+  log_healthy: boolean;
+  error?: string | null;
 }
 
 export type PassColor = [number, number, number];

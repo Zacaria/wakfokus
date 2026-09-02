@@ -1,0 +1,52 @@
+## ADDED Requirements
+### Requirement: Serialized focus coordination
+The desktop runtime MUST route automatic, manual, and next-window focus requests through one serialized coordinator.
+
+#### Scenario: Competing automatic requests
+- **GIVEN** multiple detected-turn focus requests arrive while a native focus operation is in progress
+- **WHEN** the coordinator schedules the pending requests
+- **THEN** it bounds the queue, coalesces superseded automatic requests, and attempts the newest relevant target without overlapping native focus operations.
+
+#### Scenario: Manual and automatic parity
+- **GIVEN** the same Wakfu window is targeted manually and by turn detection
+- **WHEN** either request is executed
+- **THEN** both requests use the same platform focus sequence and result model.
+
+### Requirement: Verified focus result
+A focus request MUST NOT be reported as confirmed solely because native focus calls returned without error.
+
+#### Scenario: Exact macOS confirmation
+- **GIVEN** a target Wakfu window is resolvable through macOS Accessibility
+- **WHEN** the native focus sequence completes
+- **THEN** WakFocus verifies that the target process is frontmost and the target AX window is focused before returning `Confirmed`.
+
+#### Scenario: Wrong window remains focused
+- **GIVEN** native focus calls complete but readback identifies another process or window
+- **WHEN** the bounded retry budget is exhausted
+- **THEN** the request returns `Failed`, records the correlation id and observed target, and surfaces a non-blocking failure state.
+
+#### Scenario: Permission is missing
+- **GIVEN** Accessibility permission is unavailable
+- **WHEN** a focus request is made
+- **THEN** the request returns `PermissionRequired` without attempting synthetic input.
+
+### Requirement: Non-intrusive native focus
+The macOS focus path MUST target the Wakfu process/window directly and MUST NOT focus a WakFocus window as an activation handoff.
+
+#### Scenario: Automatic switch
+- **GIVEN** WakFocus is running in the tray and another Wakfu client owns the detected turn
+- **WHEN** automatic focus is requested
+- **THEN** the target client is raised directly without showing/focusing the WakFocus main window and without moving the pointer or sending window-cycle keystrokes.
+
+#### Scenario: Overlay remains visible
+- **GIVEN** a compact WakFocus overlay is configured to remain visible
+- **WHEN** focus moves to a Wakfu client
+- **THEN** the overlay may remain visible but does not reclaim keyboard focus.
+
+### Requirement: Readback-derived focus state
+Cached focus state MUST be updated from confirmed or platform-qualified readback rather than request intent.
+
+#### Scenario: External focus change
+- **GIVEN** the user focuses another application after a confirmed switch
+- **WHEN** WakFocus evaluates a later focus request
+- **THEN** it does not skip the request solely because the target matches a stale `last_focused` cache.

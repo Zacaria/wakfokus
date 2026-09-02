@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/core",
+    "crates/combat-meter",
     "crates/platform-win",
     "crates/platform-mac",
     "crates/audio",
@@ -24,3 +25,6 @@ parking_lot = "0.12"
 serde_with = "3.8"
 chrono = { version = "0.4", features = ["serde"] }
 directories = "5.0"
+regex = "1.12"
+notify = { version = "6.1", features = ["macos_kqueue"] }
+rayon = "1.11"

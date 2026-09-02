@@ -9,7 +9,9 @@ pub mod telemetry;
 #[cfg(test)]
 pub mod tests;
 
-pub use config::{ConfigPaths, ConfigStore, NotificationPosition, Theme, UserConfig};
+pub use config::{
+    ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, UserConfig,
+};
 pub use events::{RuntimeSnapshot, TurnEvent};
 pub use platform::{
     CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,

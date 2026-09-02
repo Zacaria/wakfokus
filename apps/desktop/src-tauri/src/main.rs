@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -9,14 +10,22 @@ use std::time::Duration;
 
 use anyhow::Context;
 use chrono::Utc;
-use parking_lot::RwLock;
+use notify::{
+    Config as NotifyConfig, Event as NotifyEvent, EventKind as NotifyEventKind, RecommendedWatcher,
+    RecursiveMode, Watcher,
+};
+use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
-use tauri::{AppHandle, Manager, PhysicalPosition, State, WindowEvent};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
 use tokio::sync::broadcast;
 
 use wakfocus_audio::AudioEngine;
+use wakfocus_combat_meter::{
+    discover_log_file, CombatMeter, EncounterSnapshot, LogTailer, MetricKind,
+};
 use wakfocus_core::config::{
-    ConfigPaths, ConfigStore, NotificationPosition, Theme, UserConfig, WindowPosition,
+    ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, UserConfig,
+    WindowPosition,
 };
 use wakfocus_core::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
 use wakfocus_core::platform::{
@@ -30,7 +39,6 @@ use wakfocus_core::telemetry;
 type PlatformImpl = wakfocus_platform_win::WindowsPlatform;
 #[cfg(target_os = "macos")]
 type PlatformImpl = wakfocus_platform_mac::MacPlatform;
-
 #[cfg(target_os = "macos")]
 use wakfocus_platform_mac::{ensure_accessibility_permission, ensure_screen_capture_permission};
 
@@ -43,6 +51,17 @@ struct AppState {
     audio: AudioController,
     aux_visible: Arc<AtomicBool>,
     last_focused: Arc<RwLock<Option<WindowHandle>>>,
+    combat: Arc<RwLock<CombatRuntime>>,
+    combat_watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
+    kikimeter_collapsed_position: Arc<RwLock<Option<PhysicalPosition<i32>>>>,
+}
+
+#[derive(Default)]
+struct CombatRuntime {
+    meter: CombatMeter,
+    tailer: Option<LogTailer>,
+    log_path: Option<PathBuf>,
+    error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -143,6 +162,15 @@ struct StatusPayload {
     severity: &'static str,
 }
 
+#[derive(Serialize, Clone)]
+struct KikimeterStatePayload {
+    config: KikimeterConfig,
+    snapshot: EncounterSnapshot,
+    log_path: Option<String>,
+    log_healthy: bool,
+    error: Option<String>,
+}
+
 #[derive(Serialize)]
 struct CalibrationWindow {
     handle: u64,
@@ -171,12 +199,6 @@ fn main() {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
-    #[cfg(target_os = "macos")]
-    {
-        ensure_screen_capture_permission();
-        ensure_accessibility_permission();
-    }
-
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--check-permission") {
         let platform: SharedPlatform = Arc::new(PlatformImpl::new());
@@ -190,6 +212,13 @@ fn main() {
 
     let platform: SharedPlatform = Arc::new(PlatformImpl::new());
     let config = Arc::new(ConfigStore::load().expect("Failed to load config"));
+    let kikimeter_config = config.snapshot().kikimeter;
+    if kikimeter_config.enabled && kikimeter_config.log_path.is_none() {
+        if let Some(log_path) = discover_log_file() {
+            tracing::info!(path = %log_path.display(), "discovered Wakfu combat log");
+            config.set_kikimeter_log_path(Some(log_path));
+        }
+    }
     let initial_aux_visible = config.snapshot().aux_window.visible;
     let runtime = Arc::new(FocusRuntime::spawn(
         Arc::clone(&platform),
@@ -199,7 +228,14 @@ fn main() {
 
     let aux_visible = Arc::new(AtomicBool::new(initial_aux_visible));
     let last_focused = Arc::new(RwLock::new(None));
+    let combat = Arc::new(RwLock::new(CombatRuntime::default()));
+    let combat_watcher = Arc::new(Mutex::new(None));
+    let kikimeter_collapsed_position = Arc::new(RwLock::new(None));
     let config_for_window_events = Arc::clone(&config);
+    let kikimeter_collapsed_position_for_events = Arc::clone(&kikimeter_collapsed_position);
+    let windows_initialized = Arc::new(AtomicBool::new(false));
+    let windows_initialized_for_events = Arc::clone(&windows_initialized);
+    let windows_initialized_for_setup = Arc::clone(&windows_initialized);
 
     tauri::Builder::default()
         .manage(AppState {
@@ -209,14 +245,44 @@ fn main() {
             audio: audio.clone(),
             aux_visible: Arc::clone(&aux_visible),
             last_focused: Arc::clone(&last_focused),
+            combat: Arc::clone(&combat),
+            combat_watcher: Arc::clone(&combat_watcher),
+            kikimeter_collapsed_position: Arc::clone(&kikimeter_collapsed_position),
         })
         .on_window_event(move |event| {
+            if !windows_initialized_for_events.load(Ordering::Acquire) {
+                return;
+            }
             if event.window().label() == "notify" {
                 if let WindowEvent::Moved(position) = event.event() {
                     config_for_window_events.set_aux_window_position(Some(WindowPosition {
                         x: position.x,
                         y: position.y,
                     }));
+                }
+            } else if event.window().label() == "kikimeter" {
+                match event.event() {
+                    WindowEvent::Moved(position) => {
+                        if kikimeter_collapsed_position_for_events.read().is_none() {
+                            config_for_window_events.set_kikimeter_position(Some(WindowPosition {
+                                x: position.x,
+                                y: position.y,
+                            }));
+                        }
+                        if config_for_window_events.snapshot().kikimeter.click_through {
+                            position_kikimeter_handle(&event.window().app_handle());
+                        }
+                    }
+                    WindowEvent::Resized(_)
+                        if config_for_window_events.snapshot().kikimeter.click_through =>
+                    {
+                        position_kikimeter_handle(&event.window().app_handle());
+                    }
+                    _ => {}
+                }
+            } else if event.window().label() == "kikimeter-handle" {
+                if let WindowEvent::Moved(position) = event.event() {
+                    move_kikimeter_from_handle(&event.window().app_handle(), *position);
                 }
             }
         })
@@ -225,8 +291,18 @@ fn main() {
             start_runtime_tasks(handle.clone());
             let state = handle.state::<AppState>();
             let snapshot = state.config.snapshot();
+            for label in ["kikimeter", "kikimeter-handle"] {
+                if let Some(window) = handle.get_window(label) {
+                    if let Err(error) = configure_overlay_space_behavior(&window) {
+                        tracing::warn!(%error, %label, "failed to configure overlay workspace behavior");
+                    }
+                }
+            }
             apply_overlay_position(&handle, &snapshot);
             sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
+            sync_kikimeter_window(&handle, &snapshot.kikimeter);
+            configure_kikimeter_watcher(&handle);
+            windows_initialized_for_setup.store(true, Ordering::Release);
 
             // Trace loaded URLs for debugging blank windows / devserver leaks.
             if let Some(window) = handle.get_window("main") {
@@ -296,7 +372,19 @@ fn main() {
             focus_window,
             copy_sound_file,
             open_permission_settings,
-            set_aux_window_visible
+            set_aux_window_visible,
+            get_kikimeter_state,
+            set_kikimeter_visible,
+            set_kikimeter_log_path,
+            set_kikimeter_opacity,
+            set_kikimeter_scale,
+            set_kikimeter_click_through,
+            set_kikimeter_always_on_top,
+            set_kikimeter_metric,
+            pause_kikimeter,
+            reset_kikimeter,
+            set_kikimeter_expanded,
+            nudge_kikimeter
         ])
         .run(tauri::generate_context!())
         .expect("error while running WakFocus");
@@ -318,8 +406,16 @@ fn start_runtime_tasks(handle: AppHandle) {
             match rx.recv().await {
                 Ok(event) => {
                     let payload = serialize_turn_event(&event);
-                    let _ = turn_handle.emit_all("turn_event", &payload);
-                    process_turn_event(&turn_handle, &config, &platform, &last_focused, &audio, &event);
+                    let _ = turn_handle.emit_to("main", "turn_event", &payload);
+                    let _ = turn_handle.emit_to("notify", "turn_event", &payload);
+                    process_turn_event(
+                        &turn_handle,
+                        &config,
+                        &platform,
+                        &last_focused,
+                        &audio,
+                        &event,
+                    );
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -338,10 +434,9 @@ fn start_runtime_tasks(handle: AppHandle) {
                 runtime: serialize_runtime(runtime_snapshots.snapshot()),
                 logs: telemetry::read_recent(200),
             };
-            if snapshot_handle
-                .emit_all("runtime_snapshot", &payload)
-                .is_err()
-            {
+            let main_result = snapshot_handle.emit_to("main", "runtime_snapshot", &payload);
+            let notify_result = snapshot_handle.emit_to("notify", "runtime_snapshot", &payload);
+            if main_result.is_err() && notify_result.is_err() {
                 break;
             }
         }
@@ -537,6 +632,422 @@ fn apply_overlay_position(app: &AppHandle, config: &UserConfig) {
     }
 }
 
+fn kikimeter_payload(config: &KikimeterConfig, runtime: &CombatRuntime) -> KikimeterStatePayload {
+    let log_healthy =
+        runtime.log_path.as_ref().is_some_and(|path| path.is_file()) && runtime.error.is_none();
+    KikimeterStatePayload {
+        config: config.clone(),
+        snapshot: runtime.meter.snapshot(),
+        log_path: runtime
+            .log_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        log_healthy,
+        error: runtime.error.clone(),
+    }
+}
+
+fn kikimeter_event_matches(event: &NotifyEvent, log_path: &Path) -> bool {
+    !matches!(event.kind, NotifyEventKind::Access(_))
+        && event
+            .paths
+            .iter()
+            .any(|path| path == log_path || log_path.parent().is_some_and(|parent| path == parent))
+}
+
+fn handle_kikimeter_log_event(
+    app: &AppHandle,
+    config: &Arc<ConfigStore>,
+    combat: &Arc<RwLock<CombatRuntime>>,
+    watched_path: &Path,
+    event: notify::Result<NotifyEvent>,
+) {
+    let meter_config = config.snapshot().kikimeter;
+    if !meter_config.enabled
+        || !meter_config.visible
+        || meter_config.log_path.as_deref() != Some(watched_path)
+    {
+        return;
+    }
+
+    let payload = match event {
+        Ok(event) if kikimeter_event_matches(&event, watched_path) => {
+            let mut runtime = combat.write();
+            let previous_error = runtime.error.clone();
+            let Some(tailer) = runtime.tailer.as_mut() else {
+                return;
+            };
+            match tailer.read_available() {
+                Ok(lines) => {
+                    runtime.error = None;
+                    if lines.is_empty() && previous_error.is_none() {
+                        return;
+                    }
+                    for line in lines {
+                        runtime.meter.process_line(&line);
+                    }
+                }
+                Err(error) => {
+                    runtime.error = Some(format!("Unable to follow Wakfu log: {error}"));
+                }
+            }
+            kikimeter_payload(&meter_config, &runtime)
+        }
+        Ok(_) => return,
+        Err(error) => {
+            let mut runtime = combat.write();
+            runtime.error = Some(format!("Unable to watch Wakfu log: {error}"));
+            kikimeter_payload(&meter_config, &runtime)
+        }
+    };
+
+    let _ = app.emit_to("kikimeter", "kikimeter_snapshot", payload);
+}
+
+fn configure_kikimeter_watcher(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let meter_config = state.config.snapshot().kikimeter;
+
+    if !meter_config.enabled || !meter_config.visible {
+        state.combat_watcher.lock().take();
+        state.combat.write().tailer = None;
+        return;
+    }
+
+    let Some(log_path) = meter_config.log_path.clone().or_else(discover_log_file) else {
+        state.combat_watcher.lock().take();
+        let mut runtime = state.combat.write();
+        runtime.log_path = None;
+        runtime.tailer = None;
+        runtime.error = Some("Unable to locate the Wakfu combat log".to_string());
+        return;
+    };
+    let Some(parent) = log_path.parent().map(PathBuf::from) else {
+        state.combat_watcher.lock().take();
+        let mut runtime = state.combat.write();
+        runtime.log_path = Some(log_path);
+        runtime.tailer = None;
+        runtime.error = Some("Wakfu combat log has no parent directory".to_string());
+        return;
+    };
+
+    {
+        let mut runtime = state.combat.write();
+        let path_changed = runtime.log_path.as_ref() != Some(&log_path);
+        runtime.log_path = Some(log_path.clone());
+        runtime.error = None;
+        if path_changed {
+            runtime.meter.reset();
+        }
+        runtime.tailer = match LogTailer::tail_new(&log_path) {
+            Ok(tailer) => Some(tailer),
+            Err(error) => {
+                runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
+                None
+            }
+        };
+    }
+
+    let event_app = app.clone();
+    let event_config = Arc::clone(&state.config);
+    let event_combat = Arc::clone(&state.combat);
+    let event_path = log_path.clone();
+    let watcher = Watcher::new(
+        move |event| {
+            handle_kikimeter_log_event(
+                &event_app,
+                &event_config,
+                &event_combat,
+                &event_path,
+                event,
+            );
+        },
+        NotifyConfig::default(),
+    )
+    .and_then(|mut watcher: RecommendedWatcher| {
+        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
+        watcher.watch(&log_path, RecursiveMode::NonRecursive)?;
+        Ok(watcher)
+    });
+
+    match watcher {
+        Ok(watcher) => {
+            *state.combat_watcher.lock() = Some(watcher);
+        }
+        Err(error) => {
+            state.combat_watcher.lock().take();
+            let mut runtime = state.combat.write();
+            runtime.tailer = None;
+            runtime.error = Some(format!("Unable to watch Wakfu log: {error}"));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn configure_overlay_space_behavior(window: &tauri::Window) -> Result<(), String> {
+    use cocoa::appkit::{NSWindow, NSWindowCollectionBehavior};
+
+    let ns_window = window.ns_window().map_err(|error| error.to_string())? as cocoa::base::id;
+    unsafe {
+        let behavior = ns_window.collectionBehavior()
+            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces
+            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenAuxiliary;
+        ns_window.setCollectionBehavior_(behavior);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn configure_overlay_space_behavior(_window: &tauri::Window) -> Result<(), String> {
+    Ok(())
+}
+
+fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
+    let scale = f64::from(config.scale) / 100.0;
+    let state = app.state::<AppState>();
+    let collapsed_position = *state.kikimeter_collapsed_position.read();
+    let expanded = collapsed_position.is_some();
+    if let Some(window) = app.get_window("kikimeter") {
+        let height = if expanded { 510.0 } else { 145.0 };
+        let _ = window.set_size(LogicalSize::new(420.0 * scale, height * scale));
+        if let Some(collapsed_position) = collapsed_position {
+            let scale_factor = window.scale_factor().unwrap_or(1.0);
+            let physical_scale = scale * scale_factor;
+            let monitors = monitor_bounds(&window);
+            let collapsed_size = PhysicalSize::new(
+                (420.0 * physical_scale).round() as u32,
+                (145.0 * physical_scale).round() as u32,
+            );
+            let recovered_collapsed =
+                recover_kikimeter_position(collapsed_position, collapsed_size, &monitors);
+            if recovered_collapsed != collapsed_position {
+                *state.kikimeter_collapsed_position.write() = Some(recovered_collapsed);
+                state.config.set_kikimeter_position(Some(WindowPosition {
+                    x: recovered_collapsed.x,
+                    y: recovered_collapsed.y,
+                }));
+            }
+            let monitor_top = monitors
+                .iter()
+                .find(|(position, size)| position_contains(*position, *size, recovered_collapsed))
+                .map(|(position, _)| position.y)
+                .unwrap_or(i32::MIN);
+            let desired =
+                expanded_kikimeter_position(recovered_collapsed, physical_scale, monitor_top);
+            let expanded_size = PhysicalSize::new(
+                (420.0 * physical_scale).round() as u32,
+                (510.0 * physical_scale).round() as u32,
+            );
+            let _ = window.set_position(recover_kikimeter_position(
+                desired,
+                expanded_size,
+                &monitors,
+            ));
+        } else if let Some(position) = config.position {
+            let desired = PhysicalPosition::new(position.x, position.y);
+            let recovered = recover_kikimeter_position(
+                desired,
+                window.outer_size().unwrap_or_default(),
+                &monitor_bounds(&window),
+            );
+            let _ = window.set_position(recovered);
+            if recovered != desired {
+                state.config.set_kikimeter_position(Some(WindowPosition {
+                    x: recovered.x,
+                    y: recovered.y,
+                }));
+            }
+        }
+        let _ = window.set_always_on_top(config.always_on_top);
+        let _ = window.set_ignore_cursor_events(config.click_through);
+        if config.visible {
+            let _ = window.show();
+        } else {
+            let _ = window.hide();
+        }
+    }
+
+    if let Some(handle) = app.get_window("kikimeter-handle") {
+        let _ = handle.set_always_on_top(config.always_on_top);
+        if config.visible && config.click_through {
+            position_kikimeter_handle(app);
+            let _ = handle.show();
+        } else {
+            let _ = handle.hide();
+        }
+    }
+}
+
+fn expected_kikimeter_handle_position(
+    meter_position: PhysicalPosition<i32>,
+    meter_size: PhysicalSize<u32>,
+    handle_size: PhysicalSize<u32>,
+    scale: f64,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        meter_position.x + (meter_size.width as i32 - handle_size.width as i32) / 2,
+        meter_position.y + (6.0 * scale).round() as i32,
+    )
+}
+
+fn kikimeter_position_from_handle(
+    handle_position: PhysicalPosition<i32>,
+    meter_size: PhysicalSize<u32>,
+    handle_size: PhysicalSize<u32>,
+    scale: f64,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        handle_position.x - (meter_size.width as i32 - handle_size.width as i32) / 2,
+        handle_position.y - (6.0 * scale).round() as i32,
+    )
+}
+
+fn expanded_kikimeter_position(
+    collapsed_position: PhysicalPosition<i32>,
+    scale: f64,
+    monitor_top: i32,
+) -> PhysicalPosition<i32> {
+    let expanded_delta = (365.0 * scale).round() as i32;
+    PhysicalPosition::new(
+        collapsed_position.x,
+        (collapsed_position.y - expanded_delta).max(monitor_top),
+    )
+}
+
+fn translated_kikimeter_position(
+    position: PhysicalPosition<i32>,
+    delta_x: i32,
+    delta_y: i32,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(position.x + delta_x, position.y + delta_y)
+}
+
+fn monitor_bounds(window: &tauri::Window) -> Vec<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| (*monitor.position(), *monitor.size()))
+        .collect()
+}
+
+fn position_contains(
+    monitor_position: PhysicalPosition<i32>,
+    monitor_size: PhysicalSize<u32>,
+    position: PhysicalPosition<i32>,
+) -> bool {
+    let x = i64::from(position.x);
+    let y = i64::from(position.y);
+    let left = i64::from(monitor_position.x);
+    let top = i64::from(monitor_position.y);
+    x >= left
+        && x < left + i64::from(monitor_size.width)
+        && y >= top
+        && y < top + i64::from(monitor_size.height)
+}
+
+fn recover_kikimeter_position(
+    position: PhysicalPosition<i32>,
+    window_size: PhysicalSize<u32>,
+    monitors: &[(PhysicalPosition<i32>, PhysicalSize<u32>)],
+) -> PhysicalPosition<i32> {
+    let Some((monitor_position, monitor_size)) =
+        monitors
+            .iter()
+            .min_by_key(|(monitor_position, monitor_size)| {
+                let x = i64::from(position.x);
+                let y = i64::from(position.y);
+                let left = i64::from(monitor_position.x);
+                let top = i64::from(monitor_position.y);
+                let right = left + i64::from(monitor_size.width.saturating_sub(1));
+                let bottom = top + i64::from(monitor_size.height.saturating_sub(1));
+                let dx = if x < left {
+                    left - x
+                } else if x > right {
+                    x - right
+                } else {
+                    0
+                };
+                let dy = if y < top {
+                    top - y
+                } else if y > bottom {
+                    y - bottom
+                } else {
+                    0
+                };
+                dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
+            })
+    else {
+        return position;
+    };
+
+    let left = i64::from(monitor_position.x);
+    let top = i64::from(monitor_position.y);
+    let right = (left + i64::from(monitor_size.width) - i64::from(window_size.width)).max(left);
+    let bottom = (top + i64::from(monitor_size.height) - i64::from(window_size.height)).max(top);
+    PhysicalPosition::new(
+        i64::from(position.x).clamp(left, right) as i32,
+        i64::from(position.y).clamp(top, bottom) as i32,
+    )
+}
+
+fn position_kikimeter_handle(app: &AppHandle) {
+    let Some(meter) = app.get_window("kikimeter") else {
+        return;
+    };
+    let Some(handle) = app.get_window("kikimeter-handle") else {
+        return;
+    };
+    let (Ok(meter_position), Ok(meter_size), Ok(handle_size)) = (
+        meter.outer_position(),
+        meter.outer_size(),
+        handle.outer_size(),
+    ) else {
+        return;
+    };
+    let scale = meter.scale_factor().unwrap_or(1.0);
+    let position =
+        expected_kikimeter_handle_position(meter_position, meter_size, handle_size, scale);
+    if handle.outer_position().ok() != Some(position) {
+        let _ = handle.set_position(position);
+    }
+}
+
+fn move_kikimeter_from_handle(app: &AppHandle, handle_position: PhysicalPosition<i32>) {
+    let state = app.state::<AppState>();
+    if !state.config.snapshot().kikimeter.click_through {
+        return;
+    }
+    let Some(meter) = app.get_window("kikimeter") else {
+        return;
+    };
+    let Some(handle) = app.get_window("kikimeter-handle") else {
+        return;
+    };
+    let (Ok(meter_position), Ok(meter_size), Ok(handle_size)) = (
+        meter.outer_position(),
+        meter.outer_size(),
+        handle.outer_size(),
+    ) else {
+        return;
+    };
+    let scale = meter.scale_factor().unwrap_or(1.0);
+    let expected =
+        expected_kikimeter_handle_position(meter_position, meter_size, handle_size, scale);
+    if handle_position == expected {
+        return;
+    }
+    let position = kikimeter_position_from_handle(handle_position, meter_size, handle_size, scale);
+    if position == meter_position {
+        return;
+    }
+    let _ = meter.set_position(position);
+    state.config.set_kikimeter_position(Some(WindowPosition {
+        x: position.x,
+        y: position.y,
+    }));
+}
+
 fn compute_overlay_position(
     position: NotificationPosition,
     screen_width: i32,
@@ -672,6 +1183,14 @@ fn broadcast_config(app: &AppHandle, config: &Arc<ConfigStore>) -> UserConfig {
     let snapshot = config.snapshot();
     let _ = app.emit_all("config_updated", &snapshot);
     snapshot
+}
+
+fn broadcast_kikimeter(app: &AppHandle, state: &AppState) -> KikimeterStatePayload {
+    let config = state.config.snapshot().kikimeter;
+    let runtime = state.combat.read();
+    let payload = kikimeter_payload(&config, &runtime);
+    let _ = app.emit_to("kikimeter", "kikimeter_snapshot", &payload);
+    payload
 }
 
 fn sync_aux_window_visibility(app: &AppHandle, visible: bool, aux_visible: &Arc<AtomicBool>) {
@@ -944,11 +1463,7 @@ fn set_template_size(
 }
 
 #[tauri::command]
-fn set_ocr_enabled(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
+fn set_ocr_enabled(enabled: bool, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
     state.config.set_ocr_enabled(enabled);
     broadcast_config(&app_handle, &state.config)
 }
@@ -1103,6 +1618,239 @@ fn set_aux_window_visible(
 }
 
 #[tauri::command]
+fn get_kikimeter_state(state: State<'_, AppState>) -> KikimeterStatePayload {
+    let config = state.config.snapshot().kikimeter;
+    let runtime = state.combat.read();
+    kikimeter_payload(&config, &runtime)
+}
+
+#[tauri::command]
+fn set_kikimeter_visible(
+    visible: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.config.set_kikimeter_visible(visible);
+    let config = state.config.snapshot().kikimeter;
+    sync_kikimeter_window(&app_handle, &config);
+    configure_kikimeter_watcher(&app_handle);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn set_kikimeter_log_path(
+    path: Option<String>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<KikimeterStatePayload, String> {
+    let normalized = path
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    if let Some(path) = normalized.as_ref() {
+        std::fs::File::open(path)
+            .with_context(|| format!("Unable to read {}", path.display()))
+            .map_err(|error| error.to_string())?;
+    }
+    state.config.set_kikimeter_log_path(normalized);
+    {
+        let mut runtime = state.combat.write();
+        runtime.log_path = None;
+        runtime.tailer = None;
+        runtime.error = None;
+        runtime.meter.reset();
+    }
+    configure_kikimeter_watcher(&app_handle);
+    Ok(broadcast_kikimeter(&app_handle, &state))
+}
+
+#[tauri::command]
+fn set_kikimeter_opacity(
+    opacity: u8,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.config.set_kikimeter_opacity(opacity);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn set_kikimeter_scale(
+    scale: u16,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.config.set_kikimeter_scale(scale);
+    let config = state.config.snapshot().kikimeter;
+    sync_kikimeter_window(&app_handle, &config);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn set_kikimeter_click_through(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.config.set_kikimeter_click_through(enabled);
+    let config = state.config.snapshot().kikimeter;
+    sync_kikimeter_window(&app_handle, &config);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn set_kikimeter_always_on_top(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.config.set_kikimeter_always_on_top(enabled);
+    let config = state.config.snapshot().kikimeter;
+    sync_kikimeter_window(&app_handle, &config);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn set_kikimeter_metric(
+    metric: MetricKind,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.config.set_kikimeter_metric(metric);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn pause_kikimeter(
+    paused: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> KikimeterStatePayload {
+    state.combat.write().meter.set_paused(paused);
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn reset_kikimeter(state: State<'_, AppState>, app_handle: AppHandle) -> KikimeterStatePayload {
+    state.combat.write().meter.reset();
+    broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn set_kikimeter_expanded(
+    expanded: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    let scale = f64::from(state.config.snapshot().kikimeter.scale) / 100.0;
+    let window = app_handle
+        .get_window("kikimeter")
+        .ok_or_else(|| "Kikimeter window not found".to_string())?;
+    if expanded {
+        if state.kikimeter_collapsed_position.read().is_some() {
+            return Ok(());
+        }
+        let collapsed_position = window.outer_position().map_err(|error| error.to_string())?;
+        let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
+        let monitor_top = window
+            .current_monitor()
+            .map_err(|error| error.to_string())?
+            .map(|monitor| monitor.position().y)
+            .unwrap_or(i32::MIN);
+        *state.kikimeter_collapsed_position.write() = Some(collapsed_position);
+        let resize_result = (|| {
+            window
+                .set_size(LogicalSize::new(420.0 * scale, 510.0 * scale))
+                .map_err(|error| error.to_string())?;
+            window
+                .set_position(expanded_kikimeter_position(
+                    collapsed_position,
+                    scale * scale_factor,
+                    monitor_top,
+                ))
+                .map_err(|error| error.to_string())
+        })();
+        if let Err(error) = resize_result {
+            let _ = window.set_size(LogicalSize::new(420.0 * scale, 145.0 * scale));
+            let _ = window.set_position(collapsed_position);
+            *state.kikimeter_collapsed_position.write() = None;
+            return Err(error);
+        }
+        state.config.set_kikimeter_position(Some(WindowPosition {
+            x: collapsed_position.x,
+            y: collapsed_position.y,
+        }));
+    } else {
+        let collapsed_position = *state.kikimeter_collapsed_position.read();
+        window
+            .set_size(LogicalSize::new(420.0 * scale, 145.0 * scale))
+            .map_err(|error| error.to_string())?;
+        if let Some(position) = collapsed_position {
+            window
+                .set_position(position)
+                .map_err(|error| error.to_string())?;
+            state.config.set_kikimeter_position(Some(WindowPosition {
+                x: position.x,
+                y: position.y,
+            }));
+        }
+        *state.kikimeter_collapsed_position.write() = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn nudge_kikimeter(
+    delta_x: i32,
+    delta_y: i32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    let window = app_handle
+        .get_window("kikimeter")
+        .ok_or_else(|| "Kikimeter window not found".to_string())?;
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let monitors = monitor_bounds(&window);
+    let next = recover_kikimeter_position(
+        translated_kikimeter_position(position, delta_x, delta_y),
+        window.outer_size().map_err(|error| error.to_string())?,
+        &monitors,
+    );
+    window
+        .set_position(next)
+        .map_err(|error| error.to_string())?;
+
+    let applied_delta_x = next.x - position.x;
+    let applied_delta_y = next.y - position.y;
+    let collapsed_position = *state.kikimeter_collapsed_position.read();
+    let persisted_position = if let Some(collapsed_position) = collapsed_position {
+        let physical_scale = f64::from(state.config.snapshot().kikimeter.scale) / 100.0
+            * window.scale_factor().unwrap_or(1.0);
+        let collapsed_size = PhysicalSize::new(
+            (420.0 * physical_scale).round() as u32,
+            (145.0 * physical_scale).round() as u32,
+        );
+        let next_collapsed = recover_kikimeter_position(
+            translated_kikimeter_position(collapsed_position, applied_delta_x, applied_delta_y),
+            collapsed_size,
+            &monitors,
+        );
+        *state.kikimeter_collapsed_position.write() = Some(next_collapsed);
+        next_collapsed
+    } else {
+        next
+    };
+    state.config.set_kikimeter_position(Some(WindowPosition {
+        x: persisted_position.x,
+        y: persisted_position.y,
+    }));
+    if state.config.snapshot().kikimeter.click_through {
+        position_kikimeter_handle(&app_handle);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn focus_window(
     handle: u64,
     state: State<'_, AppState>,
@@ -1121,10 +1869,7 @@ fn focus_window(
 }
 
 #[tauri::command]
-fn focus_next_window(
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<(), String> {
+fn focus_next_window(state: State<'_, AppState>, app_handle: AppHandle) -> Result<(), String> {
     let snapshot = state.runtime.snapshot();
     if snapshot.windows.is_empty() {
         return Err("Aucune fenêtre Wakfu détectée".into());
@@ -1133,11 +1878,7 @@ fn focus_next_window(
     let current = { *state.last_focused.read() };
     let mut idx = 0usize;
     if let Some(handle) = current {
-        if let Some(pos) = snapshot
-            .windows
-            .iter()
-            .position(|w| w.handle == handle)
-        {
+        if let Some(pos) = snapshot.windows.iter().position(|w| w.handle == handle) {
             idx = (pos + 1) % snapshot.windows.len();
         }
     }
@@ -1188,9 +1929,11 @@ fn open_permission_settings(
     {
         let url = match permission {
             PermissionState::ScreenRecordingRequired => {
+                ensure_screen_capture_permission();
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenRecording"
             }
             PermissionState::AccessibilityRequired => {
+                ensure_accessibility_permission();
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             }
             _ => "x-apple.systempreferences:com.apple.preference.security",
@@ -1202,5 +1945,156 @@ fn open_permission_settings(
     {
         let url = "https://support.microsoft.com/windows/manage-app-permissions-2140d28c-d5da-1e8e-6b00-380fd2671afa";
         tauri::api::shell::open(&app_handle.shell_scope(), url, None).map_err(|err| err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod kikimeter_window_tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    use tauri::PhysicalSize;
+
+    #[test]
+    fn kikimeter_only_reacts_to_the_watched_log() {
+        let watched = PathBuf::from("/tmp/wakfu.log");
+        let matching = NotifyEvent::new(NotifyEventKind::Any).add_path(watched.clone());
+        let unrelated =
+            NotifyEvent::new(NotifyEventKind::Any).add_path(PathBuf::from("/tmp/other.log"));
+
+        assert!(kikimeter_event_matches(&matching, &watched));
+        assert!(!kikimeter_event_matches(&unrelated, &watched));
+    }
+
+    #[test]
+    fn native_watcher_reports_a_log_append() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should follow the Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-log-watcher-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("temporary watcher directory should exist");
+        let log_path = directory.join("wakfu.log");
+        std::fs::write(&log_path, b"existing\n").expect("test log should be writable");
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut watcher: RecommendedWatcher = Watcher::new(
+            move |event| sender.send(event).unwrap(),
+            NotifyConfig::default(),
+        )
+        .expect("native watcher should initialize");
+        watcher
+            .watch(&directory, RecursiveMode::NonRecursive)
+            .expect("temporary directory should be watchable");
+        watcher
+            .watch(&log_path, RecursiveMode::NonRecursive)
+            .expect("temporary log should be watchable");
+        std::thread::sleep(Duration::from_millis(500));
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .expect("test log should open for append");
+        writeln!(file, "new combat line").expect("test log append should succeed");
+        file.sync_all().expect("test log append should flush");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event)) if kikimeter_event_matches(&event, &log_path) => {
+                    observed = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_file(&log_path).expect("temporary log should be removable");
+        std::fs::remove_dir(&directory).expect("temporary watcher directory should be removable");
+        assert!(
+            observed,
+            "native watcher did not report the appended log line"
+        );
+    }
+
+    #[test]
+    fn programmatic_handle_position_round_trips_without_moving_meter() {
+        let meter_position = PhysicalPosition::new(60, 1173);
+        let meter_size = PhysicalSize::new(420, 145);
+        let handle_size = PhysicalSize::new(30, 30);
+
+        let handle_position =
+            expected_kikimeter_handle_position(meter_position, meter_size, handle_size, 1.0);
+        let recovered =
+            kikimeter_position_from_handle(handle_position, meter_size, handle_size, 1.0);
+
+        assert_eq!(recovered, meter_position);
+    }
+
+    #[test]
+    fn dragged_handle_delta_moves_meter_by_the_same_delta() {
+        let meter_position = PhysicalPosition::new(60, 1173);
+        let meter_size = PhysicalSize::new(420, 145);
+        let handle_size = PhysicalSize::new(30, 30);
+        let expected =
+            expected_kikimeter_handle_position(meter_position, meter_size, handle_size, 1.0);
+        let dragged = PhysicalPosition::new(expected.x + 24, expected.y - 8);
+
+        let recovered = kikimeter_position_from_handle(dragged, meter_size, handle_size, 1.0);
+
+        assert_eq!(recovered, PhysicalPosition::new(84, 1165));
+    }
+
+    #[test]
+    fn expanded_panel_keeps_the_collapsed_overlay_bottom_anchored() {
+        assert_eq!(
+            expanded_kikimeter_position(PhysicalPosition::new(60, 1173), 1.0, 0),
+            PhysicalPosition::new(60, 808)
+        );
+        assert_eq!(
+            expanded_kikimeter_position(PhysicalPosition::new(60, 1173), 1.4, 0),
+            PhysicalPosition::new(60, 662)
+        );
+        assert_eq!(
+            expanded_kikimeter_position(PhysicalPosition::new(60, 100), 1.0, 0),
+            PhysicalPosition::new(60, 0)
+        );
+    }
+
+    #[test]
+    fn nudge_translates_the_saved_collapsed_position_while_expanded() {
+        assert_eq!(
+            translated_kikimeter_position(PhysicalPosition::new(60, 1173), 24, -8),
+            PhysicalPosition::new(84, 1165)
+        );
+    }
+
+    #[test]
+    fn saved_position_is_clamped_to_an_available_monitor() {
+        let monitors = [(PhysicalPosition::new(0, 0), PhysicalSize::new(1920, 1080))];
+
+        assert_eq!(
+            recover_kikimeter_position(
+                PhysicalPosition::new(3000, 1400),
+                PhysicalSize::new(420, 145),
+                &monitors,
+            ),
+            PhysicalPosition::new(1500, 935)
+        );
+        assert_eq!(
+            recover_kikimeter_position(
+                PhysicalPosition::new(-800, -400),
+                PhysicalSize::new(420, 145),
+                &monitors,
+            ),
+            PhysicalPosition::new(0, 0)
+        );
     }
 }

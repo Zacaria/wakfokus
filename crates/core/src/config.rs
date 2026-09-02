@@ -8,6 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use directories::BaseDirs;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use wakfocus_combat_meter::MetricKind;
 
 use crate::platform::CaptureRegion;
 
@@ -31,6 +32,8 @@ pub struct UserConfig {
     pub active_profile: Option<String>,
     #[serde(default)]
     pub overlay: OverlayConfig,
+    #[serde(default)]
+    pub kikimeter: KikimeterConfig,
 }
 
 impl Default for UserConfig {
@@ -47,6 +50,7 @@ impl Default for UserConfig {
             detection_profiles: Vec::new(),
             active_profile: None,
             overlay: OverlayConfig::default(),
+            kikimeter: KikimeterConfig::default(),
         }
     }
 }
@@ -168,6 +172,56 @@ impl Default for AuxWindowConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KikimeterConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub visible: bool,
+    #[serde(default)]
+    pub log_path: Option<PathBuf>,
+    #[serde(default)]
+    pub position: Option<WindowPosition>,
+    #[serde(default = "default_kikimeter_opacity")]
+    pub opacity: u8,
+    #[serde(default = "default_kikimeter_scale")]
+    pub scale: u16,
+    #[serde(default)]
+    pub click_through: bool,
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    #[serde(default)]
+    pub selected_metric: MetricKind,
+}
+
+impl Default for KikimeterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            visible: false,
+            log_path: None,
+            position: None,
+            opacity: default_kikimeter_opacity(),
+            scale: default_kikimeter_scale(),
+            click_through: false,
+            always_on_top: true,
+            selected_metric: MetricKind::Dealt,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_kikimeter_opacity() -> u8 {
+    42
+}
+
+fn default_kikimeter_scale() -> u16 {
+    100
+}
+
 #[derive(Debug, Clone)]
 pub struct ConfigPaths {
     pub base_dir: PathBuf,
@@ -245,6 +299,7 @@ impl ConfigStore {
             Err(_) => UserConfig::default(),
         };
         normalize_profiles(&mut state);
+        normalize_kikimeter(&mut state.kikimeter);
 
         // Always persist once so the file exists for future runs.
         save_config(&paths.config_file, &state)?;
@@ -316,6 +371,65 @@ impl ConfigStore {
         self.update(|cfg| {
             cfg.aux_window.position = position;
             cfg.aux_window.position
+        })
+    }
+
+    pub fn set_kikimeter_visible(&self, visible: bool) -> bool {
+        self.update(|cfg| {
+            cfg.kikimeter.visible = visible;
+            visible
+        })
+    }
+
+    pub fn set_kikimeter_position(
+        &self,
+        position: Option<WindowPosition>,
+    ) -> Option<WindowPosition> {
+        self.update(|cfg| {
+            cfg.kikimeter.position = position;
+            cfg.kikimeter.position
+        })
+    }
+
+    pub fn set_kikimeter_log_path(&self, path: Option<PathBuf>) -> Option<PathBuf> {
+        self.update(|cfg| {
+            cfg.kikimeter.log_path = path.filter(|value| !value.as_os_str().is_empty());
+            cfg.kikimeter.log_path.clone()
+        })
+    }
+
+    pub fn set_kikimeter_opacity(&self, opacity: u8) -> u8 {
+        self.update(|cfg| {
+            cfg.kikimeter.opacity = opacity.min(100);
+            cfg.kikimeter.opacity
+        })
+    }
+
+    pub fn set_kikimeter_scale(&self, scale: u16) -> u16 {
+        self.update(|cfg| {
+            cfg.kikimeter.scale = scale.clamp(60, 140);
+            cfg.kikimeter.scale
+        })
+    }
+
+    pub fn set_kikimeter_click_through(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.kikimeter.click_through = enabled;
+            enabled
+        })
+    }
+
+    pub fn set_kikimeter_always_on_top(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.kikimeter.always_on_top = enabled;
+            enabled
+        })
+    }
+
+    pub fn set_kikimeter_metric(&self, metric: MetricKind) -> MetricKind {
+        self.update(|cfg| {
+            cfg.kikimeter.selected_metric = metric;
+            metric
         })
     }
 
@@ -748,6 +862,18 @@ fn normalize_profiles(config: &mut UserConfig) {
     sync_active_profile_data(config);
 }
 
+fn normalize_kikimeter(config: &mut KikimeterConfig) {
+    config.opacity = config.opacity.min(100);
+    config.scale = config.scale.clamp(60, 140);
+    if config
+        .log_path
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        config.log_path = None;
+    }
+}
+
 fn sync_active_profile_data(config: &mut UserConfig) {
     config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
     config.detection.pass_template_size = clamp_template_size(config.detection.pass_template_size);
@@ -938,6 +1064,29 @@ mod tests {
         assert!(config.detection.pass_region.is_none());
         assert!(config.aux_window.visible);
         assert!(config.aux_window.position.is_none());
+        assert!(config.kikimeter.enabled);
+        assert!(!config.kikimeter.visible);
+        assert!(config.kikimeter.log_path.is_none());
+        assert!(config.kikimeter.position.is_none());
+        assert_eq!(config.kikimeter.opacity, 42);
+        assert_eq!(config.kikimeter.scale, 100);
+        assert!(!config.kikimeter.click_through);
+        assert!(config.kikimeter.always_on_top);
+        assert_eq!(config.kikimeter.selected_metric, MetricKind::Dealt);
+    }
+
+    #[test]
+    fn kikimeter_presentation_values_are_normalized() {
+        let mut config = KikimeterConfig {
+            opacity: 150,
+            scale: 15,
+            ..KikimeterConfig::default()
+        };
+
+        normalize_kikimeter(&mut config);
+
+        assert_eq!(config.opacity, 100);
+        assert_eq!(config.scale, 60);
     }
 
     #[test]
@@ -953,8 +1102,11 @@ mod tests {
                 pass_colors: Some(vec![PassColor { r: 1, g: 2, b: 3 }]),
                 pass_template_size: default_pattern_size(),
                 match_threshold: default_match_threshold(),
+                pass_detection_enabled: default_pass_detection_enabled(),
                 player_name_region: None,
                 ocr_enabled: false,
+                ocr_sample_interval_ms: default_ocr_sample_interval_ms(),
+                ocr_confirmations: default_ocr_confirmations(),
                 pass_template: Some(PassTemplate {
                     width: 2,
                     height: 2,

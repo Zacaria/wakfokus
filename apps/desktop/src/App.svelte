@@ -58,6 +58,7 @@
     setShowPassFlag,
     setShowNameOcr,
     setShowOcrDebug,
+    setKikimeterVisible,
     saveProfile,
     loadProfile,
     deleteProfile,
@@ -208,9 +209,21 @@
     return value ? "Oui" : "Non";
   }
 
+  function checkboxValue(event: Event) {
+    return (event.currentTarget as HTMLInputElement).checked;
+  }
+
+  function inputValue(event: Event) {
+    return (event.currentTarget as HTMLInputElement).value;
+  }
+
   async function handleAuxVisibility(next: boolean) {
     auxVisible.set(next);
     await handleToggle(() => setAuxVisible(next));
+  }
+
+  async function handleOpenKikimeter() {
+    await handleToggle(() => setKikimeterVisible(true));
   }
 
   function formatTimestamp(value: string) {
@@ -380,9 +393,9 @@
   }
 </script>
 
-<div class="h-screen w-full bg-transparent text-foreground">
+<div class="h-screen w-full overflow-hidden bg-transparent text-foreground">
   <div
-    class="flex h-full flex-col rounded-3xl border border-border/40 bg-[rgba(6,9,15,0.85)] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.55)]"
+    class="flex h-full min-h-0 flex-col rounded-3xl border border-border/40 bg-[rgba(6,9,15,0.85)] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.55)]"
   >
     <header
       class="mb-4 flex items-center justify-between"
@@ -414,7 +427,7 @@
       <Tabs
         value={activeTab}
         on:change={(event) => (activeTab = event.detail)}
-        className="flex-1"
+        className="min-h-0 flex-1 overflow-hidden"
       >
         <TabsList>
           <TabsTrigger value="settings">Paramètres</TabsTrigger>
@@ -425,7 +438,7 @@
 
         <TabsContent
           value="settings"
-          className="mt-4 space-y-4 border-none p-0"
+          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
         >
           {#if $runtime && $runtime.permission !== "granted"}
             <div
@@ -516,6 +529,23 @@
                   checked={$auxVisible}
                   on:change={(event) => handleAuxVisibility(event.detail)}
                 />
+              </div>
+              <div
+                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
+              >
+                <div>
+                  <p class="text-sm font-medium">Kikimeter</p>
+                  <p class="text-xs text-muted-foreground">
+                    Ouvre le compteur de combat local.
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  on:click={() => void handleOpenKikimeter()}
+                >
+                  Ouvrir
+                </Button>
               </div>
             </div>
           </section>
@@ -636,7 +666,7 @@
 
         <TabsContent
           value="profiles"
-          className="mt-4 space-y-4 border-none p-0"
+          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
         >
           <section
             class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
@@ -733,7 +763,7 @@
                     class="h-4 w-4"
                     checked={passDetectionEnabled}
                     on:change={(event) =>
-                      handlePassDetectionToggle(event.target.checked)
+                      handlePassDetectionToggle(checkboxValue(event))
                     }
                   />
                   <span>PASS</span>
@@ -742,7 +772,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={ocrEnabled}
-                  on:change={(event) => handleOcrToggle(event.target.checked)}
+                  on:change={(event) => handleOcrToggle(checkboxValue(event))}
                 />
                 <span class="text-xs text-muted-foreground">OCR nom</span>
               </div>
@@ -758,7 +788,7 @@
                   class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
                   value={ocrSampleInterval}
                   on:input={(event) =>
-                    handleOcrSampleIntervalChange(event.target.value)
+                    handleOcrSampleIntervalChange(inputValue(event))
                   }
                 />
                 <p class="text-[11px] text-muted-foreground">
@@ -775,7 +805,7 @@
                   class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
                   value={ocrConfirmations}
                   on:input={(event) =>
-                    handleOcrConfirmationsChange(event.target.value)
+                    handleOcrConfirmationsChange(inputValue(event))
                   }
                 />
                 <p class="text-[11px] text-muted-foreground">
@@ -803,7 +833,7 @@
                 max="1"
                 step="0.01"
                 value={matchThreshold}
-                on:input={(event) => handleMatchThresholdChange(event.target.value)}
+                on:input={(event) => handleMatchThresholdChange(inputValue(event))}
                 class="w-full md:w-2/3"
               />
               <div class="flex items-center gap-2">
@@ -814,7 +844,7 @@
                   step="0.01"
                   class="w-24 rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
                   value={matchThresholdDisplay}
-                  on:input={(event) => handleMatchThresholdChange(event.target.value)}
+                  on:input={(event) => handleMatchThresholdChange(inputValue(event))}
                 />
                 <span class="text-xs text-muted-foreground">Actif</span>
               </div>
@@ -902,7 +932,7 @@
 
         <TabsContent
           value="aux"
-          className="mt-4 space-y-4 border-none p-0"
+          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
         >
           <section
             class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
@@ -922,7 +952,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showCheckFlash}
-                  on:change={(event) => handleAuxToggle('flash', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('flash', checkboxValue(event))}
                 />
                 <span>Flash de vérification</span>
               </label>
@@ -931,7 +961,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showFightFlag}
-                  on:change={(event) => handleAuxToggle('fight', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('fight', checkboxValue(event))}
                 />
                 <span>État Fight</span>
               </label>
@@ -940,7 +970,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showPassFlag}
-                  on:change={(event) => handleAuxToggle('pass', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('pass', checkboxValue(event))}
                 />
                 <span>État Pass</span>
               </label>
@@ -949,7 +979,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showPassSimilarity}
-                  on:change={(event) => handleAuxToggle('similarity', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('similarity', checkboxValue(event))}
                 />
                 <span>Seuil (similarité)</span>
               </label>
@@ -958,7 +988,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showPassPreview}
-                  on:change={(event) => handleAuxToggle('preview', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('preview', checkboxValue(event))}
                 />
                 <span>Vignette PASS</span>
               </label>
@@ -967,7 +997,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showNameOcr}
-                  on:change={(event) => handleAuxToggle('name', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('name', checkboxValue(event))}
                 />
                 <span>Texte OCR</span>
               </label>
@@ -976,7 +1006,7 @@
                   type="checkbox"
                   class="h-4 w-4"
                   checked={showOcrDebug}
-                  on:change={(event) => handleAuxToggle('ocr_debug', event.target.checked)}
+                  on:change={(event) => handleAuxToggle('ocr_debug', checkboxValue(event))}
                 />
                 <span>Compteur OCR</span>
               </label>

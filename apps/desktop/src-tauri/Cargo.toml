@@ -16,11 +16,16 @@ tracing-subscriber = { workspace = true }
 tokio = { workspace = true }
 chrono = { workspace = true }
 parking_lot = { workspace = true }
+notify = { workspace = true }
 wakfocus-core = { path = "../../../crates/core" }
 wakfocus-platform-win = { path = "../../../crates/platform-win" }
 wakfocus-platform-mac = { path = "../../../crates/platform-mac" }
 wakfocus-audio = { path = "../../../crates/audio" }
-tauri = { version = "1.5", features = ["custom-protocol", "macos-private-api", "api-all", "devtools"] }
+wakfocus-combat-meter = { path = "../../../crates/combat-meter" }
+tauri = { version = "1.5", features = ["custom-protocol", "macos-private-api", "dialog-open", "shell-open", "window-all", "devtools"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cocoa = "0.24"
 
 [features]
 default = ["custom-protocol"]
