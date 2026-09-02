@@ -52,6 +52,12 @@ impl WindowTurnState {
         self.last_update = Utc::now();
     }
 
+    pub fn observe_character_name(&mut self, name: String, in_fight: bool) {
+        if !in_fight {
+            self.set_character_name(name);
+        }
+    }
+
     pub fn mark_end_turn(&mut self) -> bool {
         if self.is_player_turn && !self.end_turn_sent {
             self.is_player_turn = false;
@@ -83,6 +89,14 @@ impl TurnStateMap {
         self.entries.retain(|handle, _| active.contains(handle));
     }
 
+    pub fn propagate_fight_detection(&mut self) {
+        if self.entries.values().any(|state| state.detection.in_fight) {
+            for state in self.entries.values_mut() {
+                state.detection.in_fight = true;
+            }
+        }
+    }
+
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&WindowHandle, &mut WindowTurnState)> {
         self.entries.iter_mut()
     }
@@ -99,5 +113,58 @@ impl TurnStateMap {
         for state in self.entries.values_mut() {
             state.is_player_turn = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::Rect;
+
+    fn window(handle: u64, title: &str) -> WindowInfo {
+        WindowInfo {
+            handle: WindowHandle(handle),
+            title: title.to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 720,
+            },
+        }
+    }
+
+    #[test]
+    fn summon_title_does_not_replace_the_owning_character_during_combat() {
+        let owner = window(7, "Le-Caillot-De-Tooitsu - WAKFU");
+        let mut state = WindowTurnState::new(&owner);
+
+        state.observe_character_name("Bébé Phorreur".to_string(), true);
+
+        assert_eq!(state.character_name, "Le-Caillot-De-Tooitsu");
+    }
+
+    #[test]
+    fn character_title_updates_outside_combat() {
+        let owner = window(7, "Le-Caillot-De-Tooitsu - WAKFU");
+        let mut state = WindowTurnState::new(&owner);
+
+        state.observe_character_name("La-Sentinelle-De-Tooitsu".to_string(), false);
+
+        assert_eq!(state.character_name, "La-Sentinelle-De-Tooitsu");
+    }
+
+    #[test]
+    fn one_detected_client_keeps_the_same_fight_visible_for_all_clients() {
+        let first = window(7, "Le-Caillot-De-Tooitsu - WAKFU");
+        let second = window(8, "La-Sentinelle-De-Tooitsu - WAKFU");
+        let mut states = TurnStateMap::default();
+        states.upsert(&first).detection.in_fight = false;
+        states.upsert(&second).detection.in_fight = true;
+
+        states.propagate_fight_detection();
+
+        assert!(states.get(&first.handle).unwrap().detection.in_fight);
+        assert!(states.get(&second.handle).unwrap().detection.in_fight);
     }
 }

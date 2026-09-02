@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,9 +13,9 @@ use tokio::sync::{broadcast, watch};
 
 use crate::config::{ConfigStore, UserConfig};
 use crate::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
-#[cfg(feature = "dump-captures")]
-use crate::platform::WindowHandle;
-use crate::platform::{CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowInfo};
+use crate::platform::{
+    CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
+};
 use crate::rules;
 use crate::state::{TurnStateMap, WindowTurnState};
 use crate::telemetry;
@@ -270,12 +270,19 @@ fn run_cycle(
     let config_snapshot = config.snapshot();
     let mut active_handles = HashSet::new();
     let mut ocr_available = true;
+    let stable_character_names: HashMap<_, _> = wakfu_windows
+        .iter()
+        .filter_map(|window| {
+            state
+                .get(&window.handle)
+                .map(|entry| (window.handle, entry.character_name.clone()))
+        })
+        .collect();
     let now = Instant::now();
     for info in wakfu_windows.iter() {
         active_handles.insert(info.handle);
         let another_turn_active = state.any_player_turn();
         let entry = state.upsert(info);
-        entry.set_character_name(info.character_name());
 
         process_window(
             platform,
@@ -288,10 +295,12 @@ fn run_cycle(
             &mut ocr_available,
             now,
             &wakfu_windows,
+            &stable_character_names,
         )?;
     }
 
     state.mark_missing(&active_handles);
+    state.propagate_fight_detection();
     update_snapshot(snapshot, state, wakfu_windows, *permission_state);
 
     Ok(())
@@ -309,12 +318,40 @@ fn is_confirmed_fight(
         && pa_pm_ok
         && !boutique_match
         && pa_pm_match
-        && timeline_allies
-        && timeline_opponents
+        && (timeline_allies || timeline_opponents)
 }
 
 fn claim_ocr_budget(available: &mut bool) -> bool {
     std::mem::take(available)
+}
+
+fn character_names_match(ocr_text: &str, window_name: &str) -> bool {
+    let ocr_name = canonicalize_character_name(ocr_text);
+    let candidate_name = canonicalize_character_name(window_name);
+
+    ocr_name.len() >= 4
+        && candidate_name.len() >= 4
+        && (candidate_name.contains(&ocr_name) || ocr_name.contains(&candidate_name))
+}
+
+fn canonicalize_character_name(value: &str) -> String {
+    value
+        .chars()
+        .filter_map(|character| {
+            let lower = character.to_lowercase().next()?;
+            let normalized = match lower {
+                'à' | 'â' | 'ä' => 'a',
+                'ç' => 'c',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'î' | 'ï' => 'i',
+                'ô' | 'ö' => 'o',
+                'ù' | 'û' | 'ü' => 'u',
+                'ÿ' => 'y',
+                other => other,
+            };
+            normalized.is_alphanumeric().then_some(normalized)
+        })
+        .collect()
 }
 
 fn process_window(
@@ -328,6 +365,7 @@ fn process_window(
     ocr_available: &mut bool,
     now: Instant,
     windows: &[WindowInfo],
+    stable_character_names: &HashMap<WindowHandle, String>,
 ) -> Result<()> {
     let bounds = &info.bounds;
 
@@ -363,6 +401,7 @@ fn process_window(
 
     let fight_candidate = boutique_ok && pa_pm_ok && !boutique_match && pa_pm_match;
     if !fight_candidate {
+        entry.observe_character_name(info.character_name(), entry.detection.in_fight);
         detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
         detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;
         detection.overlay_show_check_flash = config.overlay.show_check_flash;
@@ -512,22 +551,24 @@ fn process_window(
                                                 if !normalized.is_empty() {
                                                     // Try to match another window title/character
                                                     // using the debounced value.
-                                                    let norm_lower = normalized.to_lowercase();
                                                     for candidate in windows {
                                                         if candidate.handle == info.handle {
                                                             continue;
                                                         }
-                                                        let title = candidate.title.to_lowercase();
-                                                        let cname = candidate
-                                                            .character_name()
-                                                            .to_lowercase();
-                                                        if title.contains(&norm_lower)
-                                                            || cname.contains(&norm_lower)
-                                                        {
+                                                        if character_names_match(
+                                                            &normalized,
+                                                            &candidate.character_name(),
+                                                        ) {
+                                                            let character_name =
+                                                                stable_character_names
+                                                                    .get(&candidate.handle)
+                                                                    .cloned()
+                                                                    .unwrap_or_else(|| {
+                                                                        candidate.character_name()
+                                                                    });
                                                             let event = TurnEvent::PlayerTurn {
                                                                 window: candidate.clone(),
-                                                                character_name: candidate
-                                                                    .character_name(),
+                                                                character_name,
                                                                 timestamp: entry.last_update,
                                                             };
                                                             telemetry::log_event(&event);
@@ -802,9 +843,10 @@ mod performance_tests {
     }
 
     #[test]
-    fn fight_requires_timeline_allies_and_opponents() {
-        assert!(!is_confirmed_fight(true, false, true, true, true, false));
-        assert!(!is_confirmed_fight(true, false, true, true, false, true));
+    fn fight_accepts_a_timeline_showing_only_one_team() {
+        assert!(is_confirmed_fight(true, false, true, true, true, false));
+        assert!(is_confirmed_fight(true, false, true, true, false, true));
+        assert!(!is_confirmed_fight(true, false, true, true, false, false));
         assert!(is_confirmed_fight(true, false, true, true, true, true));
     }
 
@@ -814,6 +856,19 @@ mod performance_tests {
 
         assert!(claim_ocr_budget(&mut available));
         assert!(!claim_ocr_budget(&mut available));
+    }
+
+    #[test]
+    fn summon_ocr_matches_an_accented_window_title() {
+        assert!(character_names_match("Bebe Phorreur", "Bébé Phorreur"));
+        assert!(character_names_match(
+            "Le Caillot De Tooitsu",
+            "Le-Caillot-De-Tooitsu"
+        ));
+        assert!(!character_names_match(
+            "Bebe Phorreur",
+            "Le-Caillot-De-Tooitsu"
+        ));
     }
 }
 
