@@ -1,15 +1,26 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+mod history;
+
+pub use history::{CharacterHistory, CharacterHistorySnapshot, CharacterHistoryStore};
+
 const MAX_PLAYERS: usize = 64;
 const MAX_LINE_BYTES: usize = 64 * 1024;
 const MAX_READ_BYTES: usize = 4 * 1024 * 1024;
+const MAX_READ_BATCHES_PER_EVENT: usize = 4;
+const MAX_RECENT_LOG_EVENTS: usize = 256;
+const MIRRORED_EVENT_WINDOW_MS: u32 = 300;
+const MIRRORED_CREATION_WINDOW_MS: u32 = 2_000;
+const MAX_MIRRORED_ARRIVAL_DELAY: Duration = Duration::from_secs(5);
+const MILLIS_PER_DAY: u32 = 24 * 60 * 60 * 1_000;
 
 static PLAYER_JOIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -20,6 +31,10 @@ static PLAYER_JOIN: LazyLock<Regex> = LazyLock::new(|| {
 static SPELL_CAST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?)\s+lance\s+le\s+sort\s+(.+)")
         .expect("valid spell cast regex")
+});
+static PLAYER_KO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[Information \(combat\)\]\s+(.+?)\s+est KO\s+!\s*$")
+        .expect("valid player KO regex")
 });
 static DAMAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+-([0-9][0-9 ]*)\s+PV")
@@ -32,6 +47,9 @@ static HEALING: LazyLock<Regex> = LazyLock::new(|| {
 static SHIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+([0-9][0-9 ]*)\s+Armure")
         .expect("valid shield regex")
+});
+static LOG_TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(\d{2}):(\d{2}):(\d{2}),(\d{3})\b").expect("valid log timestamp regex")
 });
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +83,7 @@ pub struct PlayerStats {
     pub damage_received: u64,
     pub healing: u64,
     pub shields: u64,
+    pub suffered_kos: u64,
 }
 
 impl PlayerStats {
@@ -94,6 +113,18 @@ pub struct CombatMeter {
     players: BTreeMap<String, PlayerStats>,
     current_caster: Option<String>,
     ignored_lines: u64,
+    completed: VecDeque<EncounterSnapshot>,
+    observed_players: VecDeque<PlayerStats>,
+    recent_log_events: VecDeque<RecentLogEvent>,
+    mirrored_client_copies: usize,
+}
+
+#[derive(Debug)]
+struct RecentLogEvent {
+    timestamp_ms: u32,
+    fingerprint: String,
+    copies_seen: usize,
+    observed_at: Instant,
 }
 
 impl CombatMeter {
@@ -107,10 +138,15 @@ impl CombatMeter {
         if line.is_empty() || should_skip_line(&line) {
             return;
         }
+        if self.is_mirrored_duplicate(&line) {
+            return;
+        }
 
         if line.contains("CREATION DU COMBAT") {
-            self.reset();
+            self.reset_mirror_detection_for_new_encounter(&line);
+            self.clear_current();
             self.status = EncounterStatus::Active;
+            self.partial = self.paused;
             return;
         }
 
@@ -118,9 +154,14 @@ impl CombatMeter {
             || line.contains("Combat terminé")
             || line.contains("NetInFight Removed")
         {
-            if self.status != EncounterStatus::Waiting {
+            if self.status == EncounterStatus::Active && !self.partial {
+                self.status = EncounterStatus::Ended;
+                self.completed.push_back(self.snapshot());
+            } else if self.status != EncounterStatus::Waiting {
                 self.status = EncounterStatus::Ended;
             }
+            self.recent_log_events.clear();
+            self.mirrored_client_copies = 0;
             return;
         }
 
@@ -153,17 +194,29 @@ impl CombatMeter {
                     player.player_id = player_id.or(player.player_id);
                 })
                 .or_insert(PlayerStats {
-                    name,
+                    name: name.clone(),
                     breed,
                     player_id,
                     ..PlayerStats::default()
                 });
+            if let Some(player) = self.players.get(&name) {
+                self.observed_players.push_back(player.clone());
+            }
             return;
         }
 
         if let Some(captures) = SPELL_CAST.captures(&line) {
             self.ensure_encounter();
             self.current_caster = Some(normalize_entity(&captures[1]));
+            return;
+        }
+
+        if let Some(captures) = PLAYER_KO.captures(&line) {
+            self.ensure_encounter();
+            let name = normalize_entity(&captures[1]);
+            if let Some(player) = self.players.get_mut(&name) {
+                player.suffered_kos = player.suffered_kos.saturating_add(1);
+            }
             return;
         }
 
@@ -227,6 +280,26 @@ impl CombatMeter {
     }
 
     pub fn reset(&mut self) {
+        self.clear_current();
+        self.completed.clear();
+        self.observed_players.clear();
+        self.recent_log_events.clear();
+        self.mirrored_client_copies = 0;
+    }
+
+    pub fn take_completed_encounter(&mut self) -> Option<EncounterSnapshot> {
+        self.completed.pop_front()
+    }
+
+    pub fn take_observed_players(&mut self) -> Vec<PlayerStats> {
+        self.observed_players.drain(..).collect()
+    }
+
+    pub fn discard_completed_encounters(&mut self) {
+        self.completed.clear();
+    }
+
+    fn clear_current(&mut self) {
         self.status = EncounterStatus::Waiting;
         self.partial = false;
         self.players.clear();
@@ -235,7 +308,16 @@ impl CombatMeter {
     }
 
     pub fn set_paused(&mut self, paused: bool) {
+        if paused && self.status == EncounterStatus::Active {
+            self.partial = true;
+        }
         self.paused = paused;
+    }
+
+    pub fn mark_partial(&mut self) {
+        if self.status != EncounterStatus::Waiting {
+            self.partial = true;
+        }
     }
 
     fn ensure_encounter(&mut self) {
@@ -249,6 +331,110 @@ impl CombatMeter {
             self.partial = true;
         }
     }
+
+    fn is_mirrored_duplicate(&mut self, line: &str) -> bool {
+        let Some((timestamp_ms, fingerprint)) = timestamped_combat_event(line) else {
+            return false;
+        };
+        let observed_at = Instant::now();
+        let is_creation = fingerprint.contains("CREATION DU COMBAT");
+        let is_player_join = PLAYER_JOIN.is_match(fingerprint);
+        let is_mirror_probe = is_creation || is_player_join;
+        let mirror_window_ms = if is_mirror_probe {
+            MIRRORED_CREATION_WINDOW_MS
+        } else {
+            MIRRORED_EVENT_WINDOW_MS
+        };
+        let matching_index = self.recent_log_events.iter().rposition(|event| {
+            event.fingerprint == fingerprint
+                && observed_at.saturating_duration_since(event.observed_at)
+                    <= MAX_MIRRORED_ARRIVAL_DELAY
+                && log_time_distance(timestamp_ms, event.timestamp_ms)
+                    .is_some_and(|distance| distance <= mirror_window_ms)
+        });
+        if let Some(index) = matching_index {
+            let event = &mut self.recent_log_events[index];
+            event.copies_seen = event.copies_seen.saturating_add(1);
+            if is_mirror_probe {
+                // Every local client logs the same encounter start and roster entries,
+                // which gives us the copy count needed to preserve equal-valued hits.
+                self.mirrored_client_copies = self.mirrored_client_copies.max(event.copies_seen);
+                return true;
+            }
+
+            let expected_copies = self.mirrored_client_copies.max(1);
+            // Apply the first copy in each complete mirrored-client set.
+            let should_suppress =
+                expected_copies > 1 && !(event.copies_seen - 1).is_multiple_of(expected_copies);
+            if !should_suppress {
+                event.timestamp_ms = timestamp_ms;
+                event.copies_seen = 1;
+                event.observed_at = observed_at;
+            }
+            return should_suppress;
+        }
+
+        if self.recent_log_events.len() >= MAX_RECENT_LOG_EVENTS {
+            self.recent_log_events.pop_front();
+        }
+        self.recent_log_events.push_back(RecentLogEvent {
+            timestamp_ms,
+            fingerprint: fingerprint.to_string(),
+            copies_seen: 1,
+            observed_at,
+        });
+        false
+    }
+
+    fn reset_mirror_detection_for_new_encounter(&mut self, line: &str) {
+        self.recent_log_events.clear();
+        self.mirrored_client_copies = 0;
+        if let Some((timestamp_ms, fingerprint)) = timestamped_combat_event(line) {
+            self.recent_log_events.push_back(RecentLogEvent {
+                timestamp_ms,
+                fingerprint: fingerprint.to_string(),
+                copies_seen: 1,
+                observed_at: Instant::now(),
+            });
+        }
+    }
+}
+
+fn timestamped_combat_event(line: &str) -> Option<(u32, &str)> {
+    let captures = LOG_TIMESTAMP.captures(line)?;
+    let hours = captures[1].parse::<u32>().ok()?;
+    let minutes = captures[2].parse::<u32>().ok()?;
+    let seconds = captures[3].parse::<u32>().ok()?;
+    let millis = captures[4].parse::<u32>().ok()?;
+    if hours >= 24 || minutes >= 60 || seconds >= 60 {
+        return None;
+    }
+
+    let fingerprint = line
+        .split_once(" - ")
+        .map(|(_, payload)| payload)
+        .unwrap_or(line);
+    let is_combat_event = fingerprint.contains("[Information (combat)]")
+        || fingerprint.contains("CREATION DU COMBAT")
+        || PLAYER_JOIN.is_match(fingerprint)
+        || fingerprint.contains("[FIGHT] End fight")
+        || fingerprint.contains("NetInFight Removed");
+    is_combat_event.then_some((
+        (((hours * 60) + minutes) * 60 + seconds) * 1_000 + millis,
+        fingerprint,
+    ))
+}
+
+fn log_time_distance(current_ms: u32, previous_ms: u32) -> Option<u32> {
+    if current_ms >= previous_ms {
+        return Some(current_ms - previous_ms);
+    }
+
+    let backwards = previous_ms - current_ms;
+    if backwards <= MIRRORED_EVENT_WINDOW_MS {
+        return Some(backwards);
+    }
+    (backwards > MILLIS_PER_DAY / 2).then_some(MILLIS_PER_DAY - previous_ms + current_ms)
 }
 
 fn normalize_line(value: &str) -> String {
@@ -301,6 +487,12 @@ pub struct LogTailer {
     identity: Option<u128>,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LogReadBatch {
+    pub lines: Vec<String>,
+    pub dropped_data: bool,
+}
+
 impl LogTailer {
     pub fn from_start(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref().to_path_buf();
@@ -324,6 +516,65 @@ impl LogTailer {
             carry: Vec::new(),
             discarding_oversized_line: false,
         })
+    }
+
+    pub fn tail_current_encounter(path: impl AsRef<Path>) -> std::io::Result<(Self, Vec<String>)> {
+        let path = path.as_ref().to_path_buf();
+        let metadata = fs::metadata(&path)?;
+        let end = metadata.len();
+        let start = end.saturating_sub(MAX_READ_BYTES as u64);
+        let mut file = File::open(&path)?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::with_capacity((end - start) as usize);
+        file.take(end - start).read_to_end(&mut bytes)?;
+
+        let data_start = if start == 0 {
+            0
+        } else {
+            bytes
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(bytes.len(), |index| index + 1)
+        };
+        let complete_end = bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(data_start, |index| index + 1)
+            .max(data_start);
+        let lines: Vec<String> = String::from_utf8_lossy(&bytes[data_start..complete_end])
+            .lines()
+            .map(|line| line.trim_end_matches('\r').to_string())
+            .collect();
+        let last_end = lines.iter().rposition(|line| {
+            line.contains("[FIGHT] End fight")
+                || line.contains("Combat terminé")
+                || line.contains("NetInFight Removed")
+        });
+        let recovery_start = lines
+            .iter()
+            .enumerate()
+            .skip(last_end.map_or(0, |index| index + 1))
+            .find_map(|(index, line)| line.contains("CREATION DU COMBAT").then_some(index));
+        let recovered = recovery_start
+            .map(|index| lines[index..].to_vec())
+            .unwrap_or_default();
+
+        let mut carry = bytes[complete_end..].to_vec();
+        let discarding_oversized_line =
+            start > 0 && data_start == bytes.len() || carry.len() > MAX_LINE_BYTES;
+        if discarding_oversized_line {
+            carry.clear();
+        }
+        Ok((
+            Self {
+                identity: Some(file_identity(&metadata)),
+                path,
+                offset: end,
+                carry,
+                discarding_oversized_line,
+            },
+            recovered,
+        ))
     }
 
     pub fn read_available(&mut self) -> std::io::Result<Vec<String>> {
@@ -383,6 +634,43 @@ impl LogTailer {
             self.discarding_oversized_line = true;
         }
         Ok(lines)
+    }
+
+    pub fn read_bounded_available(&mut self) -> std::io::Result<LogReadBatch> {
+        let mut lines = Vec::new();
+        for _ in 0..MAX_READ_BATCHES_PER_EVENT {
+            lines.extend(self.read_available()?);
+            if !self.has_unread_data()? {
+                return Ok(LogReadBatch {
+                    lines,
+                    dropped_data: false,
+                });
+            }
+        }
+
+        self.skip_to_end()?;
+        Ok(LogReadBatch {
+            lines,
+            dropped_data: true,
+        })
+    }
+
+    fn has_unread_data(&self) -> std::io::Result<bool> {
+        let metadata = fs::metadata(&self.path)?;
+        let identity = file_identity(&metadata);
+        Ok(
+            self.identity.is_some_and(|current| current != identity)
+                || metadata.len() > self.offset,
+        )
+    }
+
+    fn skip_to_end(&mut self) -> std::io::Result<()> {
+        let metadata = fs::metadata(&self.path)?;
+        self.identity = Some(file_identity(&metadata));
+        self.offset = metadata.len();
+        self.carry.clear();
+        self.discarding_oversized_line = false;
+        Ok(())
     }
 }
 

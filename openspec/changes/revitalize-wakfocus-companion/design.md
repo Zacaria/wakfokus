@@ -61,6 +61,8 @@ Advanced settings and diagnostics use a separate window/surface. OCR thresholds,
 
 The Focus and Kikimeter windows remember position and size independently. Closing a module window hides it while the tray process remains active; Quit is explicit. Always-on-top is independently configurable for each compact window.
 
+Until the planned compact Focus module replaces it, the existing Focus overlay is treated as a diagnostics surface and is hidden by default. Kikimeter is the default visible play overlay. Its compact header keeps the metric selectors and drag handle, removes the three-dot configuration menu, and places one icon-only next-client action on the right. That action uses the same backend path as the existing Focus overlay's `Next` action, has an accessible label and tooltip, and must not steal focus from Wakfu beyond the requested client switch.
+
 Kikimeter also persists overlay opacity, scale, and click-through preference. A small dedicated move handle remains pointer-active while the rest of the overlay passes pointer input through to Wakfu. Implement this as selective native hit testing where the platform supports it; if a platform only supports whole-window click-through, use a tiny coordinated handle/controller window rather than pretending CSS `pointer-events` provides OS-level pass-through. The tray always exposes a recovery action that disables click-through. Moving or recovering the overlay MUST NOT show the settings window or reclaim keyboard focus from Wakfu.
 
 ## Decision 3: OpenDesign is the visual decision gate
@@ -112,12 +114,12 @@ No log content or derived combat data is sent over the network. Diagnostics may 
 ## Decision 6: Progressive configuration migration
 Existing configuration remains valid. New defaults:
 - Focus module enabled if existing monitoring was enabled;
-- Kikimeter module disabled until a readable log path is confirmed;
-- compact windows hidden until opened from the tray;
+- Kikimeter enabled and visible as the primary play overlay, including a local recovery state when no readable log can be discovered;
+- the existing Focus/debug overlay hidden unless explicitly enabled;
 - always-on-top off for Focus and on only if the user enables it for Kikimeter;
 - diagnostics collapsed.
 
-Config parsing uses serde defaults and writes the new shape only after a user mutation or explicit migration confirmation.
+Config parsing uses serde defaults. A one-time migration may change only the recognizable legacy default pair (Focus overlay visible and Kikimeter hidden); explicit non-default visibility choices are preserved. The active local installation is migrated to the new default during candidate installation and read back before validation.
 
 ## Decision 7: Baseline and resource gates
 Before feature work, repair or explicitly quarantine current failing Rust test compilation and Svelte type checks. Heavy local build commands run serially.
@@ -130,6 +132,23 @@ Resource acceptance is measured on a release build:
 - the UI exposes diagnostic counters for dropped/coalesced updates and focus failures.
 
 Exact CPU/memory thresholds are captured on the target Mac during the baseline milestone rather than invented in this proposal.
+
+## Decision 8: Separate live encounters from durable character history
+The compact overlay remains a current-fight meter. Durable totals live in a dedicated Kikimeter tab in the WakFocus settings window so cumulative data does not make live encounter values ambiguous.
+
+The combat-meter core emits a finalizable encounter only when monitoring observed a supported start boundary and then the first supported end boundary. Multiple synonymous end lines for the same encounter finalize it once. Partial encounters, manually discarded encounters, and duplicate end markers do not alter lifetime history.
+
+For every direct player present in a finalized encounter, local history stores:
+- cumulative damage dealt, damage received, healing, and shields;
+- completed fight count;
+- suffered-KO count parsed only from explicit `[Information (combat)] <character> est KO !` events;
+- the detected class/breed and an optional manual class override.
+
+History is keyed by a canonicalized character name while retaining the latest display spelling. Player ids are supporting metadata, not the sole identity, because they are not guaranteed on every supported log line. The history repository uses a separate versioned local file and atomic replacement so high-frequency parser state does not rewrite general application configuration. No history or log content is transmitted.
+
+The Kikimeter tab lists every known character, not only the six rows currently visible in the overlay. A manual class choice overrides detected breed metadata until changed. Reset zeroes that character's cumulative metrics, fight count, and KO count while preserving identity and class choice. Delete removes the complete history record and class override; future log evidence may detect and create the character again.
+
+The overlay renders at most six ranked current-fight rows. A lightweight active-character update from the Focus runtime highlights the matching direct-player row without sending full runtime snapshots to the Kikimeter webview. Summon names resolve through the stable owning-player identity; unmatched or enemy turns clear the highlight rather than guessing.
 
 ## Milestone order
 1. Baseline stabilization and measurement.

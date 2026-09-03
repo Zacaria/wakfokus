@@ -57,7 +57,7 @@
         "label": "kikimeter",
         "title": "WakFocus Kikimeter",
         "width": 420,
-        "height": 145,
+        "height": 260,
         "resizable": false,
         "decorations": false,
         "transparent": true,

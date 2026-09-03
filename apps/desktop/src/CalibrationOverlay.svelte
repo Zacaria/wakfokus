@@ -3,7 +3,14 @@
 import { appWindow } from '@tauri-apps/api/window';
   import Button from '$lib/components/ui/button/Button.svelte';
   import { Toaster, toast } from '$lib/components/ui/toast';
-  import { captureCalibrationRegion, getCalibrationContext, savePassRegion, savePlayerNameRegion, saveCurrentPlayerRegion } from '$lib/api';
+  import {
+    captureCalibrationRegion,
+    getCalibrationContext,
+    savePassRegion,
+    savePlayerNameRegion,
+    saveTimelineRegion,
+    savePaPmRegion,
+  } from '$lib/api';
   import type { CalibrationContext, CaptureRegion, RegionCapture } from '$lib/types';
 
   type DragMode =
@@ -20,8 +27,9 @@ import { appWindow } from '@tauri-apps/api/window';
   let context: CalibrationContext | null = null;
   let region: CaptureRegion | null = null;
   let nameRegion: CaptureRegion | null = null;
-  let playerRegion: CaptureRegion | null = null;
-  let target: 'pass' | 'name' | 'player' = 'pass';
+  let timelineRegion: CaptureRegion | null = null;
+  let paPmRegion: CaptureRegion | null = null;
+  let target: 'pass' | 'name' | "timeline" | "pa_pm" = 'pass';
   let previewUrl = '';
   let loading = true;
   let capturePending = false;
@@ -81,16 +89,10 @@ import { appWindow } from '@tauri-apps/api/window';
       context = snapshot;
       region = snapshot.pass_region;
       nameRegion = snapshot.name_region;
-      playerRegion = snapshot.player_region;
-      if (target === 'pass' && region) {
-        schedulePreview(region);
-      }
-      if (target === 'name' && nameRegion) {
-        schedulePreview(nameRegion);
-      }
-      if (target === 'player' && playerRegion) {
-        schedulePreview(playerRegion);
-      }
+      timelineRegion = snapshot.timeline_region;
+      paPmRegion = snapshot.pa_pm_region;
+      const selected = regionForTarget(target);
+      if (selected) schedulePreview(selected);
     } catch (err) {
       errorMessage = `Aucune fenêtre Wakfu détectée (${String(err)})`;
       toast({ title: errorMessage, variant: 'error' });
@@ -99,7 +101,34 @@ import { appWindow } from '@tauri-apps/api/window';
     }
   }
 
-  $: activeRegion = target === 'pass' ? region : target === 'name' ? nameRegion : playerRegion;
+  function regionForTarget(value: typeof target): CaptureRegion | null {
+    if (value === 'pass') return region;
+    if (value === 'name') return nameRegion;
+    if (value === "timeline") return timelineRegion;
+    return paPmRegion;
+  }
+
+  function selectTarget(value: typeof target) {
+    target = value;
+    const selected = regionForTarget(value);
+    if (selected) schedulePreview(selected);
+  }
+
+  function targetLabel(value: typeof target) {
+    if (value === 'pass') return 'PASS';
+    if (value === 'name') return 'Nom du joueur';
+    if (value === "timeline") return 'Timeline';
+    return 'PA/PM';
+  }
+
+  function targetHelp(value: typeof target) {
+    if (value === 'pass') return 'Cadrez le bouton PASS en bas de l’interface.';
+    if (value === 'name') return 'Cadrez le nom du personnage actif en bas à droite.';
+    if (value === "timeline") return 'Cadrez la colonne verticale des portraits d’initiative à droite.';
+    return 'Cadrez uniquement les compteurs PA et PM en bas au centre.';
+  }
+
+  $: activeRegion = regionForTarget(target);
 
   function clampRegion(next: CaptureRegion): CaptureRegion {
     if (!context) return next;
@@ -122,8 +151,10 @@ import { appWindow } from '@tauri-apps/api/window';
       region = clamped;
     } else if (target === 'name') {
       nameRegion = clamped;
+    } else if (target === "timeline") {
+      timelineRegion = clamped;
     } else {
-      playerRegion = clamped;
+      paPmRegion = clamped;
     }
     schedulePreview(clamped);
   }
@@ -286,19 +317,22 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   async function handleSave() {
-    if (!activeRegion) return;
+    if (!activeRegion || !context) return;
     saving = true;
     try {
       if (target === 'pass') {
         const colors = extractTopColors(lastCapture);
-        await savePassRegion(activeRegion, colors.length ? colors : null);
+        await savePassRegion(activeRegion, colors.length ? colors : null, context.window.handle);
         toast({ title: 'Région PASS sauvegardée', description: formatRegion(activeRegion) });
       } else if (target === 'name') {
-        await savePlayerNameRegion(activeRegion);
+        await savePlayerNameRegion(activeRegion, context.window.handle);
         toast({ title: 'Région NOM sauvegardée', description: formatRegion(activeRegion) });
+      } else if (target === "timeline") {
+        await saveTimelineRegion(activeRegion, context.window.handle);
+        toast({ title: 'Région TIMELINE sauvegardée', description: formatRegion(activeRegion) });
       } else {
-        await saveCurrentPlayerRegion(activeRegion);
-        toast({ title: 'Région JOUEUR sauvegardée', description: formatRegion(activeRegion) });
+        await savePaPmRegion(activeRegion, context.window.handle);
+        toast({ title: 'Région PA/PM sauvegardée', description: formatRegion(activeRegion) });
       }
     } catch (err) {
       toast({ title: `Sauvegarde impossible: ${String(err)}`, variant: 'error' });
@@ -308,23 +342,21 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   async function handleReset() {
+    if (!context) return;
     saving = true;
     try {
       if (target === 'pass') {
-        await savePassRegion(null, null);
+        await savePassRegion(null, null, context.window.handle);
       } else if (target === 'name') {
-        await savePlayerNameRegion(null);
+        await savePlayerNameRegion(null, context.window.handle);
+      } else if (target === "timeline") {
+        await saveTimelineRegion(null, context.window.handle);
       } else {
-        await saveCurrentPlayerRegion(null);
+        await savePaPmRegion(null, context.window.handle);
       }
       await loadContext();
       toast({
-        title:
-          target === 'pass'
-            ? 'Région PASS réinitialisée'
-            : target === 'name'
-              ? 'Région NOM réinitialisée'
-              : 'Région JOUEUR réinitialisée',
+        title: `Région ${targetLabel(target)} réinitialisée`,
       });
     } catch (err) {
       toast({ title: `Réinitialisation impossible: ${String(err)}`, variant: 'error' });
@@ -383,9 +415,9 @@ import { appWindow } from '@tauri-apps/api/window';
     <div class="flex items-start justify-between gap-3">
       <div>
         <p class="text-sm font-semibold">
-          Calibrer la zone {target === 'pass' ? 'PASS' : 'Nom du joueur'}
+          Calibrer la zone {targetLabel(target)}
         </p>
-        <p class="text-xs text-muted-foreground">Glissez le cadre puis sauvegardez.</p>
+        <p class="text-xs text-muted-foreground">{targetHelp(target)} Glissez le cadre puis sauvegardez.</p>
         {#if context}
           <p class="mt-1 text-[11px] text-muted-foreground">Fenêtre: {context.window.title}</p>
         {/if}
@@ -401,16 +433,20 @@ import { appWindow } from '@tauri-apps/api/window';
       <div class="flex items-center gap-2">
        <p class="text-xs uppercase tracking-wide text-muted-foreground">Coordonnées</p>
        <div class="flex items-center gap-1 rounded-full bg-black/30 px-2 py-1 text-[11px] text-muted-foreground">
-          <button class={target === 'pass' ? 'text-primary' : ''} on:click={() => { target = 'pass'; if (region) schedulePreview(region); }}>
+          <button class={target === 'pass' ? 'text-primary' : ''} on:click={() => selectTarget('pass')}>
             PASS
           </button>
           <span class="text-muted-foreground">|</span>
-          <button class={target === 'name' ? 'text-primary' : ''} on:click={() => { target = 'name'; if (nameRegion) schedulePreview(nameRegion); }}>
+          <button class={target === 'name' ? 'text-primary' : ''} on:click={() => selectTarget('name')}>
             NOM
           </button>
           <span class="text-muted-foreground">|</span>
-          <button class={target === 'player' ? 'text-primary' : ''} on:click={() => { target = 'player'; if (playerRegion) schedulePreview(playerRegion); }}>
-            JOUEUR
+          <button class={target === "timeline" ? 'text-primary' : ''} on:click={() => selectTarget("timeline")}>
+            TIMELINE
+          </button>
+          <span class="text-muted-foreground">|</span>
+          <button class={target === "pa_pm" ? 'text-primary' : ''} on:click={() => selectTarget("pa_pm")}>
+            PA/PM
           </button>
         </div>
       </div>

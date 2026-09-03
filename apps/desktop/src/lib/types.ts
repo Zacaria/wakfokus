@@ -44,6 +44,9 @@ export interface DetectionConfig {
   match_threshold?: number;
   pass_detection_enabled?: boolean;
   player_name_region?: CaptureRegion | null;
+  timeline_region?: CaptureRegion | null;
+  pa_pm_region?: CaptureRegion | null;
+  scan_interval_ms?: number;
   ocr_enabled?: boolean;
   ocr_sample_interval_ms?: number;
   ocr_confirmations?: number;
@@ -69,6 +72,7 @@ export interface UserConfig {
   active_profile?: string | null;
   overlay?: OverlayConfig;
   kikimeter: KikimeterConfig;
+  ui_defaults_version?: number;
 }
 
 export interface KikimeterConfig {
@@ -91,6 +95,7 @@ export interface KikimeterPlayer {
   damage_received: number;
   healing: number;
   shields: number;
+  suffered_kos: number;
 }
 
 export interface KikimeterSnapshot {
@@ -103,9 +108,30 @@ export interface KikimeterSnapshot {
 export interface KikimeterStatePayload {
   config: KikimeterConfig;
   snapshot: KikimeterSnapshot;
+  history: KikimeterHistorySnapshot;
+  active_character?: string | null;
   log_path?: string | null;
   log_healthy: boolean;
   error?: string | null;
+  history_error?: string | null;
+}
+
+export interface KikimeterCharacterHistory {
+  name: string;
+  detected_breed?: number | null;
+  class_override?: number | null;
+  player_id?: number | null;
+  damage_dealt: number;
+  damage_received: number;
+  healing: number;
+  shields: number;
+  fights: number;
+  suffered_kos: number;
+}
+
+export interface KikimeterHistorySnapshot {
+  version: number;
+  characters: KikimeterCharacterHistory[];
 }
 
 export type PassColor = [number, number, number];
@@ -205,8 +231,10 @@ export interface CalibrationContext {
   pass_custom_region?: CaptureRegion | null;
   name_region: CaptureRegion;
   name_custom_region?: CaptureRegion | null;
-  player_region: CaptureRegion;
-  player_custom_region?: CaptureRegion | null;
+  timeline_region: CaptureRegion;
+  timeline_custom_region?: CaptureRegion | null;
+  pa_pm_region: CaptureRegion;
+  pa_pm_custom_region?: CaptureRegion | null;
 }
 
 export interface RegionCapture {

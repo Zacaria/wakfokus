@@ -46,6 +46,305 @@ fn aggregates_direct_metrics_and_encounter_lifecycle() {
 }
 
 #[test]
+fn mirrored_multi_client_log_lines_are_counted_once() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 01:04:52,680 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 01:04:52,719 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1648096503 Tank-Aster breed : 11 [4656955] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-111, -58, -6)}",
+        " INFO 01:04:52,917 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 01:04:52,939 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1648096503 Tank-Aster breed : 11 [4656955] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-111, -58, -6)}",
+        " INFO 01:04:52,993 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1648096503 Blast-Aster breed : 13 [11403382] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-111, -62, -6)}",
+        " INFO 01:06:10,281 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Blast-Aster lance le sort Tromblon",
+        " INFO 01:06:10,314 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Blast-Aster lance le sort Tromblon",
+        " INFO 01:06:11,418 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Stone-Dummy: -3 594 PV (Terre)",
+        " INFO 01:06:11,567 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Stone-Dummy: -3 594 PV (Terre)",
+    ] {
+        meter.process_line(line);
+    }
+
+    let snapshot = meter.snapshot();
+    assert_eq!(snapshot.players.len(), 2);
+    let attacker = snapshot
+        .players
+        .iter()
+        .find(|player| player.name == "Blast-Aster")
+        .unwrap();
+    assert_eq!(attacker.damage_dealt, 3_594);
+}
+
+#[test]
+fn distinct_repeated_damage_outside_the_mirror_window_is_preserved() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,010 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,801 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 200);
+}
+
+#[test]
+fn rapid_equal_hits_are_preserved_without_multi_client_evidence() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,010 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,700 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 200);
+}
+
+#[test]
+fn rapid_equal_hits_are_counted_once_per_mirrored_client_set() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,100 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,200 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,030 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,650 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,750 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,900 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 200);
+}
+
+#[test]
+fn three_mirrored_clients_preserve_two_rapid_equal_hits() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,400 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,800 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,900 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,010 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,020 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Double impact",
+        " INFO 12:00:01,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,510 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,520 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,700 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,710 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,720 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 200);
+}
+
+#[test]
+fn repeated_roster_entries_also_establish_mirrored_client_count() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,100 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:00,400 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Impact",
+        " INFO 12:00:01,030 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Impact",
+        " INFO 12:00:01,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,550 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 100);
+}
+
+#[test]
+fn observed_players_are_reported_only_when_join_records_are_processed() {
+    let mut meter = CombatMeter::default();
+    meter.process_line("CREATION DU COMBAT");
+    meter.process_line("[_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false");
+
+    let observed = meter.take_observed_players();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].name, "Nim-Aster");
+    assert!(meter.take_observed_players().is_empty());
+
+    meter.process_line("[Information (combat)] Nim-Aster lance Test (1)");
+    meter.process_line("[Information (combat)] Training-Poutch : -100 PdV (PV: 900(1000))");
+    assert!(meter.take_observed_players().is_empty());
+}
+
+#[test]
+fn mirrored_lines_with_slightly_out_of_order_timestamps_are_counted_once() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,005 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,010 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Impact",
+        " INFO 12:00:01,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:01,450 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 100);
+}
+
+#[test]
+fn deduplication_cache_does_not_leak_across_completed_encounters() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,010 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 First-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:01,000 [AWT-EventQueue-0] (aWF:91) - [FIGHT] End fight with id 1",
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,010 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=2 Second-Aster breed : 7 [102] isControlledByAI=false",
+    ] {
+        meter.process_line(line);
+    }
+
+    let snapshot = meter.snapshot();
+    assert_eq!(snapshot.status, EncounterStatus::Active);
+    assert_eq!(snapshot.players.len(), 1);
+    assert_eq!(snapshot.players[0].name, "Second-Aster");
+}
+
+#[test]
+fn new_encounter_without_an_end_marker_resets_mirror_detection() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 12:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,100 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:00,200 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 First-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 12:00:05,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 12:00:05,100 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=2 Second-Aster breed : 7 [102] isControlledByAI=false",
+        " INFO 12:00:06,000 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Second-Aster lance le sort Double impact",
+        " INFO 12:00:06,500 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 12:00:06,700 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    let snapshot = meter.snapshot();
+    assert_eq!(snapshot.players.len(), 1);
+    assert_eq!(snapshot.players[0].name, "Second-Aster");
+    assert_eq!(snapshot.players[0].damage_dealt, 200);
+}
+
+#[test]
+fn timestamps_near_opposite_day_boundaries_are_not_treated_as_neighbours() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 00:00:00,000 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 00:00:00,010 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 00:00:00,020 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Long combat",
+        " INFO 00:00:00,100 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 23:59:59,900 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 200);
+}
+
+#[test]
+fn mirrored_lines_across_midnight_are_counted_once() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        " INFO 23:59:59,700 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 23:59:59,705 [AWT-EventQueue-0] (aXI:47) - CREATION DU COMBAT",
+        " INFO 23:59:59,710 [AWT-EventQueue-0] (faw:1405) - [_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        " INFO 23:59:59,720 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Nim-Aster lance le sort Minuit",
+        " INFO 23:59:59,900 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+        " INFO 00:00:00,100 [AWT-EventQueue-0] (aPV:174) - [Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 100);
+}
+
+#[test]
+fn timestamp_free_fixture_lines_are_not_heuristically_deduplicated() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Double impact",
+        "[Information (combat)] Cible: -100 PV (Air)",
+        "[Information (combat)] Cible: -100 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 200);
+}
+
+#[test]
+fn complete_encounter_is_finalized_once_with_explicit_player_ko() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster est KO !",
+        "[FIGHT] End fight with id 1",
+    ] {
+        meter.process_line(line);
+    }
+
+    let completed = meter.take_completed_encounter().unwrap();
+    assert_eq!(completed.players.len(), 1);
+    assert_eq!(completed.players[0].suffered_kos, 1);
+    assert!(meter.take_completed_encounter().is_none());
+
+    for repeated_end in ["Combat terminé", "NetInFight Removed"] {
+        meter.process_line(repeated_end);
+        assert!(meter.take_completed_encounter().is_none());
+    }
+}
+
+#[test]
+fn ko_like_text_without_the_explicit_marker_is_ignored() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster est KO temporairement",
+        "[FIGHT] End fight with id 1",
+    ] {
+        meter.process_line(line);
+    }
+
+    let completed = meter.take_completed_encounter().unwrap();
+    assert_eq!(completed.players[0].suffered_kos, 0);
+}
+
+#[test]
+fn manual_reset_discards_an_in_progress_encounter_without_finalizing_history() {
+    let mut meter = CombatMeter::default();
+    meter.process_line("CREATION DU COMBAT");
+    meter.process_line(
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+    );
+    meter.process_line("[Information (combat)] Nim-Aster est KO !");
+
+    meter.reset();
+
+    assert_eq!(meter.snapshot().status, EncounterStatus::Waiting);
+    assert!(meter.snapshot().players.is_empty());
+    assert!(meter.take_completed_encounter().is_none());
+}
+
+#[test]
 fn preserves_partial_encounter_data_and_ignores_malformed_lines() {
     let mut meter = replay_fixture("partial-combat.log");
     meter.process_line("[Information (combat)] Rook: -not-a-number PV");
@@ -87,6 +386,55 @@ fn pause_blocks_mutation_until_resumed() {
     );
     assert_eq!(meter.snapshot().status, EncounterStatus::Active);
     assert_eq!(meter.snapshot().players.len(), 1);
+}
+
+#[test]
+fn pausing_an_active_encounter_prevents_durable_finalization() {
+    let mut meter = CombatMeter::default();
+    meter.process_line("CREATION DU COMBAT");
+    meter.process_line(
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+    );
+    meter.set_paused(true);
+    meter.process_line("[Information (combat)] Nim-Aster lance le sort Bond");
+    meter.set_paused(false);
+    meter.process_line("[FIGHT] End fight");
+
+    assert!(meter.take_completed_encounter().is_none());
+
+    let mut paused_before_start = CombatMeter::default();
+    paused_before_start.set_paused(true);
+    paused_before_start.process_line("CREATION DU COMBAT");
+    paused_before_start.process_line("[FIGHT] End fight");
+    paused_before_start.set_paused(false);
+    assert!(paused_before_start.take_completed_encounter().is_none());
+}
+
+#[test]
+fn invalidating_an_ended_encounter_marks_it_partial_and_discards_finalization() {
+    let mut meter = CombatMeter::default();
+    meter.process_line("CREATION DU COMBAT");
+    meter.process_line("[FIGHT] End fight");
+    meter.discard_completed_encounters();
+    meter.mark_partial();
+
+    assert_eq!(meter.snapshot().status, EncounterStatus::Ended);
+    assert!(meter.snapshot().partial);
+    assert!(meter.take_completed_encounter().is_none());
+}
+
+#[test]
+fn completed_encounter_remains_finalizable_when_a_later_stream_gap_is_marked_partial() {
+    let mut meter = CombatMeter::default();
+    meter.process_line("CREATION DU COMBAT");
+    meter.process_line("[FIGHT] End fight");
+
+    meter.mark_partial();
+
+    let completed = meter.take_completed_encounter().unwrap();
+    assert_eq!(completed.status, EncounterStatus::Ended);
+    assert!(!completed.partial);
+    assert!(meter.snapshot().partial);
 }
 
 #[test]
@@ -197,6 +545,22 @@ fn tailer_discards_an_unbounded_partial_line() {
 }
 
 #[test]
+fn bounded_read_drains_a_coalesced_append_larger_than_one_chunk() {
+    let mut file = NamedTempFile::new().unwrap();
+    file.flush().unwrap();
+    let mut tailer = LogTailer::tail_new(file.path()).unwrap();
+
+    file.write_all(&vec![b'x'; 4 * 1024 * 1024 + 32]).unwrap();
+    writeln!(file).unwrap();
+    writeln!(file, "final complete line").unwrap();
+    file.flush().unwrap();
+
+    let batch = tailer.read_bounded_available().unwrap();
+    assert!(!batch.dropped_data);
+    assert_eq!(batch.lines, vec!["final complete line"]);
+}
+
+#[test]
 fn tailer_detects_file_replacement_rotation() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("wakfu.log");
@@ -221,6 +585,54 @@ fn tail_new_ignores_existing_history() {
     writeln!(file, "new line").unwrap();
     file.flush().unwrap();
     assert_eq!(tailer.read_available().unwrap(), vec!["new line"]);
+}
+
+#[test]
+fn tail_current_encounter_recovers_only_the_unfinished_fight() {
+    let mut file = NamedTempFile::new().unwrap();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Old-Aster breed : 8 [100] isControlledByAI=false",
+        "[FIGHT] End fight with id 1",
+        "unrelated line",
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Impact",
+        "[Information (combat)] Ennemi: -70 PV (Air)",
+    ] {
+        writeln!(file, "{line}").unwrap();
+    }
+    file.flush().unwrap();
+
+    let (mut tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    assert_eq!(
+        recovered,
+        vec![
+            "CREATION DU COMBAT",
+            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+            "[Information (combat)] Nim-Aster lance le sort Impact",
+            "[Information (combat)] Ennemi: -70 PV (Air)",
+        ]
+    );
+    assert!(tailer.read_available().unwrap().is_empty());
+
+    writeln!(file, "[Information (combat)] Ennemi: -30 PV (Air)").unwrap();
+    file.flush().unwrap();
+    assert_eq!(
+        tailer.read_available().unwrap(),
+        vec!["[Information (combat)] Ennemi: -30 PV (Air)"]
+    );
+}
+
+#[test]
+fn tail_current_encounter_does_not_replay_a_completed_fight() {
+    let mut file = NamedTempFile::new().unwrap();
+    writeln!(file, "CREATION DU COMBAT").unwrap();
+    writeln!(file, "[FIGHT] End fight with id 1").unwrap();
+    file.flush().unwrap();
+
+    let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    assert!(recovered.is_empty());
 }
 
 #[test]

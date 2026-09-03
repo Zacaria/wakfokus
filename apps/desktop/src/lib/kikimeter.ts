@@ -21,6 +21,27 @@ const BREED_SLUGS: Record<number, string> = {
   18: "ouginak",
 };
 
+export const KIKIMETER_CLASSES = [
+  { id: 1, label: "Féca" },
+  { id: 2, label: "Osamodas" },
+  { id: 3, label: "Enutrof" },
+  { id: 4, label: "Sram" },
+  { id: 5, label: "Xélor" },
+  { id: 6, label: "Ecaflip" },
+  { id: 7, label: "Eniripsa" },
+  { id: 8, label: "Iop" },
+  { id: 9, label: "Crâ" },
+  { id: 10, label: "Sadida" },
+  { id: 11, label: "Sacrieur" },
+  { id: 12, label: "Pandawa" },
+  { id: 13, label: "Roublard" },
+  { id: 14, label: "Zobal" },
+  { id: 15, label: "Steamer" },
+  { id: 16, label: "Eliotrope" },
+  { id: 17, label: "Huppermage" },
+  { id: 18, label: "Ouginak" },
+] as const;
+
 export const KIKIMETER_METRICS: Array<{
   id: KikimeterMetric;
   label: string;

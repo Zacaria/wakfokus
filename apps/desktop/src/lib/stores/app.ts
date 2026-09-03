@@ -5,11 +5,12 @@ import { toast } from '$lib/components/ui/toast';
 import type {
   AppStatePayload,
   BackendStatusPayload,
+  KikimeterStatePayload,
   RuntimeSnapshot,
   TurnEventPayload,
   UserConfig,
 } from '$lib/types';
-import { loadInitialState } from '$lib/api';
+import { getKikimeterState, loadInitialState } from '$lib/api';
 
 export const config = writable<UserConfig | null>(null);
 export const runtime = writable<RuntimeSnapshot | null>(null);
@@ -18,6 +19,7 @@ export const ready = writable(false);
 export const statusMessage = writable<string>('');
 export const lastEvent = writable<TurnEventPayload | null>(null);
 export const auxVisible = writable(true);
+export const kikimeter = writable<KikimeterStatePayload | null>(null);
 
 let initialized = false;
 const unlisten: UnlistenFn[] = [];
@@ -65,6 +67,14 @@ export async function initAppState() {
       lastEvent.set(event.payload);
     })
   );
+
+  unlisten.push(
+    await listen<KikimeterStatePayload>('kikimeter_snapshot', (event) => {
+      kikimeter.set(event.payload);
+    })
+  );
+
+  kikimeter.set(await getKikimeterState());
 }
 
 export function disposeListeners() {

@@ -122,11 +122,19 @@ export function resetKikimeter() {
   return invoke<KikimeterStatePayload>("reset_kikimeter");
 }
 
-export function setKikimeterExpanded(expanded: boolean) {
-  return invoke<void>("set_kikimeter_expanded", { expanded });
+export function setKikimeterCharacterClass(name: string, breed: number | null) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_character_class", { name, breed });
 }
 
-export function nudgeKikimeter(deltaX: number, deltaY: number) {
+export function resetKikimeterCharacter(name: string) {
+  return invoke<KikimeterStatePayload>("reset_kikimeter_character", { name });
+}
+
+export function deleteKikimeterCharacter(name: string) {
+  return invoke<KikimeterStatePayload>("delete_kikimeter_character", { name });
+}
+
+export async function nudgeKikimeter(deltaX: number, deltaY: number) {
   return invoke<void>("nudge_kikimeter", { deltaX, deltaY });
 }
 
@@ -177,17 +185,22 @@ export function captureCalibrationRegion(
 
 export function savePassRegion(
   region: CaptureRegion | null,
-  passColors?: PassColor[] | null
+  passColors?: PassColor[] | null,
+  windowHandle?: number | null
 ) {
-  return invoke<UserConfig>("save_pass_region", { region, passColors });
+  return invoke<UserConfig>("save_pass_region", { region, passColors, windowHandle: windowHandle ?? null });
 }
 
-export function savePlayerNameRegion(region: CaptureRegion | null) {
-  return invoke<UserConfig>("save_player_name_region", { region });
+export function savePlayerNameRegion(region: CaptureRegion | null, windowHandle?: number | null) {
+  return invoke<UserConfig>("save_player_name_region", { region, windowHandle: windowHandle ?? null });
 }
 
-export function saveCurrentPlayerRegion(region: CaptureRegion | null) {
-  return invoke<UserConfig>("save_current_player_region", { region });
+export function saveTimelineRegion(region: CaptureRegion | null, windowHandle?: number | null) {
+  return invoke<UserConfig>("save_timeline_region", { region, windowHandle: windowHandle ?? null });
+}
+
+export function savePaPmRegion(region: CaptureRegion | null, windowHandle?: number | null) {
+  return invoke<UserConfig>("save_pa_pm_region", { region, windowHandle: windowHandle ?? null });
 }
 
 export function setPassDetectionEnabled(enabled: boolean) {
@@ -196,6 +209,10 @@ export function setPassDetectionEnabled(enabled: boolean) {
 
 export function setOcrSampleInterval(ms: number) {
   return invoke<UserConfig>("set_ocr_sample_interval", { value: ms });
+}
+
+export function setScanInterval(ms: number) {
+  return invoke<UserConfig>("set_scan_interval", { value: ms });
 }
 
 export function setOcrConfirmations(count: number) {

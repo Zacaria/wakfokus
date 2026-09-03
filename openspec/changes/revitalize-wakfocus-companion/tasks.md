@@ -29,6 +29,8 @@
 - [ ] 3.6 Implement first-run Screen Recording, Accessibility, and log-discovery setup with explicit permission/error states.
 - [ ] 3.7 Produce and bundle the accepted logo/icon family for tray, app, and notification sizes; verify packaged artifacts are not placeholders.
 - [ ] 3.8 Verify keyboard operation, visible focus, contrast, reduced-motion behavior, and module-window persistence.
+- [x] 3.9 Add profile-scoped timeline and PA/PM calibration targets, persistence, reset behavior, and runtime resolution while retaining the built-in boutique marker.
+- [x] 3.10 Add a profile-scoped 200–2,000 ms scan interval while preserving one-worker OCR, one OCR scan per cycle, and no catch-up backlog.
 
 ## 4. Kikimeter direct-metric slice
 - [x] 4.1 Add `crates/combat-meter` to the workspace with domain models and fixture-test helpers.
@@ -38,6 +40,17 @@
 - [x] 4.5 Add Tauri commands/events for module state, log-path health, encounter snapshots, pause, and reset.
 - [x] 4.6 Implement the compact resizable Kikimeter overlay, dedicated move handle, opacity/scale controls, native click-through with tray/handle recovery, and metric/empty/partial/error/paused states from the accepted design contract.
 - [x] 4.7 Validate live sanitized log playback against expected snapshots without retaining or transmitting raw log content.
+- [x] 4.8 Add failing fixtures for explicit player KOs, complete-fight finalization, synonymous end-marker deduplication, partial encounters, and manual discard.
+- [x] 4.9 Add a versioned, atomically written local character-history repository separate from general configuration and volatile encounter state.
+- [x] 4.10 Persist complete per-character metric totals, completed-fight counts, suffered-KO counts, detected breed metadata, and manual class overrides.
+- [x] 4.11 Add Tauri commands and payloads to list character history, set class overrides, reset one character's counters, delete one record, and keep mutations authoritative on failure.
+- [x] 4.12 Add a dedicated Kikimeter settings tab with all former overlay-menu controls, current-fight pause/reset, log health, lifetime summaries, class selectors, and confirmed per-character Reset/Delete actions.
+- [x] 4.13 Remove the overlay's three-dot configuration menu, add the accessible icon-only next-client action, fit six current-fight rows, and highlight the confirmed active owner through a lightweight event rather than full runtime snapshots.
+- [x] 4.14 Make Kikimeter visible and the legacy Focus/debug overlay hidden for fresh configurations; add a bounded migration for only the recognizable legacy default visibility pair.
+- [x] 4.15 Add frontend and backend regression coverage for six-row rendering, active-owner matching, settings-tab behavior, visibility migration, local-only persistence, and reset/delete isolation.
+- [x] 4.16 Deduplicate timestamped combat events mirrored into the shared log by multiple local clients within a bounded window, with regressions preserving distinct repeated hits.
+- [x] 4.17 Harden durable history against paused encounters, stale post-delete snapshots, unsupported future versions, and per-log full-history fan-out; keep next-client focus on Wakfu.
+- [x] 4.18 Preserve complete encounters parsed before an oversized unread-log suffix while marking only the interrupted current encounter partial.
 
 ## 5. Full Kikimeter parity release gate
 - [ ] 5.1 Inventory every observable Amaliassistant Kikimeter behavior into a parity matrix, including metrics, encounter lifecycle, summon patterns, player ordering, XP/progress, loot tracking, class/breed metadata, display normalization, and supported configuration.
@@ -55,3 +68,6 @@
 - [ ] 6.4 Validate macOS permissions and a real clean install; validate Windows build and focus/log paths when a Windows environment is available.
 - [ ] 6.5 Update README, privacy behavior, setup instructions, and release notes.
 - [x] 6.6 Run `openspec validate revitalize-wakfocus-companion --strict` and resolve every error before implementation approval.
+- [x] 6.7 Run guarded 200 ms active-combat and post-fight idle probes before accepting the lower cadence.
+- [ ] 6.8 Re-run guarded active-combat and post-fight idle probes with Kikimeter visible by default and six populated rows; verify the lightweight active-row update does not reintroduce runtime-snapshot fan-out.
+- [ ] 6.9 Install the redesigned candidate locally, read back visibility/history state, and perform a user-observed six-row, next-client, active-highlight, completed-fight, and KO validation.

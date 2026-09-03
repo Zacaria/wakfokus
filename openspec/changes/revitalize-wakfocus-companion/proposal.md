@@ -13,13 +13,18 @@ Amaliassistant contains a useful Kikimeter combat-log parser, but it is embedded
 - Add a real WakFocus logo/icon system that works at application, tray, and small notification sizes without reusing the legacy crosshair artwork verbatim.
 - Port Kikimeter's full observable feature set into Rust, including encounter metrics, summon detection/attribution, player ordering, XP/progress, loot tracking, and its supported configuration behavior, backed by a parity matrix and sanitized log fixtures.
 - Add local log discovery/tailing with truncation and rotation recovery; no combat data leaves the machine.
+- Make Kikimeter the default visible play overlay while the existing Focus overlay becomes an opt-in diagnostics tool.
+- Move Kikimeter configuration into a dedicated WakFocus tab and replace the overlay options menu with an icon-only next-client action.
+- Highlight the confirmed active character and show up to six current-fight rows in the compact overlay.
+- Persist a local character registry with manual class-icon overrides, completed-fight lifetime totals, fight counts, and suffered-KO counts, with explicit per-character reset and delete actions.
 - Build parity in internally staged slices, but require the accepted Amaliassistant Kikimeter parity matrix—including summon ownership/attribution—to pass before the first WakFocus release that advertises Kikimeter.
 - Establish correctness and resource baselines before feature implementation so new work is not built on failing checks.
 
 ## Impact
 - Affected specs: `focus-coordination` (new), `combat-meter` (new), `ui-shell` (expanded).
 - Affected code: `crates/core`, `crates/platform-mac`, `crates/platform-win`, a new combat-meter crate, `apps/desktop/src-tauri`, `apps/desktop/src`, Tauri tray/window configuration, icons/assets, and focused tests/fixtures.
-- User configuration: existing Focus settings and profiles remain readable; new module and combat-log settings receive safe defaults.
+- User configuration: existing Focus settings and profiles remain readable; Kikimeter presentation, character-class overrides, and local lifetime history receive safe defaults and migration behavior.
+- Local data: character history is stored separately from volatile encounter state and is updated only from complete, deduplicated fight boundaries.
 - Permissions: macOS Screen Recording and Accessibility remain required for Focus; Kikimeter additionally needs read access to the selected local Wakfu log.
 - Network/privacy: no new network dependency or telemetry is introduced.
 - Rollout: macOS is the first live validation target while the core remains portable to Windows.

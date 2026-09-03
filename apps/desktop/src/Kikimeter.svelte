@@ -2,18 +2,10 @@
   import { onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import {
+    focusNextWindow,
     getKikimeterState,
     nudgeKikimeter,
-    resetKikimeter,
-    setKikimeterAlwaysOnTop,
-    setKikimeterClickThrough,
-    setKikimeterExpanded,
-    setKikimeterLogPath,
     setKikimeterMetric,
-    setKikimeterOpacity,
-    setKikimeterPaused,
-    setKikimeterScale,
-    setKikimeterVisible,
   } from "$lib/api";
   import {
     applyAuthoritativeMutation,
@@ -40,9 +32,12 @@
       selected_metric: "dealt",
     },
     snapshot: { status: "waiting", partial: false, players: [], ignored_lines: 0 },
+    history: { version: 1, characters: [] },
+    active_character: null,
     log_path: null,
     log_healthy: false,
     error: null,
+    history_error: null,
   };
   const demoState: KikimeterStatePayload = {
     ...emptyState,
@@ -53,17 +48,15 @@
       partial: false,
       ignored_lines: 0,
       players: [
-        { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 48210, damage_received: 9640, healing: 1280, shields: 6200 },
-        { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 36140, damage_received: 12880, healing: 8420, shields: 2400 },
-        { name: "Rook", breed: 1, player_id: 103, damage_dealt: 21980, damage_received: 15110, healing: 520, shields: 9800 },
+        { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 48210, damage_received: 9640, healing: 1280, shields: 6200, suffered_kos: 0 },
+        { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 36140, damage_received: 12880, healing: 8420, shields: 2400, suffered_kos: 0 },
+        { name: "Rook", breed: 1, player_id: 103, damage_dealt: 21980, damage_received: 15110, healing: 520, shields: 9800, suffered_kos: 0 },
       ],
     },
+    active_character: "Fae-Lin",
   };
 
   let state = demoMode ? demoState : emptyState;
-  let optionsOpen = false;
-  let logPathDraft = state.log_path ?? "";
-  let busy = false;
   let localError = "";
   let formatter = new Intl.NumberFormat("en-US");
 
@@ -75,15 +68,17 @@
 
   onMount(() => {
     if (demoMode) return;
-    let unlisten: UnlistenFn | undefined;
+    const unlisten: UnlistenFn[] = [];
     void (async () => {
       let listening = false;
       try {
-        unlisten = await listen<KikimeterStatePayload>("kikimeter_snapshot", (event) => {
-          state = event.payload;
+        unlisten.push(await listen<Partial<KikimeterStatePayload>>("kikimeter_snapshot", (event) => {
+          state = { ...state, ...event.payload };
           localError = "";
-          if (!optionsOpen) logPathDraft = state.log_path ?? "";
-        });
+        }));
+        unlisten.push(await listen<string | null>("kikimeter_active_character", (event) => {
+          state = { ...state, active_character: event.payload };
+        }));
         listening = true;
       } catch (error) {
         localError = String(error);
@@ -91,12 +86,11 @@
       try {
         state = await getKikimeterState();
         if (listening) localError = "";
-        logPathDraft = state.log_path ?? "";
       } catch (error) {
         localError = String(error);
       }
     })();
-    return () => unlisten?.();
+    return () => unlisten.forEach((stop) => stop());
   });
 
   function getStatusText(payload: KikimeterStatePayload) {
@@ -112,49 +106,15 @@
 
   async function run(action: () => Promise<KikimeterStatePayload>) {
     if (demoMode) return;
-    busy = true;
     localError = "";
     const result = await applyAuthoritativeMutation(action, getKikimeterState);
     if (result.value !== null) {
       state = result.value;
-      logPathDraft = state.log_path ?? "";
+
     } else {
       state = { ...state, config: { ...state.config } };
     }
     localError = result.error ?? "";
-    busy = false;
-  }
-
-  async function toggleOptions() {
-    const next = !optionsOpen;
-    if (demoMode) {
-      optionsOpen = next;
-      return;
-    }
-    try {
-      await setKikimeterExpanded(next);
-      optionsOpen = next;
-      localError = "";
-    } catch (error) {
-      localError = String(error);
-    }
-  }
-
-  async function closeOptions(): Promise<boolean> {
-    if (!optionsOpen) return true;
-    if (demoMode) {
-      optionsOpen = false;
-      return true;
-    }
-    try {
-      await setKikimeterExpanded(false);
-      optionsOpen = false;
-      localError = "";
-      return true;
-    } catch (error) {
-      localError = String(error);
-      return false;
-    }
   }
 
   function chooseMetric(metric: KikimeterMetric) {
@@ -165,19 +125,6 @@
     void run(() => setKikimeterMetric(metric));
   }
 
-  function previewOpacity(event: Event) {
-    const opacity = Number((event.currentTarget as HTMLInputElement).value);
-    state = { ...state, config: { ...state.config, opacity } };
-  }
-
-  function previewScale(event: Event) {
-    const scale = Number((event.currentTarget as HTMLInputElement).value);
-    state = { ...state, config: { ...state.config, scale } };
-  }
-
-  function checkboxValue(event: Event) {
-    return (event.currentTarget as HTMLInputElement).checked;
-  }
 
   function moveWithKeyboard(event: KeyboardEvent) {
     const movement = keyboardNudge(event.key, event.shiftKey);
@@ -190,25 +137,19 @@
     }
   }
 
-  async function saveLogPath() {
-    await run(() => setKikimeterLogPath(logPathDraft.trim() || null));
+  function normalizedName(name: string) {
+    return name.trim().toLocaleLowerCase("fr-FR");
   }
 
-  async function enableClickThrough(enabled: boolean) {
-    if (demoMode) {
-      state = { ...state, config: { ...state.config, click_through: enabled } };
-      return;
-    }
-    if (enabled && !(await closeOptions())) return;
-    await run(() => setKikimeterClickThrough(enabled));
+  function isActiveCharacter(name: string) {
+    return Boolean(state.active_character && normalizedName(state.active_character) === normalizedName(name));
   }
 
-  async function updateAlwaysOnTop(enabled: boolean) {
-    if (demoMode) {
-      state = { ...state, config: { ...state.config, always_on_top: enabled } };
-      return;
-    }
-    await run(() => setKikimeterAlwaysOnTop(enabled));
+  function effectiveBreed(name: string, detectedBreed?: number | null) {
+    const history = state.history.characters.find(
+      (character) => normalizedName(character.name) === normalizedName(name),
+    );
+    return history?.class_override ?? detectedBreed;
   }
 
   function imageFailed(event: Event) {
@@ -217,8 +158,6 @@
     if (fallback instanceof HTMLElement) fallback.hidden = false;
   }
 </script>
-
-<svelte:window on:keydown={(event) => event.key === "Escape" && void closeOptions()} />
 
 <div
   class="kikimeter-root"
@@ -259,8 +198,8 @@
         {#if state.error || localError || (state.snapshot.status !== "active" && state.snapshot.status !== "waiting")}
           <span class:warn={state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
         {/if}
-        <button class="overlay-options" type="button" aria-label="Encounter options" title="Encounter options" aria-expanded={optionsOpen} on:click={() => void toggleOptions()}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+        <button class="next-window" type="button" aria-label="Fenêtre Wakfu suivante" title="Fenêtre Wakfu suivante" on:click={() => void focusNextWindow().catch((error) => (localError = String(error)))}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6 6 6-6 6M14 6l6 6-6 6"/></svg>
         </button>
       </div>
     </div>
@@ -270,10 +209,11 @@
       <h2 class="sr-only">{selectedDefinition.label}</h2>
       {#if rankedPlayers.length}
         <div class="player-list">
-          {#each rankedPlayers as player, index (player.player_id ?? player.name)}
+          {#each rankedPlayers.slice(0, 6) as player (player.player_id ?? player.name)}
             {@const value = metricValue(player, selectedMetric)}
-            {@const portrait = classAsset(player.breed)}
-            <div class="player-row" aria-current={index === 0 ? "true" : undefined}>
+            {@const portrait = classAsset(effectiveBreed(player.name, player.breed))}
+            {@const active = isActiveCharacter(player.name)}
+            <div class="player-row" class:is-active={active} aria-current={active ? "true" : undefined}>
               {#if portrait}
                 <img class="class-face" src={portrait} alt="" on:error={imageFailed} />
                 <span class="class-fallback" hidden aria-hidden="true">{player.name.slice(0, 1)}</span>
@@ -298,67 +238,32 @@
       {/if}
     </section>
   </section>
-
-  {#if optionsOpen}
-    <section class="options-panel" aria-label="Encounter options">
-      <div class="options-heading">
-        <div>
-          <p class="eyebrow">Kikimeter details</p>
-          <h2>Encounter options</h2>
-        </div>
-        <button class="close-button" type="button" aria-label="Close encounter options" on:click={() => void closeOptions()}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
-        </button>
-      </div>
-      <p class="caption">Combat data stays on this device.</p>
-
-      <div class="option-actions">
-        <button type="button" disabled={busy} on:click={() => void run(() => setKikimeterPaused(state.snapshot.status !== "paused"))}>
-          {state.snapshot.status === "paused" ? "Resume" : "Pause"}
-        </button>
-        <button type="button" disabled={busy} on:click={() => void run(resetKikimeter)}>Reset encounter</button>
-      </div>
-
-      <div class="configuration">
-        <label class="native-check"><input type="checkbox" checked={state.config.always_on_top} aria-label="Keep overlay above Wakfu" on:change={(event) => void updateAlwaysOnTop(checkboxValue(event))} /><span><strong>Keep overlay above Wakfu</strong><small>Window preference</small></span></label>
-        <label class="native-check"><input type="checkbox" checked={state.config.click_through} aria-label="Click through overlay" on:change={(event) => void enableClickThrough(checkboxValue(event))} /><span><strong>Click through overlay</strong><small>The move handle remains available</small></span></label>
-        <label class="range-control" for="kikimeter-opacity"><span><strong>Overlay opacity</strong><output>{state.config.opacity}%</output></span><input id="kikimeter-opacity" type="range" min="0" max="100" step="1" value={state.config.opacity} on:input={previewOpacity} on:change={() => void run(() => setKikimeterOpacity(state.config.opacity))} /></label>
-        <label class="range-control" for="kikimeter-scale"><span><strong>Overlay size</strong><output>{state.config.scale}%</output></span><input id="kikimeter-scale" type="range" min="60" max="140" step="5" value={state.config.scale} on:input={previewScale} on:change={() => void run(() => setKikimeterScale(state.config.scale))} /></label>
-        <label class="log-control" for="kikimeter-log"><span><strong>Combat log</strong><small>Leave empty for automatic discovery</small></span><div><input id="kikimeter-log" type="text" bind:value={logPathDraft} placeholder="Automatic" /><button type="button" disabled={busy} on:click={() => void saveLogPath()}>Apply</button></div></label>
-      </div>
-
-      <div class="options-footer">
-        <span class="source-status"><span class:error={Boolean(state.error || localError)} class:healthy={state.log_healthy}></span>{state.log_healthy ? "Log connected" : "Log not found"}</span>
-        <button type="button" class="hide-button" on:click={() => void run(() => setKikimeterVisible(false))}>Hide overlay</button>
-      </div>
-    </section>
-  {/if}
 </div>
 
 <style>
   :global(*) { box-sizing: border-box; }
   :global(body) { margin: 0; overflow: hidden; background: transparent; }
-  button, input { font: inherit; }
-  button:focus-visible, input:focus-visible { outline: 2px solid rgba(255,255,255,.72); outline-offset: 2px; }
+  button { font: inherit; }
+  button:focus-visible { outline: 2px solid rgba(255,255,255,.72); outline-offset: 2px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-  .kikimeter-root { position: relative; width: 420px; min-height: 145px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .kikimeter-root { position: relative; width: 420px; min-height: 260px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   .meter-overlay { position: relative; width: 420px; padding: 5px 7px 7px; border-radius: 9px; background: rgba(29,30,34,var(--overlay-opacity)); box-shadow: 0 4px 16px rgba(0,0,0,.2); }
   .meter-overlay.is-paused { filter: saturate(.65); }
-  .overlay-drag-handle, .metric-icon-rail button, .overlay-options, .close-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
+  .overlay-drag-handle, .metric-icon-rail button, .next-window { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
   .overlay-drag-handle { position: absolute; top: 6px; left: 50%; z-index: 3; transform: translateX(-50%); cursor: grab; }
-  .overlay-drag-handle:hover, .metric-icon-rail button:hover, .overlay-options:hover, .close-button:hover { color: white; background: rgba(255,255,255,.09); }
+  .overlay-drag-handle:hover, .metric-icon-rail button:hover, .next-window:hover { color: white; background: rgba(255,255,255,.09); }
   .overlay-drag-handle svg { width: 17px; height: 8px; fill: currentColor; pointer-events: none; }
   .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: space-between; }
   .metric-icon-rail { display: flex; align-items: center; gap: 2px; }
   .metric-icon-rail button[aria-pressed="true"] { color: white; background: rgba(255,255,255,.14); box-shadow: inset 0 -2px var(--meter-color); }
   .metric-icon-rail img { width: 22px; height: 22px; display: block; }
   .toolbar-tail { display: flex; align-items: center; gap: 1px; }
-  .overlay-options { opacity: 0; transition: opacity 120ms ease; }
-  .meter-overlay:hover .overlay-options, .meter-overlay:focus-within .overlay-options { opacity: 1; }
-  .overlay-options svg { width: 17px; height: 17px; fill: currentColor; }
+  .next-window svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .ranked { padding: 0; }
   .player-list { display: grid; }
   .player-row { min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
+  .player-row.is-active .class-face, .player-row.is-active .class-fallback { filter: drop-shadow(0 0 4px rgba(255,255,255,.9)); }
+  .player-row.is-active .bar { outline: 2px solid rgba(255,255,255,.82); outline-offset: -2px; }
   .class-face, .class-fallback { width: 30px; height: 30px; flex: 0 0 30px; }
   .class-face { object-fit: contain; }
   .class-fallback { display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.14); color: white; font-weight: 700; font-size: 12px; }
@@ -373,32 +278,5 @@
   .state-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: rgba(245,247,249,.55); }
   .state-dot.warn { background: #d6a441; }
   .state-dot.error { background: #e34b3d; }
-  .options-panel { position: absolute; top: 42px; right: 7px; z-index: 10; width: 406px; padding: 16px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; background: rgba(29,30,34,.96); box-shadow: 0 14px 38px rgba(0,0,0,.3); }
-  .options-heading { display: flex; align-items: flex-start; justify-content: space-between; }
-  .eyebrow { margin: 0 0 2px; color: rgba(245,247,249,.62); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
-  .options-heading h2 { margin: 0; font-size: 17px; }
-  .caption { margin: 6px 0 12px; color: rgba(245,247,249,.62); font-size: 12px; }
-  .close-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-  .option-actions { display: flex; gap: 8px; padding: 0 0 12px; }
-  .option-actions button, .log-control button, .hide-button { min-height: 32px; padding: 0 10px; border: 1px solid rgba(255,255,255,.14); border-radius: 7px; background: rgba(255,255,255,.06); color: white; cursor: pointer; }
-  .option-actions button:hover, .log-control button:hover, .hide-button:hover { background: rgba(255,255,255,.11); }
-  .configuration { border-top: 1px solid rgba(255,255,255,.14); }
-  .native-check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 0; cursor: pointer; }
-  .native-check input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: white; }
-  .native-check strong, .native-check small, .log-control strong, .log-control small { display: block; }
-  .native-check small, .log-control small { margin-top: 2px; color: rgba(245,247,249,.62); }
-  .range-control, .log-control { display: grid; gap: 7px; padding: 10px 0 12px; border-top: 1px solid rgba(255,255,255,.14); }
-  .range-control > span { display: flex; justify-content: space-between; gap: 16px; }
-  .range-control output { color: rgba(245,247,249,.62); font-variant-numeric: tabular-nums; }
-  .range-control input { width: 100%; min-height: 24px; margin: 0; accent-color: white; }
-  .log-control > div { display: flex; gap: 7px; }
-  .log-control input { min-width: 0; flex: 1; height: 32px; padding: 0 9px; border: 1px solid rgba(255,255,255,.14); border-radius: 7px; background: rgba(0,0,0,.22); color: white; }
-  .options-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.14); }
-  .source-status { display: flex; align-items: center; gap: 7px; color: rgba(245,247,249,.62); font-size: 12px; }
-  .source-status > span { width: 7px; height: 7px; border-radius: 50%; background: rgba(245,247,249,.5); }
-  .source-status > span.healthy { background: #43b36b; }
-  .source-status > span.error { background: #e34b3d; }
-  .hide-button { border-color: transparent; background: transparent; color: rgba(245,247,249,.72); }
-  @media (hover: none) { .overlay-options { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
 </style>

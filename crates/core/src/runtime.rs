@@ -21,7 +21,8 @@ use crate::state::{TurnStateMap, WindowTurnState};
 use crate::telemetry;
 
 const PREVIEW_SIZE: u32 = 48;
-const FOCUS_SCAN_INTERVAL: Duration = Duration::from_millis(500);
+const MIN_SCAN_INTERVAL_MS: u64 = 200;
+const MAX_SCAN_INTERVAL_MS: u64 = 2_000;
 const OCR_WORKER_THREADS: usize = 1;
 
 struct OcrRuntime {
@@ -82,14 +83,14 @@ impl FocusRuntime {
                 runtime.block_on(async move {
                     let mut state = TurnStateMap::default();
                     let mut permission_state = PermissionState::Unknown;
-                    let mut interval = tokio::time::interval(FOCUS_SCAN_INTERVAL);
-                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     let mut shutdown_rx = shutdown_rx;
                     let ocr_runtime = load_ocr_runtime();
 
                     loop {
+                        let delay = tokio::time::sleep(scan_interval(&config_clone.snapshot()));
+                        tokio::pin!(delay);
                         tokio::select! {
-                            _ = interval.tick() => {
+                            _ = &mut delay => {
                                 if *shutdown_rx.borrow() {
                                     break;
                                 }
@@ -130,6 +131,15 @@ fn build_ocr_thread_pool() -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildEr
         .num_threads(OCR_WORKER_THREADS)
         .thread_name(|index| format!("wakfocus-ocr-{index}"))
         .build()
+}
+
+fn scan_interval(config: &UserConfig) -> Duration {
+    Duration::from_millis(
+        config
+            .detection
+            .scan_interval_ms
+            .clamp(MIN_SCAN_INTERVAL_MS, MAX_SCAN_INTERVAL_MS),
+    )
 }
 
 fn load_ocr_runtime() -> Option<OcrRuntime> {
@@ -372,7 +382,7 @@ fn process_window(
     // let previous_pass = entry.detection.timeline_pass;
     let boutique_region = rules::boutique_region(bounds).clamp(bounds);
     let boutique_frame = platform.capture_region(info.handle, boutique_region);
-    let pa_pm_region = rules::pa_pm_region(bounds).clamp(bounds);
+    let pa_pm_region = resolve_pa_pm_region(bounds, config);
     let pa_pm_frame = platform.capture_region(info.handle, pa_pm_region);
 
     let mut detection = DetectionSnapshot::default();
@@ -412,7 +422,7 @@ fn process_window(
         return Ok(());
     }
 
-    let timeline_region = rules::timeline_region(bounds).clamp(bounds);
+    let timeline_region = resolve_timeline_region(bounds, config);
     let timeline_frame = match platform.capture_region(info.handle, timeline_region) {
         Ok(frame) => {
             #[cfg(feature = "dump-captures")]
@@ -719,6 +729,22 @@ fn resolve_player_name_region(bounds: &Rect, config: &UserConfig) -> CaptureRegi
     }
 }
 
+fn resolve_timeline_region(bounds: &Rect, config: &UserConfig) -> CaptureRegion {
+    config
+        .detection
+        .timeline_region
+        .unwrap_or_else(|| rules::timeline_region(bounds))
+        .clamp(bounds)
+}
+
+fn resolve_pa_pm_region(bounds: &Rect, config: &UserConfig) -> CaptureRegion {
+    config
+        .detection
+        .pa_pm_region
+        .unwrap_or_else(|| rules::pa_pm_region(bounds))
+        .clamp(bounds)
+}
+
 fn build_preview(frame: &FrameBuffer, target: u32) -> Option<(u32, u32, Vec<u8>)> {
     if target == 0 || frame.width == 0 || frame.height == 0 {
         return None;
@@ -832,7 +858,40 @@ mod performance_tests {
 
     #[test]
     fn scan_cadence_limits_capture_pressure() {
-        assert!(FOCUS_SCAN_INTERVAL >= Duration::from_millis(500));
+        let mut config = UserConfig::default();
+        config.detection.scan_interval_ms = 50;
+        assert_eq!(scan_interval(&config), Duration::from_millis(200));
+
+        config.detection.scan_interval_ms = 350;
+        assert_eq!(scan_interval(&config), Duration::from_millis(350));
+    }
+
+    #[test]
+    fn calibrated_combat_regions_override_built_in_fallbacks() {
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let timeline = CaptureRegion {
+            x: 1400,
+            y: 200,
+            width: 100,
+            height: 500,
+        };
+        let pa_pm = CaptureRegion {
+            x: 700,
+            y: 900,
+            width: 200,
+            height: 80,
+        };
+        let mut config = UserConfig::default();
+        config.detection.timeline_region = Some(timeline);
+        config.detection.pa_pm_region = Some(pa_pm);
+
+        assert_eq!(resolve_timeline_region(&bounds, &config), timeline);
+        assert_eq!(resolve_pa_pm_region(&bounds, &config), pa_pm);
     }
 
     #[test]

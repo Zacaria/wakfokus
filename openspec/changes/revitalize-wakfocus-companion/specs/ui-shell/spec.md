@@ -31,17 +31,27 @@ The Focus window MUST prioritize detected clients, current-turn ownership, autom
 - **THEN** it shows a concise failure state with retry/permission guidance and keeps detailed native diagnostics in Advanced/Diagnostics.
 
 ### Requirement: Compact Kikimeter module
-The Kikimeter window MUST present the current encounter and one selected metric without requiring the settings shell.
+The Kikimeter window MUST present the current encounter and one selected metric without requiring the settings shell, while configuration and lifetime history live in a dedicated WakFocus tab.
 
 #### Scenario: Active encounter
 - **GIVEN** an encounter has player metrics
 - **WHEN** the Kikimeter window is visible
-- **THEN** it shows encounter status, ranked players, selected metric values, and restrained pause/reset controls in a compact resizable layout.
+- **THEN** it shows up to six ranked direct players, selected current-fight metric values, and a restrained highlight on the confirmed active character in a compact layout.
 
 #### Scenario: Empty or partial encounter
 - **GIVEN** no complete encounter is available or monitoring began mid-fight
 - **WHEN** the Kikimeter window is visible
 - **THEN** it distinguishes waiting from partial data and offers the smallest relevant recovery action.
+
+#### Scenario: Advance to the next Wakfu client
+- **GIVEN** the Kikimeter overlay is interactive
+- **WHEN** the user activates the icon-only next-client control in the right side of its header
+- **THEN** WakFocus invokes the same next-window focus behavior as the legacy Focus overlay and exposes an accessible name and tooltip without showing configuration.
+
+#### Scenario: Active turn belongs to a summon or unknown entity
+- **GIVEN** Focus reports a summon, enemy, or unmatched active name
+- **WHEN** Kikimeter updates its current-player highlight
+- **THEN** a known summon resolves to its stable owning-player row and an unmatched entity clears the highlight rather than selecting an arbitrary row.
 
 ### Requirement: Controllable Kikimeter overlay
 The Kikimeter overlay MUST support persistent placement, adjustable opacity and scale, a dedicated move handle, and optional click-through behavior without reclaiming keyboard focus from Wakfu.
@@ -52,9 +62,14 @@ The Kikimeter overlay MUST support persistent placement, adjustable opacity and 
 - **THEN** the complete overlay moves as one surface and its last valid on-screen position is restored on the next launch.
 
 #### Scenario: Configure overlay presentation
-- **GIVEN** the Kikimeter configuration is open
+- **GIVEN** the dedicated Kikimeter tab is open in WakFocus
 - **WHEN** the user adjusts opacity or scale
 - **THEN** the complete overlay updates immediately and the selected values are persisted independently of the Focus window.
+
+#### Scenario: Overlay header remains play-focused
+- **GIVEN** the Kikimeter overlay is visible
+- **WHEN** the user inspects its header
+- **THEN** metric selectors, the move handle, and the next-client action are available while the former three-dot configuration menu is absent.
 
 #### Scenario: Play with click-through enabled
 - **GIVEN** click-through is enabled for Kikimeter
@@ -78,6 +93,24 @@ Calibration geometry, OCR thresholds, capture previews, profiles, raw logs, and 
 - **GIVEN** troubleshooting is needed
 - **WHEN** the user opens Advanced/Diagnostics from the tray or a failure state
 - **THEN** the existing calibration/profile/log capabilities remain available with clear module grouping.
+
+### Requirement: Dedicated Kikimeter configuration tab
+The WakFocus settings window MUST provide one Kikimeter tab for overlay controls, current-fight controls, local log health, and durable character records.
+
+#### Scenario: Configure Kikimeter outside the overlay
+- **GIVEN** the user opens the Kikimeter tab
+- **WHEN** the module is available
+- **THEN** visibility, log path, opacity, scale, click-through, always-on-top, selected metric, pause, and current-fight reset controls are available without expanding the play overlay.
+
+#### Scenario: Review known characters
+- **GIVEN** direct players have been detected
+- **WHEN** the user views the Kikimeter tab
+- **THEN** every known character is listed with class selection, cumulative metrics, completed fights, suffered KOs, Reset, and Delete even when more than six records exist.
+
+#### Scenario: Default overlay visibility
+- **GIVEN** a fresh configuration or the recognizable legacy default visibility pair
+- **WHEN** WakFocus applies defaults or its one-time migration
+- **THEN** Kikimeter is visible by default and the legacy Focus/debug overlay is hidden, while explicit prior non-default visibility choices remain unchanged.
 
 ### Requirement: First-run setup
 The shell MUST guide users through required Focus permissions and Kikimeter log configuration without implying that both modules must be enabled.

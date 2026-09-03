@@ -7,6 +7,17 @@ The Kikimeter module MUST read combat events from a user-selected or locally dis
 - **WHEN** complete lines are appended
 - **THEN** the watcher sends each new complete line to the parser once and does not poll continuously when the file is unchanged.
 
+#### Scenario: Hide the overlay without disabling history
+- **GIVEN** the Kikimeter module remains enabled with a readable log
+- **WHEN** the user hides only its overlay window
+- **THEN** native log monitoring and durable history continue while WakFocus stops sending live encounter updates to the hidden webview.
+
+#### Scenario: Coalesced append exceeds one read chunk
+- **GIVEN** one file notification covers more than one bounded read chunk
+- **WHEN** the watcher handles that notification
+- **THEN** it drains additional bounded chunks without waiting for another notification, and if the total safety budget is exceeded it skips the remainder, marks the encounter partial, and does not archive incomplete totals.
+- **AND** encounters completed entirely before the skipped suffix remain eligible for durable archival.
+
 #### Scenario: Log is truncated or replaced
 - **GIVEN** the monitored log is truncated, rotated, or replaced
 - **WHEN** the watcher detects changed file identity or a shorter length
@@ -24,6 +35,11 @@ The combat-meter core MUST deterministically aggregate damage dealt, damage rece
 - **GIVEN** a direct player action and a target damage line occur in one combat context
 - **WHEN** the lines are parsed
 - **THEN** the source player's damage-dealt total and the target player's damage-received total increase by the parsed amount exactly once.
+
+#### Scenario: Multiple local clients mirror one combat event
+- **GIVEN** multiple Wakfu clients append timestamped copies of the same normalized combat event to the shared log within the bounded mirror window
+- **WHEN** those copies are parsed
+- **THEN** Kikimeter infers the mirrored client multiplicity from repeated encounter-start or roster-entry records and applies each set of copies once, while preserving rapid equal-valued hits, events outside that window, and lines without enough evidence for safe deduplication.
 
 #### Scenario: Healing and shields
 - **GIVEN** a direct player action produces healing or armor for a target
@@ -48,10 +64,76 @@ The Kikimeter module MUST expose explicit waiting, active, partial, paused, and 
 - **WHEN** the user pauses Kikimeter
 - **THEN** the watcher stops applying new lines while the last snapshot remains visible and clearly marked paused.
 
+#### Scenario: Paused encounter later receives an end marker
+- **GIVEN** the user paused Kikimeter during an active encounter and combat lines were skipped
+- **WHEN** a supported encounter end marker is later received
+- **THEN** the incomplete encounter is not added to durable totals, completed-fight counts, or suffered-KO counts.
+
 #### Scenario: User resets
 - **GIVEN** current or completed encounter data exists
 - **WHEN** the user resets Kikimeter
-- **THEN** all current totals and transient attribution context are cleared without changing Focus module state.
+- **THEN** current-fight totals and transient attribution context are cleared without changing durable character history or Focus module state.
+
+### Requirement: Durable per-character history
+The Kikimeter module MUST persist local lifetime aggregates for direct players from complete, deduplicated encounters without mixing them into current-fight overlay values.
+
+#### Scenario: Complete encounter is finalized
+- **GIVEN** monitoring observed a supported encounter start, direct-player metrics, and a supported encounter end
+- **WHEN** the first end marker finalizes the encounter
+- **THEN** each participating direct player's metrics are added once to durable totals and that player's completed-fight count increases once.
+
+#### Scenario: Duplicate end markers
+- **GIVEN** one encounter produces multiple supported end lines such as `[FIGHT] End fight`, `NetInFight Removed`, and `Combat terminé`
+- **WHEN** all lines are parsed
+- **THEN** the encounter contributes to lifetime totals and fight counts exactly once.
+
+#### Scenario: Partial or discarded encounter
+- **GIVEN** monitoring began mid-fight or the user reset before a complete end boundary
+- **WHEN** the partial or discarded encounter stops being current
+- **THEN** it does not alter durable totals, completed-fight counts, or KO counts.
+
+#### Scenario: Explicit player KO
+- **GIVEN** a complete encounter contains `[Information (combat)] <character> est KO !` for a participating direct player
+- **WHEN** the encounter is finalized
+- **THEN** that player's suffered-KO count increases once for that event and WakFocus does not infer who caused the KO.
+
+#### Scenario: History survives restart
+- **GIVEN** complete encounters have been finalized
+- **WHEN** WakFocus restarts
+- **THEN** cumulative metrics, fight counts, KO counts, and class choices are restored from a versioned local history file without transmitting them.
+
+#### Scenario: History belongs to a newer unsupported version
+- **GIVEN** the local history file declares a version newer than this WakFocus build supports
+- **WHEN** WakFocus attempts to load it
+- **THEN** history loading fails visibly and the original file remains unchanged rather than being downgraded or overwritten.
+
+### Requirement: Managed character registry
+Kikimeter MUST maintain a local record for each detected direct player and support an optional manual class override plus explicit reset and delete semantics.
+
+#### Scenario: Override detected class
+- **GIVEN** a detected character has missing or incorrect breed metadata
+- **WHEN** the user chooses a class in Kikimeter configuration
+- **THEN** that class icon is used until the user changes it, regardless of later automatic breed observations.
+
+#### Scenario: Reset one character
+- **GIVEN** a character has durable history and a class choice
+- **WHEN** the user resets that character
+- **THEN** cumulative metrics, completed fights, and suffered KOs become zero while identity and class choice remain.
+
+#### Scenario: Delete one character
+- **GIVEN** a character record exists
+- **WHEN** the user confirms deletion
+- **THEN** the complete record and manual class override are removed without affecting other characters or current Focus state.
+
+#### Scenario: Deleted character is detected again
+- **GIVEN** a character record was deleted
+- **WHEN** a later log provides new direct-player evidence for that character
+- **THEN** Kikimeter creates a fresh record with zero prior history and automatic breed metadata.
+
+#### Scenario: Stale live snapshot remains after deletion
+- **GIVEN** a character record was deleted while that character remains in the current encounter snapshot
+- **WHEN** later combat lines contain no new direct-player join evidence for that character
+- **THEN** Kikimeter keeps the record deleted and does not recreate it from the stale snapshot.
 
 ### Requirement: Deterministic module snapshots
 The combat-meter core MUST produce stable, serializable snapshots independent of the UI.

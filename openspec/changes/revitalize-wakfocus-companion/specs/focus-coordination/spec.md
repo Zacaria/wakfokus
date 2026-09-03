@@ -50,3 +50,29 @@ Cached focus state MUST be updated from confirmed or platform-qualified readback
 - **GIVEN** the user focuses another application after a confirmed switch
 - **WHEN** WakFocus evaluates a later focus request
 - **THEN** it does not skip the request solely because the target matches a stale `last_focused` cache.
+
+### Requirement: Profile-scoped combat-region calibration
+The desktop UI MUST let the user calibrate timeline and PA/PM capture regions, persist them in the active detection profile, and use resolution-relative built-in regions only when a profile has no custom value. The boutique exclusion marker MUST remain an internal built-in region.
+
+#### Scenario: Save combat regions
+- **GIVEN** the calibration overlay is open on a detected Wakfu window
+- **WHEN** the user positions and saves the timeline or PA/PM target
+- **THEN** WakFocus clamps the region to that window, stores it in the active profile, and uses it on the next detection cycle without restarting.
+
+#### Scenario: Reset combat regions
+- **GIVEN** an active profile contains a custom timeline or PA/PM region
+- **WHEN** the user resets that calibration target
+- **THEN** WakFocus removes the custom region and resumes using the built-in resolution-relative fallback.
+
+### Requirement: Profile-scoped scan cadence with hard safety rails
+The Focus runtime MUST read its scan interval from the active detection profile, accept values from 200 through 2,000 milliseconds, and avoid queued catch-up work. OCR worker count and per-cycle OCR budget MUST remain bounded internally.
+
+#### Scenario: Use a 200 millisecond scan interval
+- **GIVEN** the active detection profile has a 200 millisecond scan interval
+- **WHEN** the Focus runtime completes one detection cycle
+- **THEN** it waits at least 200 milliseconds before starting the next cycle and continues to skip backlogged work.
+
+#### Scenario: Reject unsafe cadence
+- **GIVEN** a profile or legacy configuration requests a scan interval below 200 milliseconds
+- **WHEN** configuration is normalized
+- **THEN** WakFocus clamps it to 200 milliseconds without increasing the one-worker and one-OCR-scan-per-cycle safety limits.

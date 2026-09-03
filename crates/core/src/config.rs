@@ -34,6 +34,8 @@ pub struct UserConfig {
     pub overlay: OverlayConfig,
     #[serde(default)]
     pub kikimeter: KikimeterConfig,
+    #[serde(default)]
+    pub ui_defaults_version: u32,
 }
 
 impl Default for UserConfig {
@@ -51,11 +53,12 @@ impl Default for UserConfig {
             active_profile: None,
             overlay: OverlayConfig::default(),
             kikimeter: KikimeterConfig::default(),
+            ui_defaults_version: 1,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DetectionConfig {
     #[serde(default)]
     pub pass_region: Option<CaptureRegion>,
@@ -72,11 +75,37 @@ pub struct DetectionConfig {
     #[serde(default)]
     pub player_name_region: Option<CaptureRegion>,
     #[serde(default)]
+    pub timeline_region: Option<CaptureRegion>,
+    #[serde(default)]
+    pub pa_pm_region: Option<CaptureRegion>,
+    #[serde(default = "default_scan_interval_ms")]
+    pub scan_interval_ms: u64,
+    #[serde(default)]
     pub ocr_enabled: bool,
     #[serde(default = "default_ocr_sample_interval_ms")]
     pub ocr_sample_interval_ms: u64,
     #[serde(default = "default_ocr_confirmations")]
     pub ocr_confirmations: u32,
+}
+
+impl Default for DetectionConfig {
+    fn default() -> Self {
+        Self {
+            pass_region: None,
+            pass_colors: None,
+            pass_template: None,
+            pass_template_size: 0,
+            match_threshold: 0.0,
+            pass_detection_enabled: false,
+            player_name_region: None,
+            timeline_region: None,
+            pa_pm_region: None,
+            scan_interval_ms: default_scan_interval_ms(),
+            ocr_enabled: false,
+            ocr_sample_interval_ms: 0,
+            ocr_confirmations: 0,
+        }
+    }
 }
 
 fn default_match_threshold() -> f32 {
@@ -101,6 +130,10 @@ fn default_pass_detection_enabled() -> bool {
 
 fn default_ocr_sample_interval_ms() -> u64 {
     100
+}
+
+fn default_scan_interval_ms() -> u64 {
+    200
 }
 
 fn default_ocr_confirmations() -> u32 {
@@ -166,7 +199,7 @@ pub struct AuxWindowConfig {
 impl Default for AuxWindowConfig {
     fn default() -> Self {
         Self {
-            visible: true,
+            visible: false,
             position: None,
         }
     }
@@ -198,7 +231,7 @@ impl Default for KikimeterConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            visible: false,
+            visible: true,
             log_path: None,
             position: None,
             opacity: default_kikimeter_opacity(),
@@ -449,6 +482,22 @@ impl ConfigStore {
         });
     }
 
+    pub fn set_timeline_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.timeline_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.timeline_region
+        });
+    }
+
+    pub fn set_pa_pm_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.pa_pm_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.pa_pm_region
+        });
+    }
+
     pub fn set_pass_colors(&self, colors: Option<Vec<PassColor>>) {
         self.update(|cfg| {
             cfg.detection.pass_colors = colors.map(normalize_colors);
@@ -496,6 +545,15 @@ impl ConfigStore {
             cfg.detection.ocr_sample_interval_ms = clamped;
             normalize_profiles(cfg);
             cfg.detection.ocr_sample_interval_ms
+        })
+    }
+
+    pub fn set_scan_interval_ms(&self, value: u64) -> u64 {
+        self.update(|cfg| {
+            let clamped = clamp_scan_interval_ms(value);
+            cfg.detection.scan_interval_ms = clamped;
+            normalize_profiles(cfg);
+            cfg.detection.scan_interval_ms
         })
     }
 
@@ -832,10 +890,18 @@ fn normalize_colors(colors: Vec<PassColor>) -> Vec<PassColor> {
 }
 
 fn normalize_profiles(config: &mut UserConfig) {
+    if config.ui_defaults_version < 1 {
+        if config.aux_window.visible && !config.kikimeter.visible {
+            config.aux_window.visible = false;
+            config.kikimeter.visible = true;
+        }
+        config.ui_defaults_version = 1;
+    }
     config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
     config.detection.ocr_sample_interval_ms =
         clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
     config.detection.ocr_confirmations = clamp_ocr_confirmations(config.detection.ocr_confirmations);
+    config.detection.scan_interval_ms = clamp_scan_interval_ms(config.detection.scan_interval_ms);
     if config.detection_profiles.is_empty() {
         config.detection_profiles.push(DetectionProfile {
             name: "default".into(),
@@ -880,6 +946,7 @@ fn sync_active_profile_data(config: &mut UserConfig) {
     config.detection.ocr_sample_interval_ms =
         clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
     config.detection.ocr_confirmations = clamp_ocr_confirmations(config.detection.ocr_confirmations);
+    config.detection.scan_interval_ms = clamp_scan_interval_ms(config.detection.scan_interval_ms);
     if let Some(active) = &config.active_profile {
         if let Some(profile) = config
             .detection_profiles
@@ -916,6 +983,10 @@ fn clamp_template_size(size: u32) -> u32 {
 
 fn clamp_ocr_sample_interval_ms(value: u64) -> u64 {
     value.clamp(50, 2_000)
+}
+
+fn clamp_scan_interval_ms(value: u64) -> u64 {
+    value.clamp(200, 2_000)
 }
 
 fn clamp_ocr_confirmations(value: u32) -> u32 {
@@ -1060,12 +1131,16 @@ mod tests {
             "theme": "dark"
         });
 
-        let config: UserConfig = serde_json::from_value(raw).unwrap();
+        let mut config: UserConfig = serde_json::from_value(raw).unwrap();
+        normalize_profiles(&mut config);
         assert!(config.detection.pass_region.is_none());
-        assert!(config.aux_window.visible);
+        assert!(config.detection.timeline_region.is_none());
+        assert!(config.detection.pa_pm_region.is_none());
+        assert_eq!(config.detection.scan_interval_ms, 200);
+        assert!(!config.aux_window.visible);
         assert!(config.aux_window.position.is_none());
         assert!(config.kikimeter.enabled);
-        assert!(!config.kikimeter.visible);
+        assert!(config.kikimeter.visible);
         assert!(config.kikimeter.log_path.is_none());
         assert!(config.kikimeter.position.is_none());
         assert_eq!(config.kikimeter.opacity, 42);
@@ -1073,6 +1148,43 @@ mod tests {
         assert!(!config.kikimeter.click_through);
         assert!(config.kikimeter.always_on_top);
         assert_eq!(config.kikimeter.selected_metric, MetricKind::Dealt);
+    }
+
+    #[test]
+    fn legacy_default_visibility_migrates_without_overwriting_custom_visibility() {
+        let mut legacy = UserConfig {
+            aux_window: AuxWindowConfig {
+                visible: true,
+                ..AuxWindowConfig::default()
+            },
+            kikimeter: KikimeterConfig {
+                visible: false,
+                ..KikimeterConfig::default()
+            },
+            ui_defaults_version: 0,
+            ..UserConfig::default()
+        };
+        normalize_profiles(&mut legacy);
+        assert!(!legacy.aux_window.visible);
+        assert!(legacy.kikimeter.visible);
+        assert_eq!(legacy.ui_defaults_version, 1);
+
+        let mut customized = UserConfig {
+            aux_window: AuxWindowConfig {
+                visible: false,
+                ..AuxWindowConfig::default()
+            },
+            kikimeter: KikimeterConfig {
+                visible: false,
+                ..KikimeterConfig::default()
+            },
+            ui_defaults_version: 0,
+            ..UserConfig::default()
+        };
+        normalize_profiles(&mut customized);
+        assert!(!customized.aux_window.visible);
+        assert!(!customized.kikimeter.visible);
+        assert_eq!(customized.ui_defaults_version, 1);
     }
 
     #[test]
@@ -1100,18 +1212,12 @@ mod tests {
                     height: 40,
                 }),
                 pass_colors: Some(vec![PassColor { r: 1, g: 2, b: 3 }]),
-                pass_template_size: default_pattern_size(),
-                match_threshold: default_match_threshold(),
-                pass_detection_enabled: default_pass_detection_enabled(),
-                player_name_region: None,
-                ocr_enabled: false,
-                ocr_sample_interval_ms: default_ocr_sample_interval_ms(),
-                ocr_confirmations: default_ocr_confirmations(),
                 pass_template: Some(PassTemplate {
                     width: 2,
                     height: 2,
                     data: vec![10, 20, 30, 40],
                 }),
+                ..DetectionConfig::default()
             },
             ..UserConfig::default()
         };
@@ -1163,6 +1269,42 @@ mod tests {
         assert_eq!(normalized.y, 0);
         assert_eq!(normalized.width, 1);
         assert_eq!(normalized.height, 1);
+    }
+
+    #[test]
+    fn detection_profile_keeps_calibrated_combat_regions_and_safe_cadence() {
+        assert_eq!(DetectionConfig::default().scan_interval_ms, 200);
+
+        let timeline = CaptureRegion {
+            x: 100,
+            y: 200,
+            width: 80,
+            height: 300,
+        };
+        let pa_pm = CaptureRegion {
+            x: 400,
+            y: 500,
+            width: 120,
+            height: 60,
+        };
+        let mut config = UserConfig::default();
+        config.detection.timeline_region = Some(timeline);
+        config.detection.pa_pm_region = Some(pa_pm);
+        config.detection.scan_interval_ms = 100;
+
+        normalize_profiles(&mut config);
+
+        assert_eq!(config.detection.timeline_region, Some(timeline));
+        assert_eq!(config.detection.pa_pm_region, Some(pa_pm));
+        assert_eq!(config.detection.scan_interval_ms, 200);
+        let active = config
+            .detection_profiles
+            .iter()
+            .find(|profile| Some(profile.name.as_str()) == config.active_profile.as_deref())
+            .unwrap();
+        assert_eq!(active.detection.timeline_region, Some(timeline));
+        assert_eq!(active.detection.pa_pm_region, Some(pa_pm));
+        assert_eq!(active.detection.scan_interval_ms, 200);
     }
 
     #[test]

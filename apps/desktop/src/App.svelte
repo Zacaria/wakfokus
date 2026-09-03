@@ -22,10 +22,13 @@
     ready,
     lastEvent,
     auxVisible,
+    kikimeter,
     initAppState,
   } from "$lib/stores/app";
   import type {
     CaptureRegion,
+    KikimeterMetric,
+    KikimeterStatePayload,
     NotificationPosition,
     PermissionState,
     RuntimeSnapshot,
@@ -48,6 +51,7 @@
     setMatchThreshold,
     setPassDetectionEnabled,
     setTemplateSize,
+    setScanInterval,
     setOcrSampleInterval,
     setOcrConfirmations,
     setOcrEnabled,
@@ -58,11 +62,28 @@
     setShowPassFlag,
     setShowNameOcr,
     setShowOcrDebug,
+    getKikimeterState,
     setKikimeterVisible,
+    setKikimeterAlwaysOnTop,
+    setKikimeterCharacterClass,
+    setKikimeterClickThrough,
+    setKikimeterLogPath,
+    setKikimeterMetric,
+    setKikimeterOpacity,
+    setKikimeterPaused,
+    setKikimeterScale,
+    resetKikimeter,
+    resetKikimeterCharacter,
+    deleteKikimeterCharacter,
     saveProfile,
     loadProfile,
     deleteProfile,
   } from "$lib/api";
+  import {
+    classAsset,
+    KIKIMETER_CLASSES,
+    KIKIMETER_METRICS,
+  } from "$lib/kikimeter";
 
   const positionOptions: { value: NotificationPosition; label: string }[] = [
     { value: "top_left", label: "En haut à gauche" },
@@ -78,6 +99,19 @@
     { value: "dark", label: "Thème sombre" },
     { value: "light", label: "Thème clair" },
   ];
+
+  const kikimeterClassOptions = [
+    { value: "", label: "Classe détectée automatiquement" },
+    ...KIKIMETER_CLASSES.map((characterClass) => ({
+      value: String(characterClass.id),
+      label: characterClass.label,
+    })),
+  ];
+
+  const kikimeterMetricOptions = KIKIMETER_METRICS.map((metric) => ({
+    value: metric.id,
+    label: metric.label,
+  }));
 
   const permissionCopy: Record<PermissionState, string> = {
     granted: "",
@@ -97,6 +131,7 @@
   let templateSize = 32;
   let passDetectionEnabled = true;
   let ocrEnabled = false;
+  let scanInterval = 200;
   let ocrSampleInterval = 100;
   let ocrConfirmations = 5;
   let showPassPreview = true;
@@ -106,6 +141,9 @@
   let showPassFlag = true;
   let showNameOcr = true;
   let showOcrDebug = false;
+  let kikimeterOpacity = 42;
+  let kikimeterScale = 100;
+  const numberFormatter = new Intl.NumberFormat("fr-FR");
 
   onMount(() => {
     initAppState();
@@ -135,6 +173,10 @@
     ocrEnabled = $config.detection.ocr_enabled ?? false;
   }
 
+  $: if ($config?.detection?.scan_interval_ms !== undefined) {
+    scanInterval = $config.detection.scan_interval_ms ?? 200;
+  }
+
   $: if ($config?.detection?.ocr_sample_interval_ms !== undefined) {
     ocrSampleInterval = $config.detection.ocr_sample_interval_ms ?? 100;
   }
@@ -151,6 +193,11 @@
     showPassFlag = $config.overlay.show_pass_flag ?? true;
     showNameOcr = $config.overlay.show_name_ocr ?? true;
     showOcrDebug = $config.overlay.show_ocr_debug ?? false;
+  }
+
+  $: if ($kikimeter?.config) {
+    kikimeterOpacity = $kikimeter.config.opacity;
+    kikimeterScale = $kikimeter.config.scale;
   }
 
   async function handleToggle(action: () => Promise<unknown>) {
@@ -222,9 +269,6 @@
     await handleToggle(() => setAuxVisible(next));
   }
 
-  async function handleOpenKikimeter() {
-    await handleToggle(() => setKikimeterVisible(true));
-  }
 
   function formatTimestamp(value: string) {
     try {
@@ -301,6 +345,13 @@
     const num = typeof value === "string" ? Number(value) : value;
     templateSize = num;
     await handleToggle(() => setTemplateSize(num));
+  }
+
+  async function handleScanIntervalChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    if (Number.isNaN(num)) return;
+    scanInterval = num;
+    await handleToggle(() => setScanInterval(num));
   }
 
   async function handleOcrSampleIntervalChange(value: number | string) {
@@ -391,6 +442,64 @@
       profileName = $config?.active_profile ?? "";
     }
   }
+
+  async function handleKikimeterAction(
+    action: () => Promise<KikimeterStatePayload>,
+  ) {
+    try {
+      kikimeter.set(await action());
+    } catch (error) {
+      try {
+        kikimeter.set(await getKikimeterState());
+      } catch {
+        // Keep the last authoritative snapshot when the backend is unavailable.
+      }
+      toast({ title: `Action Kikimeter impossible: ${String(error)}`, variant: "error" });
+    }
+  }
+
+  async function chooseKikimeterLog() {
+    const path = await openDialog({
+      filters: [{ name: "Journal Wakfu", extensions: ["log"] }],
+    });
+    if (typeof path === "string") {
+      await handleKikimeterAction(() => setKikimeterLogPath(path));
+    }
+  }
+
+  function handleKikimeterMetric(event: CustomEvent<string>) {
+    void handleKikimeterAction(() =>
+      setKikimeterMetric(event.detail as KikimeterMetric),
+    );
+  }
+
+  function handleKikimeterClass(name: string, event: CustomEvent<string>) {
+    const breed = event.detail ? Number(event.detail) : null;
+    void handleKikimeterAction(() => setKikimeterCharacterClass(name, breed));
+  }
+
+  async function handleResetKikimeterCharacter(name: string) {
+    if (!confirm(`Réinitialiser les statistiques de "${name}" ?`)) return;
+    await handleKikimeterAction(() => resetKikimeterCharacter(name));
+  }
+
+  async function handleDeleteKikimeterCharacter(name: string) {
+    if (!confirm(`Supprimer "${name}" et tout son historique ?`)) return;
+    await handleKikimeterAction(() => deleteKikimeterCharacter(name));
+  }
+
+  function kikimeterClassValue(character: {
+    class_override?: number | null;
+  }) {
+    return character.class_override ? String(character.class_override) : "";
+  }
+
+  function kikimeterPortrait(character: {
+    class_override?: number | null;
+    detected_breed?: number | null;
+  }) {
+    return classAsset(character.class_override ?? character.detected_breed);
+  }
 </script>
 
 <div class="h-screen w-full overflow-hidden bg-transparent text-foreground">
@@ -431,8 +540,9 @@
       >
         <TabsList>
           <TabsTrigger value="settings">Paramètres</TabsTrigger>
+          <TabsTrigger value="kikimeter">Kikimeter</TabsTrigger>
           <TabsTrigger value="profiles">Profils</TabsTrigger>
-          <TabsTrigger value="aux">Aux</TabsTrigger>
+          <TabsTrigger value="aux">Diagnostic</TabsTrigger>
           <TabsTrigger value="logs">Logs</TabsTrigger>
         </TabsList>
 
@@ -520,9 +630,9 @@
                 class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
               >
                 <div>
-                  <p class="text-sm font-medium">Fenêtre auxiliaire</p>
+                  <p class="text-sm font-medium">Overlay diagnostic</p>
                   <p class="text-xs text-muted-foreground">
-                    Affiche le nom du joueur actif dans une fenêtre flottante.
+                    Affiche les détails techniques de détection et de focus.
                   </p>
                 </div>
                 <Checkbox
@@ -530,23 +640,7 @@
                   on:change={(event) => handleAuxVisibility(event.detail)}
                 />
               </div>
-              <div
-                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-              >
-                <div>
-                  <p class="text-sm font-medium">Kikimeter</p>
-                  <p class="text-xs text-muted-foreground">
-                    Ouvre le compteur de combat local.
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  on:click={() => void handleOpenKikimeter()}
-                >
-                  Ouvrir
-                </Button>
-              </div>
+
             </div>
           </section>
 
@@ -665,6 +759,239 @@
         </TabsContent>
 
         <TabsContent
+          value="kikimeter"
+          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
+        >
+          {#if $kikimeter}
+            <section
+              class="space-y-4 rounded-2xl border border-border/40 bg-black/10 p-4"
+            >
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-base font-semibold">Overlay Kikimeter</h2>
+                  <p class="text-xs text-muted-foreground">
+                    Le compteur reste local et affiche uniquement le combat en cours.
+                  </p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span
+                    class={$kikimeter.log_healthy
+                      ? "text-xs text-emerald-400"
+                      : "text-xs text-amber-300"}
+                  >
+                    {$kikimeter.log_healthy ? "Journal connecté" : "Journal indisponible"}
+                  </span>
+                  <Switch
+                    checked={$kikimeter.config.visible}
+                    on:change={(event) =>
+                      void handleKikimeterAction(() =>
+                        setKikimeterVisible(event.detail),
+                      )}
+                  />
+                </div>
+              </div>
+
+              <div class="grid gap-4 md:grid-cols-2">
+                <div class="space-y-2">
+                  <label class="text-sm font-medium" for="kikimeter-metric">
+                    Mesure affichée
+                  </label>
+                  <Select
+                    value={$kikimeter.config.selected_metric}
+                    options={kikimeterMetricOptions}
+                    placeholder="Choisir"
+                    on:change={handleKikimeterMetric}
+                  />
+                </div>
+                <div class="space-y-2">
+                  <p class="text-sm font-medium">Journal de combat</p>
+                  <p class="break-all text-[11px] text-muted-foreground">
+                    {$kikimeter.log_path ?? "Détection automatique"}
+                  </p>
+                  <div class="flex gap-2">
+                    <Button size="sm" variant="secondary" on:click={chooseKikimeterLog}>
+                      Choisir
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      on:click={() =>
+                        void handleKikimeterAction(() => setKikimeterLogPath(null))}
+                    >
+                      Automatique
+                    </Button>
+                  </div>
+                </div>
+                <label class="space-y-2" for="kikimeter-opacity-settings">
+                  <span class="flex items-center justify-between text-sm font-medium">
+                    Opacité <output>{kikimeterOpacity}%</output>
+                  </span>
+                  <input
+                    id="kikimeter-opacity-settings"
+                    class="w-full accent-primary"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    bind:value={kikimeterOpacity}
+                    on:change={() =>
+                      void handleKikimeterAction(() =>
+                        setKikimeterOpacity(kikimeterOpacity),
+                      )}
+                  />
+                </label>
+                <label class="space-y-2" for="kikimeter-scale-settings">
+                  <span class="flex items-center justify-between text-sm font-medium">
+                    Taille <output>{kikimeterScale}%</output>
+                  </span>
+                  <input
+                    id="kikimeter-scale-settings"
+                    class="w-full accent-primary"
+                    type="range"
+                    min="60"
+                    max="140"
+                    step="5"
+                    bind:value={kikimeterScale}
+                    on:change={() =>
+                      void handleKikimeterAction(() =>
+                        setKikimeterScale(kikimeterScale),
+                      )}
+                  />
+                </label>
+              </div>
+
+              <div class="grid gap-3 md:grid-cols-2">
+                <div
+                  class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
+                >
+                  <div>
+                    <p class="text-sm font-medium">Toujours au premier plan</p>
+                    <p class="text-xs text-muted-foreground">Garde l'overlay devant Wakfu.</p>
+                  </div>
+                  <Checkbox
+                    checked={$kikimeter.config.always_on_top}
+                    on:change={(event) =>
+                      void handleKikimeterAction(() =>
+                        setKikimeterAlwaysOnTop(event.detail),
+                      )}
+                  />
+                </div>
+                <div
+                  class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
+                >
+                  <div>
+                    <p class="text-sm font-medium">Clic au travers</p>
+                    <p class="text-xs text-muted-foreground">Laisse les clics atteindre le jeu.</p>
+                  </div>
+                  <Checkbox
+                    checked={$kikimeter.config.click_through}
+                    on:change={(event) =>
+                      void handleKikimeterAction(() =>
+                        setKikimeterClickThrough(event.detail),
+                      )}
+                  />
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 border-t border-border/30 pt-3">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  on:click={() =>
+                    void handleKikimeterAction(() =>
+                      setKikimeterPaused($kikimeter?.snapshot.status !== "paused"),
+                    )}
+                >
+                  {$kikimeter.snapshot.status === "paused" ? "Reprendre" : "Pause"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  on:click={() => void handleKikimeterAction(resetKikimeter)}
+                >
+                  Réinitialiser le combat en cours
+                </Button>
+              </div>
+            </section>
+
+            <section
+              class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+            >
+              <div>
+                <h2 class="text-base font-semibold">Personnages détectés</h2>
+                <p class="text-xs text-muted-foreground">
+                  Totaux des combats complets observés. Les combats partiels ne sont pas archivés.
+                </p>
+              </div>
+
+              {#if $kikimeter.history_error}
+                <p class="rounded-lg border border-red-400/50 bg-red-500/10 p-3 text-xs text-red-100">
+                  {$kikimeter.history_error}
+                </p>
+              {/if}
+
+              {#if $kikimeter.history.characters.length}
+                <div class="space-y-3">
+                  {#each $kikimeter.history.characters as character (character.name)}
+                    {@const portrait = kikimeterPortrait(character)}
+                    <article class="rounded-xl border border-border/30 bg-black/20 p-3">
+                      <div class="flex flex-wrap items-center gap-3">
+                        {#if portrait}
+                          <img class="h-10 w-10 object-contain" src={portrait} alt="" />
+                        {:else}
+                          <span class="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-sm font-semibold">
+                            {character.name.slice(0, 1)}
+                          </span>
+                        {/if}
+                        <div class="min-w-[12rem] flex-1">
+                          <p class="text-sm font-semibold">{character.name}</p>
+                          <Select
+                            value={kikimeterClassValue(character)}
+                            options={kikimeterClassOptions}
+                            placeholder="Classe"
+                            on:change={(event) => handleKikimeterClass(character.name, event)}
+                          />
+                        </div>
+                        <div class="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            on:click={() => void handleResetKikimeterCharacter(character.name)}
+                          >
+                            Reset
+                          </Button>
+                          <button
+                            type="button"
+                            class="rounded-md border border-red-400/40 px-3 py-1.5 text-xs text-red-200 hover:bg-red-500/10"
+                            on:click={() => void handleDeleteKikimeterCharacter(character.name)}
+                          >
+                            Supprimer
+                          </button>
+                        </div>
+                      </div>
+                      <dl class="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+                        <div><dt class="text-muted-foreground">Dégâts</dt><dd>{numberFormatter.format(character.damage_dealt)}</dd></div>
+                        <div><dt class="text-muted-foreground">Reçus</dt><dd>{numberFormatter.format(character.damage_received)}</dd></div>
+                        <div><dt class="text-muted-foreground">Soins</dt><dd>{numberFormatter.format(character.healing)}</dd></div>
+                        <div><dt class="text-muted-foreground">Armure</dt><dd>{numberFormatter.format(character.shields)}</dd></div>
+                        <div><dt class="text-muted-foreground">Combats</dt><dd>{numberFormatter.format(character.fights)}</dd></div>
+                        <div><dt class="text-muted-foreground">KO</dt><dd>{numberFormatter.format(character.suffered_kos)}</dd></div>
+                      </dl>
+                    </article>
+                  {/each}
+                </div>
+              {:else}
+                <p class="text-sm text-muted-foreground">
+                  Les personnages apparaîtront dès qu'ils seront détectés dans un combat.
+                </p>
+              {/if}
+            </section>
+          {:else}
+            <p class="text-sm text-muted-foreground">Chargement du Kikimeter…</p>
+          {/if}
+        </TabsContent>
+
+        <TabsContent
           value="profiles"
           className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
         >
@@ -777,7 +1104,22 @@
                 <span class="text-xs text-muted-foreground">OCR nom</span>
               </div>
             </div>
-            <div class="grid gap-3 md:grid-cols-2">
+            <div class="grid gap-3 md:grid-cols-3">
+              <div class="space-y-1">
+                <p class="text-xs font-medium">Intervalle de détection (ms)</p>
+                <input
+                  type="number"
+                  min="200"
+                  max="2000"
+                  step="50"
+                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
+                  value={scanInterval}
+                  on:change={(event) => handleScanIntervalChange(inputValue(event))}
+                />
+                <p class="text-[11px] text-muted-foreground">
+                  Pause minimale entre deux cycles. Limite sûre&nbsp;: 200&nbsp;ms, sans rattrapage des cycles manqués.
+                </p>
+              </div>
               <div class="space-y-1">
                 <p class="text-xs font-medium">Fréquence OCR (ms)</p>
                 <input
@@ -894,9 +1236,12 @@
           >
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-semibold">Calibration PASS (Profil)</h2>
+                <h2 class="text-base font-semibold">Calibration des zones (profil)</h2>
                 <p class="text-xs text-muted-foreground">
-                  Ajuste la zone du bouton PASS pour le profil actif. La région est sauvée dans le profil.
+                  Ajuste PASS, le nom actif, la timeline et PA/PM. Chaque région est sauvée dans le profil actif.
+                </p>
+                <p class="text-[11px] text-muted-foreground">
+                  Le marqueur Boutique reste une heuristique automatique avec une zone de secours interne.
                 </p>
               </div>
               <Button size="sm" on:click={openCalibrator}>Calibrer</Button>
@@ -912,10 +1257,16 @@
                 <p class="text-xs text-muted-foreground">
                   Nom: {nameRegionText($config?.detection?.player_name_region ?? null)}
                 </p>
+                <p class="text-xs text-muted-foreground">
+                  Timeline: {passRegionText($config?.detection?.timeline_region ?? null)}
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  PA/PM: {passRegionText($config?.detection?.pa_pm_region ?? null)}
+                </p>
               </div>
               <div class="flex gap-2">
                 <Button size="sm" variant="secondary" on:click={copyPassRegion}
-                  >Copier</Button
+                  >Copier PASS</Button
                 >
                 <Button
                   size="sm"
@@ -923,7 +1274,7 @@
                   on:click={resetPassRegion}
                   disabled={!$config?.detection?.pass_region}
                 >
-                  Réinitialiser
+                  Réinitialiser PASS
                 </Button>
               </div>
             </div>
