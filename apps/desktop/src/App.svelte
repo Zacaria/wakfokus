@@ -82,9 +82,13 @@
   import {
     classAsset,
     KIKIMETER_CLASSES,
-    KIKIMETER_HISTORY_METRICS,
+    KIKIMETER_COMPARISON_METRICS,
     KIKIMETER_METRICS,
+    historyMetricValue,
+    toggleHistoryMetric,
+    toggleHistorySelection,
   } from "$lib/kikimeter";
+  import type { KikimeterHistoryMetric } from "$lib/kikimeter";
 
   const positionOptions: { value: NotificationPosition; label: string }[] = [
     { value: "top_left", label: "En haut à gauche" },
@@ -134,12 +138,68 @@
   let classPickerCharacter: string | null = null;
   let classPickerDialog: HTMLButtonElement | null = null;
   let classPickerTrigger: HTMLButtonElement | null = null;
+  let statisticsQuery = "";
+  let selectedStatisticsMetrics: KikimeterHistoryMetric[] =
+    KIKIMETER_COMPARISON_METRICS.map((metric) => metric.id);
+  let statisticsPerFight = false;
+  let statisticsSelectionInitialized = false;
+  let selectedStatisticsCharacters: string[] = [];
   const numberFormatter = new Intl.NumberFormat("fr-FR");
+  const statisticsIcons = {
+    fights: "/assets/kikimeter/counts/fights.png",
+    eliminations: "/assets/kikimeter/counts/eliminations.png",
+    sufferedKo: "/assets/kikimeter/counts/suffered-ko.png",
+    reset: "/assets/kikimeter/counts/reset.png",
+  } as const;
 
   $: selectedClassBreed =
     $kikimeter?.history.characters.find(
       (character) => character.name === classPickerCharacter,
     )?.class_override ?? null;
+  $: statisticsCharacters = $kikimeter?.history.characters ?? [];
+  $: if (!statisticsSelectionInitialized && statisticsCharacters.length > 0) {
+    selectedStatisticsCharacters = statisticsCharacters
+      .slice(0, 4)
+      .map((character) => character.name);
+    statisticsSelectionInitialized = true;
+  }
+  $: filteredStatisticsCharacters = [...statisticsCharacters]
+    .filter((character) =>
+      character.name.toLocaleLowerCase("fr").includes(
+        statisticsQuery.trim().toLocaleLowerCase("fr"),
+      ),
+    )
+    .sort((left, right) => left.name.localeCompare(right.name));
+  $: visibleStatisticsMetrics = KIKIMETER_COMPARISON_METRICS.filter((metric) =>
+    selectedStatisticsMetrics.includes(metric.id),
+  );
+  $: comparedStatisticsCharacters = statisticsCharacters.filter((character) =>
+      selectedStatisticsCharacters.includes(character.name),
+  );
+  $: statisticsMaximum = Math.max(
+    0,
+    ...comparedStatisticsCharacters.flatMap((character) =>
+      visibleStatisticsMetrics.map((metric) =>
+        historyMetricValue(character, metric.id, statisticsPerFight),
+      ),
+    ),
+  );
+  $: selectedStatisticsFights = comparedStatisticsCharacters.reduce(
+    (total, character) => total + character.fights,
+    0,
+  );
+  $: selectedStatisticsDamage = comparedStatisticsCharacters.reduce(
+    (total, character) => total + character.damage_dealt,
+    0,
+  );
+  $: selectedStatisticsEliminations = comparedStatisticsCharacters.reduce(
+    (total, character) => total + character.eliminations,
+    0,
+  );
+  $: selectedStatisticsKos = comparedStatisticsCharacters.reduce(
+    (total, character) => total + character.suffered_kos,
+    0,
+  );
 
   onMount(() => {
     initAppState();
@@ -502,6 +562,23 @@
   async function handleDeleteKikimeterCharacter(name: string) {
     if (!confirm(`Supprimer "${name}" et tout son historique ?`)) return;
     await handleKikimeterAction(() => deleteKikimeterCharacter(name));
+    selectedStatisticsCharacters = selectedStatisticsCharacters.filter(
+      (candidate) => candidate !== name,
+    );
+  }
+
+  function toggleStatisticsCharacter(name: string) {
+    selectedStatisticsCharacters = toggleHistorySelection(
+      selectedStatisticsCharacters,
+      name,
+    );
+  }
+
+  function toggleStatisticsMetric(metric: KikimeterHistoryMetric) {
+    selectedStatisticsMetrics = toggleHistoryMetric(
+      selectedStatisticsMetrics,
+      metric,
+    );
   }
 
   function kikimeterPortrait(character: {
@@ -553,6 +630,7 @@
         <TabsList>
           <TabsTrigger value="settings">Paramètres</TabsTrigger>
           <TabsTrigger value="kikimeter">Kikimeter</TabsTrigger>
+          <TabsTrigger value="statistics">Statistiques</TabsTrigger>
           <TabsTrigger value="profiles">Profils</TabsTrigger>
           <TabsTrigger value="aux">Diagnostic</TabsTrigger>
           <TabsTrigger value="logs">Logs</TabsTrigger>
@@ -947,105 +1025,272 @@
                   title="Réinitialiser le combat en cours"
                   on:click={() => void handleKikimeterAction(resetKikimeter)}
                 >
-                  <UiIcon name="reset" />
+                  <img class="h-5 w-5 object-contain" src={statisticsIcons.reset} alt="" />
                 </button>
               </div>
             </section>
 
-            <section
-              class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
-            >
-              <div>
-                <h2 class="text-base font-semibold">Personnages détectés</h2>
-                <p class="text-xs text-muted-foreground">
-                  Totaux des combats complets observés. Les combats partiels ne sont pas archivés.
-                </p>
-              </div>
 
-              {#if $kikimeter.history_error}
-                <p class="rounded-lg border border-red-400/50 bg-red-500/10 p-3 text-xs text-red-100">
-                  {$kikimeter.history_error}
-                </p>
-              {/if}
+          {:else}
+            <p class="text-sm text-muted-foreground">Chargement du Kikimeter…</p>
+          {/if}
+        </TabsContent>
 
-              {#if $kikimeter.history.characters.length}
-                <div class="space-y-3">
-                  {#each $kikimeter.history.characters as character (character.name)}
+        <TabsContent
+          value="statistics"
+          className="mt-4 min-h-0 flex-1 overflow-hidden border-none p-0"
+        >
+          {#if $kikimeter}
+            <div class="grid h-full min-h-0 gap-4 md:grid-cols-[19rem_minmax(0,1fr)]">
+              <aside class="flex min-h-0 flex-col rounded-2xl border border-border/40 bg-black/10 p-3">
+                <div class="mb-3 flex items-start justify-between gap-3">
+                  <div>
+                    <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Bibliothèque</p>
+                    <h2 class="mt-1 text-base font-semibold">Personnages</h2>
+                  </div>
+                  <span class="rounded-full border border-border/40 bg-white/5 px-2 py-1 text-[10px] text-muted-foreground">
+                    {statisticsCharacters.length}
+                  </span>
+                </div>
+
+                <input
+                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground outline-none transition placeholder:text-muted-foreground focus:border-primary/70 focus:ring-1 focus:ring-primary/50"
+                  type="search"
+                  placeholder="Rechercher un personnage"
+                  bind:value={statisticsQuery}
+                />
+
+                <div class="mt-3 flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>{selectedStatisticsCharacters.length} sélectionnés · max. 6</span>
+                  <button
+                    type="button"
+                    class="rounded-md px-2 py-1 text-foreground transition hover:bg-white/10 disabled:opacity-40"
+                    disabled={selectedStatisticsCharacters.length === 0}
+                    on:click={() => (selectedStatisticsCharacters = [])}
+                  >Effacer</button>
+                </div>
+
+                <div class="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+                  {#each filteredStatisticsCharacters as character (character.name)}
                     {@const portrait = kikimeterPortrait(character)}
-                    <article class="rounded-xl border border-border/30 bg-black/20 p-3">
-                      <div class="flex flex-wrap items-center gap-3">
+                    {@const selected = selectedStatisticsCharacters.includes(character.name)}
+                    <article class={`group rounded-xl border p-1.5 transition ${selected ? "border-primary/45 bg-primary/10" : "border-transparent hover:border-border/40 hover:bg-white/[0.035]"}`}>
+                      <button
+                        type="button"
+                        class="flex w-full min-w-0 items-center gap-2 rounded-lg p-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        aria-pressed={selected}
+                        aria-label={`${selected ? "Retirer" : "Comparer"} ${character.name}`}
+                        disabled={selectedStatisticsCharacters.length >= 6 && !selected}
+                        title={selectedStatisticsCharacters.length >= 6 && !selected ? "Six personnages sont déjà sélectionnés" : ""}
+                        on:click={() => toggleStatisticsCharacter(character.name)}
+                      >
+                        <span class={`grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border/50 text-transparent"}`} aria-hidden="true">✓</span>
+                        <span class="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/40 bg-white/5">
+                          {#if portrait}
+                            <img class="h-9 w-9 object-contain" src={portrait} alt="" />
+                          {:else}
+                            <span class="text-xs font-semibold">{character.name.slice(0, 1)}</span>
+                          {/if}
+                        </span>
+                        <span class="min-w-0 flex-1">
+                          <span class="block truncate text-xs font-semibold">{character.name}</span>
+                          <span class="block truncate text-[10px] text-muted-foreground">
+                            {KIKIMETER_CLASSES.find((entry) => entry.id === (character.class_override ?? character.detected_breed))?.label ?? "Classe inconnue"}
+                          </span>
+                          <span class="mt-0.5 flex items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
+                            <span class="inline-flex items-center gap-0.5" aria-label={`${character.fights} combat${character.fights === 1 ? "" : "s"}`} title="Combats complets">
+                              <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.fights} alt="" />
+                              {numberFormatter.format(character.fights)}
+                            </span>
+                            <span class="inline-flex items-center gap-0.5" aria-label={`${character.eliminations} élimination${character.eliminations === 1 ? "" : "s"}`} title="Éliminations attribuées">
+                              <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.eliminations} alt="" />
+                              {numberFormatter.format(character.eliminations)}
+                            </span>
+                            <span class="inline-flex items-center gap-0.5" aria-label={`${character.suffered_kos} KO subi${character.suffered_kos === 1 ? "" : "s"}`} title="KO subis">
+                              <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.sufferedKo} alt="" />
+                              {numberFormatter.format(character.suffered_kos)}
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+
+                      <div class="mt-1 flex justify-end gap-1 border-t border-border/20 pt-1">
                         <button
                           type="button"
-                          class="group relative grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-border/40 bg-white/5 transition hover:border-primary/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           aria-label={`Choisir la classe de ${character.name}`}
                           title="Choisir la classe"
                           on:click={(event) => void openClassPicker(character.name, event)}
-                        >
-                          {#if portrait}
-                            <img class="h-11 w-11 object-contain" src={portrait} alt="" />
-                          {:else}
-                            <span class="text-sm font-semibold">{character.name.slice(0, 1)}</span>
-                          {/if}
-                          <span
-                            class="absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full border border-border/60 bg-background text-muted-foreground shadow-sm group-hover:text-foreground"
-                            aria-hidden="true"
-                          ><UiIcon name="spark" className="h-3 w-3" /></span>
-                        </button>
-                        <div class="min-w-[12rem] flex-1">
-                          <p class="text-sm font-semibold">{character.name}</p>
-                          <p class="text-xs text-muted-foreground">
-                            {KIKIMETER_CLASSES.find((entry) => entry.id === (character.class_override ?? character.detected_breed))?.label ?? "Classe inconnue"}
-                            {character.class_override ? " · personnalisée" : " · détectée"}
-                          </p>
-                        </div>
-                        <div class="flex gap-1">
-                          <button
-                            type="button"
-                            class="grid h-9 w-9 place-items-center rounded-lg text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                            aria-label={`Réinitialiser les statistiques de ${character.name}`}
-                            title="Réinitialiser les statistiques"
-                            on:click={() => void handleResetKikimeterCharacter(character.name)}
-                          >
-                            <UiIcon name="reset" className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            class="grid h-9 w-9 place-items-center rounded-lg text-red-300 transition hover:bg-red-500/10 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
-                            aria-label={`Supprimer ${character.name}`}
-                            title="Supprimer le personnage et son historique"
-                            on:click={() => void handleDeleteKikimeterCharacter(character.name)}
-                          >
-                            <UiIcon name="trash" className="h-4 w-4" />
-                          </button>
-                        </div>
+                        ><UiIcon name="spark" className="h-3.5 w-3.5" /></button>
+                        <button
+                          type="button"
+                          class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          aria-label={`Réinitialiser les statistiques de ${character.name}`}
+                          title="Réinitialiser les statistiques"
+                          on:click={() => void handleResetKikimeterCharacter(character.name)}
+                        ><img class="h-4 w-4 object-contain" src={statisticsIcons.reset} alt="" /></button>
+                        <button
+                          type="button"
+                          class="grid h-7 w-7 place-items-center rounded-md text-red-300 transition hover:bg-red-500/10 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+                          aria-label={`Supprimer ${character.name}`}
+                          title="Supprimer le personnage et son historique"
+                          on:click={() => void handleDeleteKikimeterCharacter(character.name)}
+                        ><UiIcon name="trash" className="h-3.5 w-3.5" /></button>
                       </div>
-                      <dl class="mt-3 grid grid-cols-3 gap-2 text-xs lg:grid-cols-6">
-                        {#each KIKIMETER_HISTORY_METRICS as metric}
-                          <div
-                            class="flex min-w-0 items-center gap-2 rounded-lg bg-white/[0.035] px-2 py-2"
-                            title={metric.label}
-                          >
-                            <dt class="grid h-6 w-6 shrink-0 place-items-center text-muted-foreground">
-                              {#if metric.icon}
-                                <img class="h-5 w-5 object-contain" src={metric.icon} alt="" />
-                              {:else if metric.uiIcon}
-                                <UiIcon name={metric.uiIcon} className="h-4 w-4" />
-                              {/if}
-                              <span class="sr-only">{metric.label}</span>
-                            </dt>
-                            <dd class="truncate font-medium tabular-nums">{numberFormatter.format(character[metric.id])}</dd>
-                          </div>
-                        {/each}
-                      </dl>
                     </article>
+                  {:else}
+                    <p class="rounded-xl border border-dashed border-border/40 px-3 py-6 text-center text-xs text-muted-foreground">
+                      Aucun personnage ne correspond à cette recherche.
+                    </p>
                   {/each}
                 </div>
-              {:else}
-                <p class="text-sm text-muted-foreground">
-                  Les personnages apparaîtront dès qu'ils seront détectés dans un combat.
-                </p>
-              {/if}
-            </section>
+              </aside>
+
+              <section class="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/40 bg-black/10 p-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">Comparaison</p>
+                    <h2 class="mt-1 text-lg font-semibold">Comparer les personnages</h2>
+                    <p class="mt-1 text-xs text-muted-foreground">Totaux des combats complets observés localement.</p>
+                  </div>
+                  <div class="flex rounded-lg border border-border/40 bg-black/20 p-1 text-xs">
+                    <button
+                      type="button"
+                      class={`rounded-md px-3 py-1.5 transition ${!statisticsPerFight ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      aria-pressed={!statisticsPerFight}
+                      on:click={() => (statisticsPerFight = false)}
+                    >Totaux</button>
+                    <button
+                      type="button"
+                      class={`rounded-md px-3 py-1.5 transition ${statisticsPerFight ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      aria-pressed={statisticsPerFight}
+                      on:click={() => (statisticsPerFight = true)}
+                    >Par combat</button>
+                  </div>
+                </div>
+
+                <div class="mt-4 flex flex-wrap gap-1.5" aria-label="Métriques comparées">
+                  {#each KIKIMETER_COMPARISON_METRICS as metric}
+                    <button
+                      type="button"
+                      class={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedStatisticsMetrics.includes(metric.id) ? "border-white/25 bg-white/10 text-foreground" : "border-border/40 bg-black/20 text-muted-foreground opacity-55 hover:bg-white/5 hover:text-foreground hover:opacity-100"}`}
+                      aria-label={`${selectedStatisticsMetrics.includes(metric.id) ? "Masquer" : "Afficher"} : ${metric.label}`}
+                      aria-pressed={selectedStatisticsMetrics.includes(metric.id)}
+                      on:click={() => toggleStatisticsMetric(metric.id)}
+                    >
+                      <img class="h-5 w-5 object-contain" src={metric.icon} alt="" />
+                      <span class="h-2 w-2 rounded-full" style={`background-color: ${metric.color}`}></span>
+                      <span>{metric.label}</span>
+                    </button>
+                  {/each}
+                </div>
+
+                {#if $kikimeter.history_error}
+                  <p class="mt-4 rounded-lg border border-red-400/50 bg-red-500/10 p-3 text-xs text-red-100">
+                    {$kikimeter.history_error}
+                  </p>
+                {/if}
+
+                <div class="mt-4 min-h-0 flex-1 overflow-y-auto rounded-xl border border-border/30 bg-black/20 p-4">
+                  {#if comparedStatisticsCharacters.length}
+                    <div class="mb-3 grid grid-cols-[7.5rem_minmax(0,1fr)_4.75rem] items-end gap-2 text-[9px] tabular-nums text-muted-foreground">
+                      <span>Métriques actives</span>
+                      <div class="flex justify-between border-b border-border/35 pb-1">
+                        <span>0</span>
+                        <span>{numberFormatter.format(statisticsMaximum)}</span>
+                      </div>
+                      <span class="text-right">Valeur</span>
+                    </div>
+                    <div class="space-y-6">
+                      {#each comparedStatisticsCharacters as character (character.name)}
+                        {@const portrait = kikimeterPortrait(character)}
+                        <div>
+                          <div class="mb-2 flex items-center gap-2 text-xs">
+                            <div class="flex min-w-0 items-center gap-2">
+                              {#if portrait}
+                                <img class="h-7 w-7 shrink-0 object-contain" src={portrait} alt="" />
+                              {:else}
+                                <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 font-semibold">{character.name.slice(0, 1)}</span>
+                              {/if}
+                              <span class="truncate font-semibold">{character.name}</span>
+                              <span class="ml-auto flex shrink-0 items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
+                                <span class="inline-flex items-center gap-0.5" aria-label={`${character.fights} combat${character.fights === 1 ? "" : "s"}`} title="Combats complets">
+                                  <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.fights} alt="" />
+                                  {numberFormatter.format(character.fights)}
+                                </span>
+                                <span class="inline-flex items-center gap-0.5" aria-label={`${character.eliminations} élimination${character.eliminations === 1 ? "" : "s"}`} title="Éliminations attribuées">
+                                  <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.eliminations} alt="" />
+                                  {numberFormatter.format(character.eliminations)}
+                                </span>
+                                <span class="inline-flex items-center gap-0.5" aria-label={`${character.suffered_kos} KO subi${character.suffered_kos === 1 ? "" : "s"}`} title="KO subis">
+                                  <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.sufferedKo} alt="" />
+                                  {numberFormatter.format(character.suffered_kos)}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+                          <div class="space-y-1.5">
+                            {#each visibleStatisticsMetrics as metric}
+                              {@const value = historyMetricValue(character, metric.id, statisticsPerFight)}
+                              {@const width = value > 0 && statisticsMaximum > 0 ? Math.max(2, Math.round((value / statisticsMaximum) * 100)) : 0}
+                              <div class="grid grid-cols-[7.5rem_minmax(0,1fr)_4.75rem] items-center gap-2">
+                                <div class="flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">
+                                  <img class="h-4 w-4 shrink-0 object-contain" src={metric.icon} alt="" />
+                                  <span class="truncate">{metric.label}</span>
+                                </div>
+                                <div class="h-4 overflow-hidden rounded border border-border/25 bg-white/[0.035]">
+                                  <div
+                                    class="h-full rounded-sm opacity-90 transition-[width] duration-200"
+                                    style={`width: ${width}%; background-color: ${metric.color}`}
+                                  ></div>
+                                </div>
+                                <strong class="text-right text-[11px] tabular-nums">{numberFormatter.format(value)}</strong>
+                              </div>
+                            {/each}
+                          </div>
+                        </div>
+                      {/each}
+                    </div>
+                  {:else}
+                    <div class="grid h-full min-h-40 place-items-center text-center text-xs text-muted-foreground">
+                      <div>
+                        <UiIcon name="activity" className="mx-auto mb-2 h-6 w-6" />
+                        <p>Sélectionnez des personnages dans la bibliothèque.</p>
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+
+                <dl class="mt-3 grid grid-cols-4 gap-2">
+                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                    <dt class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <img class="h-4 w-4 object-contain" src={statisticsIcons.fights} alt="" />
+                      Combats
+                    </dt>
+                    <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsFights)}</dd>
+                  </div>
+                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                    <dt class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <img class="h-4 w-4 object-contain" src={statisticsIcons.eliminations} alt="" />
+                      Éliminations
+                    </dt>
+                    <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsEliminations)}</dd>
+                  </div>
+                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                    <dt class="text-[10px] uppercase tracking-wide text-muted-foreground">Dégâts cumulés</dt>
+                    <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsDamage)}</dd>
+                  </div>
+                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                    <dt class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <img class="h-4 w-4 object-contain" src={statisticsIcons.sufferedKo} alt="" />
+                      KO subis
+                    </dt>
+                    <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsKos)}</dd>
+                  </div>
+                </dl>
+                <p class="mt-2 text-[10px] text-muted-foreground">Les combats partiels ne sont jamais archivés. « Par combat » divise chaque total par le nombre de combats complets du personnage.</p>
+              </section>
+            </div>
 
             {#if classPickerCharacter}
               <div
@@ -1104,7 +1349,7 @@
               </div>
             {/if}
           {:else}
-            <p class="text-sm text-muted-foreground">Chargement du Kikimeter…</p>
+            <p class="text-sm text-muted-foreground">Chargement des statistiques…</p>
           {/if}
         </TabsContent>
 

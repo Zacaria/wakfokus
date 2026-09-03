@@ -313,6 +313,56 @@ fn complete_encounter_is_finalized_once_with_explicit_player_ko() {
 }
 
 #[test]
+fn attributes_an_elimination_to_the_known_source_of_the_finishing_damage() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Uppercut",
+        "[Information (combat)] Bouftou: -120 PV (Air)",
+        "[Information (combat)] Bouftou est KO !",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].eliminations, 1);
+}
+
+#[test]
+fn leaves_an_elimination_unattributed_without_matching_recent_damage() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Uppercut",
+        "[Information (combat)] Bouftou: -120 PV (Air)",
+        "[Information (combat)] Tofu est KO !",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].eliminations, 0);
+}
+
+#[test]
+fn attributes_multiple_targets_finished_by_the_same_spell() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Tempête",
+        "[Information (combat)] Bouftou: -120 PV (Air)",
+        "[Information (combat)] Tofu: -80 PV (Air)",
+        "[Information (combat)] Bouftou est KO !",
+        "[Information (combat)] Tofu est KO !",
+    ] {
+        meter.process_line(line);
+    }
+
+    assert_eq!(meter.snapshot().players[0].eliminations, 2);
+}
+
+#[test]
 fn ko_like_text_without_the_explicit_marker_is_ignored() {
     let mut meter = CombatMeter::default();
     for line in [

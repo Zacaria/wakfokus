@@ -15,8 +15,9 @@ Amaliassistant contains a useful Kikimeter combat-log parser, but it is embedded
 - Add local log discovery/tailing with truncation and rotation recovery; no combat data leaves the machine.
 - Make Kikimeter the default visible play overlay while the existing Focus overlay becomes an opt-in diagnostics tool.
 - Move Kikimeter configuration into a dedicated WakFocus tab and replace the overlay options menu with an icon-only next-client action.
+- Move durable character records into a dedicated searchable Statistics tab with six-character comparison graphs, total/per-fight views, and a wider resizable settings window.
 - Highlight the confirmed active character and show up to six current-fight rows in the compact overlay.
-- Persist a local character registry with manual class-icon overrides, completed-fight lifetime totals, fight counts, and suffered-KO counts, with explicit per-character reset and delete actions.
+- Persist a local character registry with manual class-icon overrides, completed-fight lifetime totals, fight counts, conservatively attributed elimination counts, and suffered-KO counts, with explicit per-character reset and delete actions.
 - Build parity in internally staged slices, but require the accepted Amaliassistant Kikimeter parity matrix—including summon ownership/attribution—to pass before the first WakFocus release that advertises Kikimeter.
 - Establish correctness and resource baselines before feature implementation so new work is not built on failing checks.
 

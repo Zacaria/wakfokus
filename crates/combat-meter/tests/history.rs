@@ -14,6 +14,7 @@ fn completed_player(damage: u64, kos: u64) -> EncounterSnapshot {
             breed: Some(8),
             player_id: Some(101),
             damage_dealt: damage,
+            eliminations: 2,
             suffered_kos: kos,
             ..PlayerStats::default()
         }],
@@ -50,6 +51,7 @@ fn lifetime_history_persists_complete_fights_and_character_controls() {
     assert_eq!(character.class_override, Some(9));
     assert_eq!(character.damage_dealt, 200);
     assert_eq!(character.fights, 2);
+    assert_eq!(character.eliminations, 4);
     assert_eq!(character.suffered_kos, 1);
 
     let mut reopened = reopened;
@@ -57,6 +59,7 @@ fn lifetime_history_persists_complete_fights_and_character_controls() {
     let reset = &reopened.snapshot().characters[0];
     assert_eq!(reset.damage_dealt, 0);
     assert_eq!(reset.fights, 0);
+    assert_eq!(reset.eliminations, 0);
     assert_eq!(reset.suffered_kos, 0);
     assert_eq!(reset.class_override, Some(9));
 
@@ -81,7 +84,9 @@ fn observed_players_are_available_before_the_fight_completes() {
         player_id: Some(102),
         ..PlayerStats::default()
     };
-    store.observe_players(&[player.clone()]).unwrap();
+    store
+        .observe_players(std::slice::from_ref(&player))
+        .unwrap();
     assert_eq!(store.revision(), 1);
     store.observe_players(&[player]).unwrap();
     assert_eq!(store.revision(), 1);
@@ -137,4 +142,28 @@ fn future_history_versions_are_rejected_without_overwriting_the_file() {
         .to_string()
         .contains("unsupported Kikimeter history version 99"));
     assert_eq!(fs::read_to_string(path).unwrap(), future_history);
+}
+
+#[test]
+fn existing_history_without_eliminations_loads_with_a_zero_default() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("kikimeter-history.json");
+    fs::write(
+        &path,
+        r#"{
+  "version": 1,
+  "characters": [{
+    "name": "Legacy-Aster",
+    "damage_dealt": 120,
+    "fights": 2,
+    "suffered_kos": 1
+  }]
+}"#,
+    )
+    .unwrap();
+
+    let history = CharacterHistoryStore::open(path).unwrap();
+    let character = &history.snapshot().characters[0];
+    assert_eq!(character.eliminations, 0);
+    assert_eq!(character.fights, 2);
 }

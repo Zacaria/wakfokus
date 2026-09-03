@@ -95,12 +95,18 @@ The Kikimeter module MUST persist local lifetime aggregates for direct players f
 #### Scenario: Explicit player KO
 - **GIVEN** a complete encounter contains `[Information (combat)] <character> est KO !` for a participating direct player
 - **WHEN** the encounter is finalized
-- **THEN** that player's suffered-KO count increases once for that event and WakFocus does not infer who caused the KO.
+- **THEN** that player's suffered-KO count increases once for that event.
+
+#### Scenario: Confirmed elimination attribution
+- **GIVEN** a direct player's supported damage event names a target during the current spell context
+- **WHEN** the log subsequently reports that same target as explicitly KO
+- **THEN** the direct player's elimination count increases once
+- **AND** WakFocus leaves the elimination unattributed when the recent damage source or target cannot be matched rather than guessing.
 
 #### Scenario: History survives restart
 - **GIVEN** complete encounters have been finalized
 - **WHEN** WakFocus restarts
-- **THEN** cumulative metrics, fight counts, KO counts, and class choices are restored from a versioned local history file without transmitting them.
+- **THEN** cumulative metrics, fight counts, elimination counts, suffered-KO counts, and class choices are restored from a versioned local history file without transmitting them.
 
 #### Scenario: History belongs to a newer unsupported version
 - **GIVEN** the local history file declares a version newer than this WakFocus build supports
@@ -118,7 +124,7 @@ Kikimeter MUST maintain a local record for each detected direct player and suppo
 #### Scenario: Reset one character
 - **GIVEN** a character has durable history and a class choice
 - **WHEN** the user resets that character
-- **THEN** cumulative metrics, completed fights, and suffered KOs become zero while identity and class choice remain.
+- **THEN** cumulative metrics, completed fights, eliminations, and suffered KOs become zero while identity and class choice remain.
 
 #### Scenario: Delete one character
 - **GIVEN** a character record exists

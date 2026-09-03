@@ -9,8 +9,9 @@ mod imp {
         SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        IsWindowVisible, ReleaseDC, SetFocus, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
+        GetWindowTextW, IsWindowVisible, ReleaseDC, SetFocus, SetForegroundWindow, ShowWindow,
+        SW_RESTORE,
     };
 
     use wakfocus_core::platform::{
@@ -29,6 +30,16 @@ mod imp {
     impl Platform for WindowsPlatform {
         fn name(&self) -> &'static str {
             "windows"
+        }
+
+        fn foreground_identity(&self) -> Result<Option<String>> {
+            unsafe {
+                let hwnd = GetForegroundWindow();
+                if hwnd.0 == 0 {
+                    return Ok(None);
+                }
+                Ok(window_info(hwnd).map(|window| window.title))
+            }
         }
 
         fn enumerate_windows(&self) -> Result<Vec<WindowInfo>> {
@@ -208,6 +219,10 @@ impl WindowsPlatform {
 impl wakfocus_core::platform::Platform for WindowsPlatform {
     fn name(&self) -> &'static str {
         "windows-stub"
+    }
+
+    fn foreground_identity(&self) -> anyhow::Result<Option<String>> {
+        Ok(None)
     }
 
     fn enumerate_windows(&self) -> anyhow::Result<Vec<wakfocus_core::platform::WindowInfo>> {

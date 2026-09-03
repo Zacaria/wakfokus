@@ -64,9 +64,10 @@ test("the selected Kikimeter metric uses the Stratfu icon rail instead of a drop
   assert.match(appSource, /src=\{metric\.icon\}/);
 });
 
-test("Kikimeter history and actions use labelled icon controls", () => {
-  assert.match(appSource, /KIKIMETER_HISTORY_METRICS as metric/);
+test("Statistics history and actions use labelled icon controls", () => {
+  assert.match(appSource, /KIKIMETER_COMPARISON_METRICS as metric/);
   assert.match(appSource, /aria-label={`Réinitialiser les statistiques de \$\{character\.name\}`}/);
+  assert.match(appSource, /\/assets\/kikimeter\/counts\/reset\.png/);
   assert.match(appSource, /aria-label={`Supprimer \$\{character\.name\}`}/);
   assert.match(appSource, /aria-label="Choisir le journal Wakfu"/);
   assert.match(appSource, /aria-label="Détecter automatiquement le journal Wakfu"/);

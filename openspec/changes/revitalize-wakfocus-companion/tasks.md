@@ -51,6 +51,12 @@
 - [x] 4.16 Deduplicate timestamped combat events mirrored into the shared log by multiple local clients within a bounded window, with regressions preserving distinct repeated hits.
 - [x] 4.17 Harden durable history against paused encounters, stale post-delete snapshots, unsupported future versions, and per-log full-history fan-out; keep next-client focus on Wakfu.
 - [x] 4.18 Preserve complete encounters parsed before an oversized unread-log suffix while marking only the interrupted current encounter partial.
+- [x] 4.19 Produce and visually review three scalable character-statistics directions; record explicit acceptance of the roster-and-canvas direction.
+- [x] 4.20 Move durable character records, class controls, and history actions from Kikimeter configuration into a searchable Statistics tab.
+- [x] 4.21 Add bounded six-character grouped metric comparisons with independently toggleable data series, cumulative values, and derived per-complete-fight values.
+- [x] 4.22 Open the main settings window at a graph-readable resizable size and visually validate its normal and minimum-size layouts in the installed application.
+- [x] 4.23 Conservatively attribute explicit target KOs to matching recent direct-player damage, persist elimination totals, and cover ambiguous and multi-target cases.
+- [x] 4.24 Generate and integrate a coherent original icon set for fights, eliminations, suffered KOs, and reset; verify icon-only count metadata at normal and minimum window sizes.
 
 ## 5. Full Kikimeter parity release gate
 - [ ] 5.1 Inventory every observable Amaliassistant Kikimeter behavior into a parity matrix, including metrics, encounter lifecycle, summon patterns, player ordering, XP/progress, loot tracking, class/breed metadata, display normalization, and supported configuration.

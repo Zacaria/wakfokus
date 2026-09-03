@@ -438,6 +438,7 @@ fn start_runtime_tasks(handle: AppHandle) {
     let state = handle.state::<AppState>();
     let runtime_events = Arc::clone(&state.runtime);
     let runtime_snapshots = Arc::clone(&state.runtime);
+    let runtime_foreground = Arc::clone(&state.runtime);
     let config = Arc::clone(&state.config);
     let platform = Arc::clone(&state.platform);
     let last_focused = Arc::clone(&state.last_focused);
@@ -500,6 +501,24 @@ fn start_runtime_tasks(handle: AppHandle) {
             if main_result.is_err() && notify_result.is_err() {
                 break;
             }
+        }
+    });
+
+    let foreground_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut was_foreground = runtime_foreground.is_wakfu_foreground();
+        let mut interval = tokio::time::interval(Duration::from_millis(200));
+        loop {
+            interval.tick().await;
+            let is_foreground = runtime_foreground.is_wakfu_foreground();
+            if is_foreground == was_foreground {
+                continue;
+            }
+            was_foreground = is_foreground;
+
+            let state = foreground_handle.state::<AppState>();
+            let config = state.config.snapshot().kikimeter;
+            sync_kikimeter_window(&foreground_handle, &config);
         }
     });
 }
@@ -835,6 +854,10 @@ fn kikimeter_event_matches(event: &NotifyEvent, log_path: &Path) -> bool {
             .any(|path| path == log_path || log_path.parent().is_some_and(|parent| path == parent))
 }
 
+fn should_process_kikimeter_log(enabled: bool) -> bool {
+    enabled
+}
+
 fn handle_kikimeter_log_event(
     app: &AppHandle,
     config: &Arc<ConfigStore>,
@@ -843,7 +866,9 @@ fn handle_kikimeter_log_event(
     event: notify::Result<NotifyEvent>,
 ) {
     let meter_config = config.snapshot().kikimeter;
-    if !meter_config.enabled || meter_config.log_path.as_deref() != Some(watched_path) {
+    if !should_process_kikimeter_log(meter_config.enabled)
+        || meter_config.log_path.as_deref() != Some(watched_path)
+    {
         return;
     }
 
@@ -1041,6 +1066,7 @@ fn configure_overlay_space_behavior(_window: &tauri::Window) -> Result<(), Strin
 fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
     let scale = f64::from(config.scale) / 100.0;
     let state = app.state::<AppState>();
+    let visible = kikimeter_should_be_visible(config.visible, state.runtime.is_wakfu_foreground());
     if let Some(window) = app.get_window("kikimeter") {
         let _ = window.set_size(LogicalSize::new(420.0 * scale, 260.0 * scale));
         if let Some(position) = config.position {
@@ -1060,7 +1086,7 @@ fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
         }
         let _ = window.set_always_on_top(config.always_on_top);
         let _ = window.set_ignore_cursor_events(config.click_through);
-        if config.visible {
+        if visible {
             let _ = window.show();
         } else {
             let _ = window.hide();
@@ -1069,13 +1095,17 @@ fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
 
     if let Some(handle) = app.get_window("kikimeter-handle") {
         let _ = handle.set_always_on_top(config.always_on_top);
-        if config.visible && config.click_through {
+        if visible && config.click_through {
             position_kikimeter_handle(app);
             let _ = handle.show();
         } else {
             let _ = handle.hide();
         }
     }
+}
+
+fn kikimeter_should_be_visible(user_visible: bool, wakfu_foreground: bool) -> bool {
+    user_visible && wakfu_foreground
 }
 
 fn expected_kikimeter_handle_position(
@@ -2233,6 +2263,20 @@ mod kikimeter_window_tests {
     use std::io::Write;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
     use tauri::PhysicalSize;
+
+    #[test]
+    fn automatic_visibility_preserves_the_user_preference() {
+        assert!(kikimeter_should_be_visible(true, true));
+        assert!(!kikimeter_should_be_visible(true, false));
+        assert!(!kikimeter_should_be_visible(false, true));
+        assert!(!kikimeter_should_be_visible(false, false));
+    }
+
+    #[test]
+    fn kikimeter_history_collection_stays_enabled_while_backgrounded() {
+        assert!(should_process_kikimeter_log(true));
+        assert!(!should_process_kikimeter_log(false));
+    }
 
     #[test]
     fn kikimeter_only_reacts_to_the_watched_log() {

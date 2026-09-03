@@ -128,9 +128,57 @@ mod imp {
         }
     }
 
+    fn is_wakfocus_overlay_window(owner: &str, title: &str) -> bool {
+        owner == "WakFocus"
+            && (title == "WakFocus Overlay" || title.starts_with("WakFocus Kikimeter"))
+    }
+
     impl Platform for MacPlatform {
         fn name(&self) -> &'static str {
             "macos"
+        }
+
+        fn foreground_identity(&self) -> Result<Option<String>> {
+            let cf_array = unsafe {
+                CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)
+            };
+            if cf_array.is_null() {
+                return Err(anyhow!("CGWindowListCopyWindowInfo returned null"));
+            }
+
+            let key_layer = CFString::from_static_string("kCGWindowLayer");
+            let key_name = CFString::from_static_string("kCGWindowName");
+            let key_owner = CFString::from_static_string("kCGWindowOwnerName");
+            let mut foreground = None;
+
+            unsafe {
+                let count = core_foundation_sys::array::CFArrayGetCount(cf_array);
+                for idx in 0..count {
+                    let value = core_foundation_sys::array::CFArrayGetValueAtIndex(cf_array, idx);
+                    if value.is_null() {
+                        continue;
+                    }
+                    let dict_ref = value as CFDictionaryRef;
+                    if cf_number_i64(dict_ref, &key_layer).unwrap_or(0) != 0 {
+                        continue;
+                    }
+
+                    let title = cf_string(dict_ref, &key_name).unwrap_or_default();
+                    let owner = cf_string(dict_ref, &key_owner).unwrap_or_default();
+                    if is_wakfocus_overlay_window(&owner, &title) {
+                        continue;
+                    }
+                    foreground = [title, owner]
+                        .into_iter()
+                        .find(|identity| !identity.trim().is_empty());
+                    if foreground.is_some() {
+                        break;
+                    }
+                }
+                core_foundation_sys::base::CFRelease(cf_array as CFTypeRef);
+            }
+
+            Ok(foreground)
         }
 
         fn enumerate_windows(&self) -> Result<Vec<WindowInfo>> {
@@ -972,10 +1020,7 @@ mod imp {
         }
     }
 
-    fn ax_window_title(
-        ax_window: AXUIElementRef,
-        title_attr: &CFString,
-    ) -> Result<Option<String>> {
+    fn ax_window_title(ax_window: AXUIElementRef, title_attr: &CFString) -> Result<Option<String>> {
         ax_string_attr(ax_window, title_attr, "AXTitle")
     }
 
@@ -1117,6 +1162,23 @@ mod imp {
         fn AXValueGetType(value: AXValueRef) -> AXValueType;
         fn AXValueGetValue(value: AXValueRef, theType: AXValueType, valuePtr: *mut c_void) -> bool;
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::is_wakfocus_overlay_window;
+
+        #[test]
+        fn only_companion_overlays_are_skipped_for_foreground_detection() {
+            assert!(is_wakfocus_overlay_window("WakFocus", "WakFocus Overlay"));
+            assert!(is_wakfocus_overlay_window("WakFocus", "WakFocus Kikimeter"));
+            assert!(is_wakfocus_overlay_window(
+                "WakFocus",
+                "WakFocus Kikimeter Handle"
+            ));
+            assert!(!is_wakfocus_overlay_window("WakFocus", "WakFocus"));
+            assert!(!is_wakfocus_overlay_window("java", "WakFocus Kikimeter"));
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1136,6 +1198,10 @@ impl MacPlatform {
 impl wakfocus_core::platform::Platform for MacPlatform {
     fn name(&self) -> &'static str {
         "mac-stub"
+    }
+
+    fn foreground_identity(&self) -> anyhow::Result<Option<String>> {
+        Ok(None)
     }
 
     fn enumerate_windows(&self) -> anyhow::Result<Vec<wakfocus_core::platform::WindowInfo>> {

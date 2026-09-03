@@ -76,3 +76,16 @@ The Focus runtime MUST read its scan interval from the active detection profile,
 - **GIVEN** a profile or legacy configuration requests a scan interval below 200 milliseconds
 - **WHEN** configuration is normalized
 - **THEN** WakFocus clamps it to 200 milliseconds without increasing the one-worker and one-OCR-scan-per-cycle safety limits.
+
+### Requirement: Foreground-aware detection suspension
+The Focus runtime MUST suspend window enumeration, capture, OCR, and turn-state detection while no Wakfu application is foreground, while retaining a lightweight foreground check that can resume detection.
+
+#### Scenario: Leave Wakfu
+- **GIVEN** Focus detection is enabled and a Wakfu client was foreground
+- **WHEN** another application becomes foreground
+- **THEN** WakFocus stops capture and OCR work without queuing missed detection cycles.
+
+#### Scenario: Return to Wakfu
+- **GIVEN** Focus detection was suspended because Wakfu was not foreground
+- **WHEN** a Wakfu client becomes foreground again
+- **THEN** the next bounded scan cycle resumes normal detection without requiring a settings change or restart.

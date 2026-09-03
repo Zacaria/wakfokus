@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,9 +31,15 @@ struct OcrRuntime {
     worker_pool: rayon::ThreadPool,
 }
 
+#[derive(Clone)]
+struct RuntimeSharedState {
+    snapshot: Arc<RwLock<RuntimeSnapshot>>,
+    wakfu_foreground: Arc<AtomicBool>,
+}
+
 pub struct FocusRuntimeHandle {
     event_tx: broadcast::Sender<TurnEvent>,
-    snapshot: Arc<RwLock<RuntimeSnapshot>>,
+    shared: RuntimeSharedState,
     shutdown_tx: watch::Sender<bool>,
     thread_handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -43,7 +50,11 @@ impl FocusRuntimeHandle {
     }
 
     pub fn snapshot(&self) -> RuntimeSnapshot {
-        self.snapshot.read().clone()
+        self.shared.snapshot.read().clone()
+    }
+
+    pub fn is_wakfu_foreground(&self) -> bool {
+        self.shared.wakfu_foreground.load(Ordering::Acquire)
     }
 }
 
@@ -70,8 +81,19 @@ impl FocusRuntime {
             PermissionState::Unknown,
         )));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        // Preserve the previous always-active behavior only when the native
+        // foreground query itself fails. A reliable non-Wakfu identity starts
+        // suspended so the overlay cannot flash during application startup.
+        let initially_foreground = platform
+            .foreground_identity()
+            .map(|identity| is_wakfu_foreground_name(identity.as_deref()))
+            .unwrap_or(true);
+        let shared = RuntimeSharedState {
+            snapshot,
+            wakfu_foreground: Arc::new(AtomicBool::new(initially_foreground)),
+        };
 
-        let thread_snapshot = Arc::clone(&snapshot);
+        let thread_shared = shared.clone();
         let event_tx_clone = event_tx.clone();
         let platform_clone = Arc::clone(&platform);
         let config_clone = Arc::clone(&config);
@@ -97,7 +119,7 @@ impl FocusRuntime {
                                 if let Err(err) = run_cycle(
                                     &*platform_clone,
                                     &event_tx_clone,
-                                    &thread_snapshot,
+                                    &thread_shared,
                                     &mut state,
                                     &mut permission_state,
                                     &config_clone,
@@ -119,7 +141,7 @@ impl FocusRuntime {
 
         FocusRuntimeHandle {
             event_tx,
-            snapshot,
+            shared,
             shutdown_tx,
             thread_handle: Some(thread_handle),
         }
@@ -244,7 +266,7 @@ fn load_ocr_engine() -> Option<OcrEngine> {
 fn run_cycle(
     platform: &(dyn Platform + 'static),
     events: &broadcast::Sender<TurnEvent>,
-    snapshot: &Arc<RwLock<RuntimeSnapshot>>,
+    shared: &RuntimeSharedState,
     state: &mut TurnStateMap,
     permission_state: &mut PermissionState,
     config: &ConfigStore,
@@ -265,9 +287,42 @@ fn run_cycle(
     }
 
     if current_permission == PermissionState::ScreenRecordingRequired {
-        let mut guard = snapshot.write();
+        let mut guard = shared.snapshot.write();
         guard.permission = current_permission;
         guard.windows.clear();
+    }
+
+    match platform.foreground_identity() {
+        Ok(identity) => {
+            let previous = shared.wakfu_foreground.load(Ordering::Acquire);
+            let is_foreground = match classify_foreground_identity(identity.as_deref()) {
+                ForegroundIdentity::Wakfu => true,
+                ForegroundIdentity::CompanionOverlay => previous,
+                ForegroundIdentity::Other => false,
+            };
+            let was_foreground = shared
+                .wakfu_foreground
+                .swap(is_foreground, Ordering::AcqRel);
+            if was_foreground != is_foreground {
+                tracing::info!(
+                    wakfu_foreground = is_foreground,
+                    foreground_identity = ?identity,
+                    "foreground detection state changed"
+                );
+            }
+            if !is_foreground {
+                return Ok(());
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "unable to query foreground application; preserving prior detection state");
+            if !shared.wakfu_foreground.load(Ordering::Acquire) {
+                return Ok(());
+            }
+        }
+    }
+
+    if current_permission == PermissionState::ScreenRecordingRequired {
         return Ok(());
     }
 
@@ -311,9 +366,38 @@ fn run_cycle(
 
     state.mark_missing(&active_handles);
     state.propagate_fight_detection();
-    update_snapshot(snapshot, state, wakfu_windows, *permission_state);
+    update_snapshot(&shared.snapshot, state, wakfu_windows, *permission_state);
 
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ForegroundIdentity {
+    Wakfu,
+    CompanionOverlay,
+    Other,
+}
+
+fn classify_foreground_identity(identity: Option<&str>) -> ForegroundIdentity {
+    let Some(identity) = identity.map(str::trim).filter(|value| !value.is_empty()) else {
+        return ForegroundIdentity::Other;
+    };
+    let identity = identity.to_ascii_uppercase();
+    if matches!(
+        identity.as_str(),
+        "WAKFOCUS OVERLAY" | "WAKFOCUS KIKIMETER" | "WAKFOCUS KIKIMETER HANDLE"
+    ) {
+        ForegroundIdentity::CompanionOverlay
+    } else if matches!(identity.as_str(), "WAKFU" | "WAKFUCLIENT") || identity.ends_with(" - WAKFU")
+    {
+        ForegroundIdentity::Wakfu
+    } else {
+        ForegroundIdentity::Other
+    }
+}
+
+fn is_wakfu_foreground_name(identity: Option<&str>) -> bool {
+    classify_foreground_identity(identity) == ForegroundIdentity::Wakfu
 }
 
 fn is_confirmed_fight(
@@ -855,6 +939,32 @@ fn update_snapshot(
 #[cfg(test)]
 mod performance_tests {
     use super::*;
+
+    #[test]
+    fn foreground_detection_only_accepts_wakfu() {
+        assert!(is_wakfu_foreground_name(Some("WAKFU")));
+        assert!(is_wakfu_foreground_name(Some("WakfuClient")));
+        assert!(is_wakfu_foreground_name(Some("Nim-Aster - WAKFU")));
+        assert!(!is_wakfu_foreground_name(Some("WakFocus")));
+        assert!(!is_wakfu_foreground_name(Some("Finder")));
+        assert!(!is_wakfu_foreground_name(None));
+    }
+
+    #[test]
+    fn companion_overlay_identity_preserves_the_previous_foreground_state() {
+        assert_eq!(
+            classify_foreground_identity(Some("WakFocus Kikimeter")),
+            ForegroundIdentity::CompanionOverlay
+        );
+        assert_eq!(
+            classify_foreground_identity(Some("WakFocus Kikimeter Handle")),
+            ForegroundIdentity::CompanionOverlay
+        );
+        assert_eq!(
+            classify_foreground_identity(Some("WakFocus")),
+            ForegroundIdentity::Other
+        );
+    }
 
     #[test]
     fn scan_cadence_limits_capture_pressure() {

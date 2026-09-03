@@ -83,6 +83,8 @@ pub struct PlayerStats {
     pub damage_received: u64,
     pub healing: u64,
     pub shields: u64,
+    #[serde(default)]
+    pub eliminations: u64,
     pub suffered_kos: u64,
 }
 
@@ -112,6 +114,7 @@ pub struct CombatMeter {
     paused: bool,
     players: BTreeMap<String, PlayerStats>,
     current_caster: Option<String>,
+    recent_damage_sources: BTreeMap<String, String>,
     ignored_lines: u64,
     completed: VecDeque<EncounterSnapshot>,
     observed_players: VecDeque<PlayerStats>,
@@ -162,6 +165,7 @@ impl CombatMeter {
             }
             self.recent_log_events.clear();
             self.mirrored_client_copies = 0;
+            self.recent_damage_sources.clear();
             return;
         }
 
@@ -207,6 +211,7 @@ impl CombatMeter {
 
         if let Some(captures) = SPELL_CAST.captures(&line) {
             self.ensure_encounter();
+            self.recent_damage_sources.clear();
             self.current_caster = Some(normalize_entity(&captures[1]));
             return;
         }
@@ -214,8 +219,14 @@ impl CombatMeter {
         if let Some(captures) = PLAYER_KO.captures(&line) {
             self.ensure_encounter();
             let name = normalize_entity(&captures[1]);
+            let finishing_source = self.recent_damage_sources.remove(&name);
             if let Some(player) = self.players.get_mut(&name) {
                 player.suffered_kos = player.suffered_kos.saturating_add(1);
+            }
+            if let Some(caster) = finishing_source.filter(|caster| caster != &name) {
+                if let Some(player) = self.players.get_mut(&caster) {
+                    player.eliminations = player.eliminations.saturating_add(1);
+                }
             }
             return;
         }
@@ -231,9 +242,13 @@ impl CombatMeter {
                 player.damage_received = player.damage_received.saturating_add(amount);
             }
             if let Some(caster) = self.current_caster.clone() {
+                self.recent_damage_sources
+                    .insert(target.clone(), caster.clone());
                 if let Some(player) = self.players.get_mut(&caster) {
                     player.damage_dealt = player.damage_dealt.saturating_add(amount);
                 }
+            } else {
+                self.recent_damage_sources.remove(&target);
             }
             return;
         }
@@ -304,6 +319,7 @@ impl CombatMeter {
         self.partial = false;
         self.players.clear();
         self.current_caster = None;
+        self.recent_damage_sources.clear();
         self.ignored_lines = 0;
     }
 
@@ -324,6 +340,7 @@ impl CombatMeter {
         if self.status == EncounterStatus::Ended {
             self.players.clear();
             self.current_caster = None;
+            self.recent_damage_sources.clear();
             self.ignored_lines = 0;
         }
         if self.status == EncounterStatus::Waiting || self.status == EncounterStatus::Ended {

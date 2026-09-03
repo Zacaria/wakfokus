@@ -5,6 +5,12 @@ import type {
   KikimeterPlayer,
 } from "$lib/types";
 
+export type KikimeterHistoryMetric =
+  | "damage_dealt"
+  | "damage_received"
+  | "healing"
+  | "shields";
+
 const BREED_SLUGS: Record<number, string> = {
   1: "feca",
   2: "osamodas",
@@ -75,6 +81,65 @@ export const KIKIMETER_HISTORY_METRICS: Array<{
   { id: "fights", label: "Combats complets", uiIcon: "swords" },
   { id: "suffered_kos", label: "KO subis", uiIcon: "skull" },
 ];
+
+export const KIKIMETER_COMPARISON_METRICS: Array<{
+  id: KikimeterHistoryMetric;
+  label: string;
+  icon: string;
+  color: string;
+}> = [
+  { id: "damage_dealt", label: "Dégâts infligés", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png", color: "#e69f00" },
+  { id: "damage_received", label: "Dégâts reçus", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png", color: "#cc79a7" },
+  { id: "healing", label: "Soins", icon: "/assets/kikimeter/metrics/HP.png", color: "#56b4e9" },
+  { id: "shields", label: "Armure donnée", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png", color: "#009e73" },
+];
+
+export function toggleHistoryMetric(
+  selected: KikimeterHistoryMetric[],
+  metric: KikimeterHistoryMetric,
+): KikimeterHistoryMetric[] {
+  if (selected.includes(metric) && selected.length === 1) return selected;
+  const next = selected.includes(metric)
+    ? selected.filter((candidate) => candidate !== metric)
+    : [...selected, metric];
+  return KIKIMETER_COMPARISON_METRICS
+    .map((candidate) => candidate.id)
+    .filter((candidate) => next.includes(candidate));
+}
+
+export function historyMetricValue(
+  character: KikimeterCharacterHistory,
+  metric: KikimeterHistoryMetric,
+  perFight: boolean,
+): number {
+  const value = character[metric];
+  if (!perFight) return value;
+  return character.fights > 0 ? value / character.fights : 0;
+}
+
+export function rankHistoryCharacters(
+  characters: KikimeterCharacterHistory[],
+  metric: KikimeterHistoryMetric,
+  perFight: boolean,
+): KikimeterCharacterHistory[] {
+  return [...characters].sort((left, right) => {
+    const difference =
+      historyMetricValue(right, metric, perFight) -
+      historyMetricValue(left, metric, perFight);
+    return difference || left.name.localeCompare(right.name);
+  });
+}
+
+export function toggleHistorySelection(
+  selected: string[],
+  name: string,
+  maximum = 6,
+): string[] {
+  if (selected.includes(name)) {
+    return selected.filter((candidate) => candidate !== name);
+  }
+  return selected.length < maximum ? [...selected, name] : selected;
+}
 
 export function metricValue(player: KikimeterPlayer, metric: KikimeterMetric): number {
   switch (metric) {

@@ -37,6 +37,8 @@ pub struct CharacterHistory {
     #[serde(default)]
     pub fights: u64,
     #[serde(default)]
+    pub eliminations: u64,
+    #[serde(default)]
     pub suffered_kos: u64,
 }
 
@@ -175,6 +177,7 @@ impl CharacterHistoryStore {
             character.healing = character.healing.saturating_add(player.healing);
             character.shields = character.shields.saturating_add(player.shields);
             character.fights = character.fights.saturating_add(1);
+            character.eliminations = character.eliminations.saturating_add(player.eliminations);
             character.suffered_kos = character.suffered_kos.saturating_add(player.suffered_kos);
         }
         self.persist(&next)?;
@@ -197,6 +200,7 @@ impl CharacterHistoryStore {
             character.healing = 0;
             character.shields = 0;
             character.fights = 0;
+            character.eliminations = 0;
             character.suffered_kos = 0;
         })
     }

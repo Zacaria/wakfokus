@@ -110,6 +110,12 @@ impl Default for PermissionState {
 
 pub trait Platform: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Returns a human-readable identity for the foreground application or window.
+    ///
+    /// macOS exposes the active application name while Windows exposes the
+    /// foreground top-level window title. Callers must therefore treat this as
+    /// an identity hint rather than a stable executable identifier.
+    fn foreground_identity(&self) -> anyhow::Result<Option<String>>;
     fn enumerate_windows(&self) -> anyhow::Result<Vec<WindowInfo>>;
     fn capture_region(
         &self,

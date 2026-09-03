@@ -31,7 +31,7 @@ The Focus window MUST prioritize detected clients, current-turn ownership, autom
 - **THEN** it shows a concise failure state with retry/permission guidance and keeps detailed native diagnostics in Advanced/Diagnostics.
 
 ### Requirement: Compact Kikimeter module
-The Kikimeter window MUST present the current encounter and one selected metric without requiring the settings shell, while configuration and lifetime history live in a dedicated WakFocus tab.
+The Kikimeter window MUST present the current encounter and one selected metric without requiring the settings shell, while configuration and lifetime history live in dedicated WakFocus tabs.
 
 #### Scenario: Active encounter
 - **GIVEN** an encounter has player metrics
@@ -95,29 +95,56 @@ Calibration geometry, OCR thresholds, capture previews, profiles, raw logs, and 
 - **THEN** the existing calibration/profile/log capabilities remain available with clear module grouping.
 
 ### Requirement: Dedicated Kikimeter configuration tab
-The WakFocus settings window MUST provide one Kikimeter tab for overlay controls, current-fight controls, local log health, and durable character records.
+The WakFocus settings window MUST provide one Kikimeter tab for overlay controls, current-fight controls, and local log health.
 
 #### Scenario: Configure Kikimeter outside the overlay
 - **GIVEN** the user opens the Kikimeter tab
 - **WHEN** the module is available
 - **THEN** visibility, log path, opacity, scale, click-through, always-on-top, selected metric, pause, and current-fight reset controls are available without expanding the play overlay.
 
-#### Scenario: Review known characters
-- **GIVEN** direct players have been detected
-- **WHEN** the user views the Kikimeter tab
-- **THEN** every known character is listed with class selection, cumulative metrics, completed fights, suffered KOs, Reset, and Delete even when more than six records exist
-- **AND** metric and history actions use icon-forward controls with accessible names and tooltips instead of repeating visible text labels.
-
-#### Scenario: Choose a character class visually
-- **GIVEN** a known character has a detected class or manual class override
-- **WHEN** the user activates its class portrait
-- **THEN** WakFocus opens a keyboard-operable pop-in containing all bundled class faces and an automatic-detection option
-- **AND** choosing a face updates the manual class override without requiring a text dropdown.
-
 #### Scenario: Default overlay visibility
 - **GIVEN** a fresh configuration or the recognizable legacy default visibility pair
 - **WHEN** WakFocus applies defaults or its one-time migration
 - **THEN** Kikimeter is visible by default and the legacy Focus/debug overlay is hidden, while explicit prior non-default visibility choices remain unchanged.
+
+#### Scenario: Automatically hide outside Wakfu
+- **GIVEN** the user has configured the Kikimeter overlay as visible
+- **WHEN** no Wakfu application is foreground
+- **THEN** the Kikimeter overlay and its move handle are hidden without changing the persisted visibility preference
+- **AND** they return automatically when Wakfu becomes foreground again.
+
+### Requirement: Scalable character statistics workspace
+The WakFocus settings window MUST provide a dedicated Statistics tab that remains usable with many known characters and compares only complete locally archived combat data.
+
+#### Scenario: Explore a large character roster
+- **GIVEN** direct players have been detected across more records than fit in the visible roster
+- **WHEN** the user opens the Statistics tab
+- **THEN** every known character remains reachable through a searchable scrolling roster
+- **AND** each character exposes class selection, icon-labelled completed-fight, elimination, and suffered-KO counts, plus Reset and Delete through keyboard-operable labelled controls.
+
+#### Scenario: Inspect non-scaled character counts
+- **GIVEN** a character has completed-fight, attributed-elimination, or suffered-KO history
+- **WHEN** the character appears in the roster or comparison canvas
+- **THEN** those counts are shown beside distinct compact icons rather than encoded as metric gauges
+- **AND** accessible names and tooltips identify every icon without relying on artwork alone.
+
+#### Scenario: Compare selected characters
+- **GIVEN** the Statistics tab contains known characters
+- **WHEN** the user selects up to six characters and independently enables one or more supported combat metrics
+- **THEN** WakFocus shows every enabled metric simultaneously as grouped horizontal bars for each character, using one shared zero-based scale and exact values
+- **AND** metric controls expose visible active/inactive states while preventing the last active metric from being hidden
+- **AND** the user can switch between cumulative totals and values divided by each character's complete-fight count.
+
+#### Scenario: Choose a character class visually
+- **GIVEN** a known character has a detected class or manual class override
+- **WHEN** the user activates its class control from the Statistics roster
+- **THEN** WakFocus opens a keyboard-operable pop-in containing all bundled class faces and an automatic-detection option
+- **AND** choosing a face updates the manual class override without requiring a text dropdown.
+
+#### Scenario: Statistics need more room
+- **GIVEN** the user compares characters or resizes the settings window
+- **WHEN** the main WakFocus window renders
+- **THEN** it opens at a graph-readable desktop size, remains resizable, and keeps the roster and comparison canvas independently scrollable at its supported minimum size.
 
 ### Requirement: First-run setup
 The shell MUST guide users through required Focus permissions and Kikimeter log configuration without implying that both modules must be enabled.

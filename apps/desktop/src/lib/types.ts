@@ -95,6 +95,7 @@ export interface KikimeterPlayer {
   damage_received: number;
   healing: number;
   shields: number;
+  eliminations: number;
   suffered_kos: number;
 }
 
@@ -126,6 +127,7 @@ export interface KikimeterCharacterHistory {
   healing: number;
   shields: number;
   fights: number;
+  eliminations: number;
   suffered_kos: number;
 }
 

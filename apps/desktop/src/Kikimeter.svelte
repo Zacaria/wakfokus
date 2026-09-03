@@ -48,9 +48,9 @@
       partial: false,
       ignored_lines: 0,
       players: [
-        { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 48210, damage_received: 9640, healing: 1280, shields: 6200, suffered_kos: 0 },
-        { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 36140, damage_received: 12880, healing: 8420, shields: 2400, suffered_kos: 0 },
-        { name: "Rook", breed: 1, player_id: 103, damage_dealt: 21980, damage_received: 15110, healing: 520, shields: 9800, suffered_kos: 0 },
+        { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 48210, damage_received: 9640, healing: 1280, shields: 6200, eliminations: 4, suffered_kos: 0 },
+        { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 36140, damage_received: 12880, healing: 8420, shields: 2400, eliminations: 2, suffered_kos: 0 },
+        { name: "Rook", breed: 1, player_id: 103, damage_dealt: 21980, damage_received: 15110, healing: 520, shields: 9800, eliminations: 1, suffered_kos: 0 },
       ],
     },
     active_character: "Fae-Lin",
