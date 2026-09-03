@@ -599,11 +599,19 @@
       class="mb-4 flex items-center justify-between"
       data-tauri-drag-region
     >
-      <div>
-        <p class="text-xl font-semibold">WakFocus</p>
-        <p class="text-xs text-muted-foreground">
-          Surveillez vos combats sur Windows et macOS
-        </p>
+      <div class="flex items-center gap-3">
+        <img
+          class="h-12 w-12 shrink-0 object-contain drop-shadow-[0_5px_14px_rgba(36,190,208,0.2)]"
+          src="/assets/brand/wakfocus-mark.png"
+          alt=""
+          aria-hidden="true"
+        />
+        <div>
+          <p class="text-xl font-semibold">WakFocus</p>
+          <p class="text-xs text-muted-foreground">
+            Surveillez vos combats sur Windows et macOS
+          </p>
+        </div>
       </div>
       <div class="flex gap-2" data-tauri-drag-region={false}>
         <Button variant="ghost" size="sm" on:click={() => appWindow.minimize()}
