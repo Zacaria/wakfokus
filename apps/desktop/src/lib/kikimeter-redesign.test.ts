@@ -4,6 +4,9 @@ import test from "node:test";
 
 const appSource = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
 const overlaySource = readFileSync(new URL("../Kikimeter.svelte", import.meta.url), "utf8");
+const kikimeterSource = readFileSync(new URL("./kikimeter.ts", import.meta.url), "utf8");
+const switchSource = readFileSync(new URL("./components/ui/switch/Switch.svelte", import.meta.url), "utf8");
+const checkboxSource = readFileSync(new URL("./components/ui/checkbox/Checkbox.svelte", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const nativeSource = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
 
@@ -12,8 +15,8 @@ test("Kikimeter configuration lives in a dedicated WakFocus tab", () => {
   assert.match(appSource, /setKikimeterCharacterClass/);
   assert.match(appSource, /resetKikimeterCharacter/);
   assert.match(appSource, /deleteKikimeterCharacter/);
-  assert.match(appSource, /Combats/);
-  assert.match(appSource, /KO/);
+  assert.match(kikimeterSource, /Combats/);
+  assert.match(kikimeterSource, /KO/);
 });
 
 test("compact Kikimeter has next-focus and active-player affordances without an options menu", () => {
@@ -40,6 +43,42 @@ test("destructive character-history deletion requires named confirmation", () =>
     appSource,
     /handleDeleteKikimeterCharacter\(name: string\)[\s\S]*confirm\(`Supprimer "\$\{name\}" et tout son historique \?`\)/,
   );
+});
+
+test("character classes are selected from an accessible face grid instead of a dropdown", () => {
+  assert.doesNotMatch(appSource, /kikimeterClassOptions/);
+  assert.match(appSource, /role="dialog"/);
+  assert.match(appSource, /aria-modal="true"/);
+  assert.match(appSource, /KIKIMETER_CLASSES as characterClass/);
+  assert.match(appSource, /aria-label=\{`Choisir la classe \$\{characterClass\.label\}`\}/);
+  assert.match(appSource, /aria-pressed=\{characterClass\.id === selectedClassBreed\}/);
+  assert.match(appSource, /on:keydown=\{handleClassPickerKeydown\}/);
+});
+
+test("the selected Kikimeter metric uses the Stratfu icon rail instead of a dropdown", () => {
+  assert.doesNotMatch(appSource, /kikimeterMetricOptions/);
+  assert.match(appSource, /KIKIMETER_METRICS as metric/);
+  assert.match(appSource, /aria-label=\{`Afficher : \$\{metric\.label\}`\}/);
+  assert.match(appSource, /aria-pressed=\{\$kikimeter\.config\.selected_metric === metric\.id\}/);
+  assert.match(appSource, /setKikimeterMetric\(metric\.id\)/);
+  assert.match(appSource, /src=\{metric\.icon\}/);
+});
+
+test("Kikimeter history and actions use labelled icon controls", () => {
+  assert.match(appSource, /KIKIMETER_HISTORY_METRICS as metric/);
+  assert.match(appSource, /aria-label={`Réinitialiser les statistiques de \$\{character\.name\}`}/);
+  assert.match(appSource, /aria-label={`Supprimer \$\{character\.name\}`}/);
+  assert.match(appSource, /aria-label="Choisir le journal Wakfu"/);
+  assert.match(appSource, /aria-label="Détecter automatiquement le journal Wakfu"/);
+  assert.match(appSource, /aria-label="Réinitialiser le combat en cours"/);
+  assert.match(appSource, /<UiIcon name="trash"/);
+  assert.match(appSource, /ariaLabel="Afficher ou masquer le Kikimeter"/);
+  assert.match(appSource, /ariaLabel="Garder le Kikimeter au premier plan"/);
+  assert.match(appSource, /ariaLabel="Autoriser le clic au travers"/);
+  assert.match(switchSource, /aria-label=\{ariaLabel\}/);
+  assert.match(checkboxSource, /aria-label=\{ariaLabel\}/);
+  assert.doesNotMatch(appSource, />\s*Reset\s*</);
+  assert.doesNotMatch(appSource, />\s*Supprimer\s*</);
 });
 
 test("next-client switching does not return focus to a WakFocus window", () => {

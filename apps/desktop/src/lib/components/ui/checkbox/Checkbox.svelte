@@ -5,6 +5,7 @@
   export let checked = false;
   export let disabled = false;
   export let className = '';
+  export let ariaLabel: string | undefined = undefined;
   const dispatch = createEventDispatcher<{ change: boolean }>();
 
   function onToggle() {
@@ -18,6 +19,7 @@
   type="button"
   role="checkbox"
   aria-checked={checked}
+  aria-label={ariaLabel}
   class={cn(
     'flex h-5 w-5 items-center justify-center rounded-sm border border-input bg-background text-sm transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
     checked ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',

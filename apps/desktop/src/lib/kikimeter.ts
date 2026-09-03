@@ -1,4 +1,9 @@
-import type { KikimeterConfig, KikimeterMetric, KikimeterPlayer } from "$lib/types";
+import type {
+  KikimeterCharacterHistory,
+  KikimeterConfig,
+  KikimeterMetric,
+  KikimeterPlayer,
+} from "$lib/types";
 
 const BREED_SLUGS: Record<number, string> = {
   1: "feca",
@@ -52,6 +57,23 @@ export const KIKIMETER_METRICS: Array<{
   { id: "received", label: "Damage received", color: "#e34b3d", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
   { id: "healing", label: "Healing", color: "#45afc1", icon: "/assets/kikimeter/metrics/HP.png" },
   { id: "shields", label: "Shields", color: "#43b36b", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
+];
+
+export const KIKIMETER_HISTORY_METRICS: Array<{
+  id: keyof Pick<
+    KikimeterCharacterHistory,
+    "damage_dealt" | "damage_received" | "healing" | "shields" | "fights" | "suffered_kos"
+  >;
+  label: string;
+  icon?: string;
+  uiIcon?: "swords" | "skull";
+}> = [
+  { id: "damage_dealt", label: "Dégâts infligés", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
+  { id: "damage_received", label: "Dégâts reçus", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
+  { id: "healing", label: "Soins", icon: "/assets/kikimeter/metrics/HP.png" },
+  { id: "shields", label: "Armure donnée", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
+  { id: "fights", label: "Combats complets", uiIcon: "swords" },
+  { id: "suffered_kos", label: "KO subis", uiIcon: "skull" },
 ];
 
 export function metricValue(player: KikimeterPlayer, metric: KikimeterMetric): number {

@@ -105,7 +105,14 @@ The WakFocus settings window MUST provide one Kikimeter tab for overlay controls
 #### Scenario: Review known characters
 - **GIVEN** direct players have been detected
 - **WHEN** the user views the Kikimeter tab
-- **THEN** every known character is listed with class selection, cumulative metrics, completed fights, suffered KOs, Reset, and Delete even when more than six records exist.
+- **THEN** every known character is listed with class selection, cumulative metrics, completed fights, suffered KOs, Reset, and Delete even when more than six records exist
+- **AND** metric and history actions use icon-forward controls with accessible names and tooltips instead of repeating visible text labels.
+
+#### Scenario: Choose a character class visually
+- **GIVEN** a known character has a detected class or manual class override
+- **WHEN** the user activates its class portrait
+- **THEN** WakFocus opens a keyboard-operable pop-in containing all bundled class faces and an automatic-detection option
+- **AND** choosing a face updates the manual class override without requiring a text dropdown.
 
 #### Scenario: Default overlay visibility
 - **GIVEN** a fresh configuration or the recognizable legacy default visibility pair

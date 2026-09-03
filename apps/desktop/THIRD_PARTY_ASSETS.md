@@ -3,7 +3,7 @@
 The class portraits and four metric icons under `public/assets/kikimeter/` were retrieved from [Stratfu](https://stratfu.fr/) for the approved local runtime integration.
 
 - Class portraits: `https://stratfu.fr/classes/navbar_classe/{class}.png`
-- Metric icons: copied from the approved OpenDesign checkpoint, originally selected from Stratfu's builder characteristic assets.
+- Metric icons: `https://stratfu.fr/builder/characteristics/{DMG_IN_PERCENT,BERSE...[truncated]
 - Retrieved: 2026-09-02
 - License/provenance status: not established in this repository.
 
