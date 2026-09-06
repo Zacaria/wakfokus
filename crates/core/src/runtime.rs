@@ -105,6 +105,7 @@ impl FocusRuntime {
                 runtime.block_on(async move {
                     let mut state = TurnStateMap::default();
                     let mut permission_state = PermissionState::Unknown;
+                    let mut last_foreground_turn = None;
                     let mut shutdown_rx = shutdown_rx;
                     let ocr_runtime = load_ocr_runtime();
 
@@ -122,6 +123,7 @@ impl FocusRuntime {
                                     &thread_shared,
                                     &mut state,
                                     &mut permission_state,
+                                    &mut last_foreground_turn,
                                     &config_clone,
                                     ocr_runtime.as_ref(),
                                 ) {
@@ -269,6 +271,7 @@ fn run_cycle(
     shared: &RuntimeSharedState,
     state: &mut TurnStateMap,
     permission_state: &mut PermissionState,
+    last_foreground_turn: &mut Option<(WindowHandle, String)>,
     config: &ConfigStore,
     ocr_runtime: Option<&OcrRuntime>,
 ) -> Result<()> {
@@ -292,6 +295,7 @@ fn run_cycle(
         guard.windows.clear();
     }
 
+    let mut foreground_identity = None;
     match platform.foreground_identity() {
         Ok(identity) => {
             let previous = shared.wakfu_foreground.load(Ordering::Acquire);
@@ -313,6 +317,7 @@ fn run_cycle(
             if !is_foreground {
                 return Ok(());
             }
+            foreground_identity = identity;
         }
         Err(error) => {
             tracing::warn!(%error, "unable to query foreground application; preserving prior detection state");
@@ -335,6 +340,10 @@ fn run_cycle(
     let config_snapshot = config.snapshot();
     let mut active_handles = HashSet::new();
     let mut ocr_available = true;
+    for info in &wakfu_windows {
+        let entry = state.upsert(info);
+        observe_window_character_name(entry, info.character_name());
+    }
     let stable_character_names: HashMap<_, _> = wakfu_windows
         .iter()
         .filter_map(|window| {
@@ -343,6 +352,7 @@ fn run_cycle(
                 .map(|entry| (window.handle, entry.character_name.clone()))
         })
         .collect();
+    let had_active_fight = state.any_in_fight();
     let now = Instant::now();
     for info in wakfu_windows.iter() {
         active_handles.insert(info.handle);
@@ -366,9 +376,44 @@ fn run_cycle(
 
     state.mark_missing(&active_handles);
     state.propagate_fight_detection();
+    if state.any_in_fight() {
+        if let Some((window, character_name)) =
+            resolve_foreground_turn_target(foreground_identity.as_deref(), &wakfu_windows, state)
+        {
+            let turn_key = (window.handle, canonicalize_character_name(&character_name));
+            if last_foreground_turn.as_ref() != Some(&turn_key) {
+                let event = TurnEvent::ActiveCharacterObserved {
+                    window,
+                    character_name,
+                    timestamp: chrono::Utc::now(),
+                };
+                telemetry::log_event(&event);
+                let _ = events.send(event);
+                *last_foreground_turn = Some(turn_key);
+            }
+        }
+    } else {
+        clear_active_character_observation(events, last_foreground_turn, had_active_fight);
+    }
     update_snapshot(&shared.snapshot, state, wakfu_windows, *permission_state);
 
     Ok(())
+}
+
+fn clear_active_character_observation(
+    events: &broadcast::Sender<TurnEvent>,
+    last_foreground_turn: &mut Option<(WindowHandle, String)>,
+    fight_ended: bool,
+) {
+    if last_foreground_turn.take().is_none() && !fight_ended {
+        return;
+    }
+
+    let event = TurnEvent::ActiveCharacterCleared {
+        timestamp: chrono::Utc::now(),
+    };
+    telemetry::log_event(&event);
+    let _ = events.send(event);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,6 +443,29 @@ fn classify_foreground_identity(identity: Option<&str>) -> ForegroundIdentity {
 
 fn is_wakfu_foreground_name(identity: Option<&str>) -> bool {
     classify_foreground_identity(identity) == ForegroundIdentity::Wakfu
+}
+
+fn resolve_foreground_turn_target(
+    identity: Option<&str>,
+    windows: &[WindowInfo],
+    state: &TurnStateMap,
+) -> Option<(WindowInfo, String)> {
+    if !state.any_in_fight() {
+        return None;
+    }
+    let identity = identity?.trim();
+    if classify_foreground_identity(Some(identity)) != ForegroundIdentity::Wakfu {
+        return None;
+    }
+
+    let window = windows.iter().find(|window| {
+        window.title == identity || character_names_match(identity, &window.character_name())
+    })?;
+    let character_name = state
+        .get(&window.handle)
+        .map(|entry| entry.character_name.clone())
+        .unwrap_or_else(|| window.character_name());
+    Some((window.clone(), character_name))
 }
 
 fn is_confirmed_fight(
@@ -448,6 +516,44 @@ fn canonicalize_character_name(value: &str) -> String {
         .collect()
 }
 
+fn observe_window_character_name(entry: &mut WindowTurnState, observed_name: String) {
+    let preserve_owner = entry.detection.in_fight && is_owner_bound_phorreur_name(&observed_name);
+    entry.observe_character_name(observed_name, preserve_owner);
+}
+
+fn is_owner_bound_phorreur_name(value: &str) -> bool {
+    let words: Vec<String> = value
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(canonicalize_character_name)
+        .collect();
+
+    words.len() <= 3 && words.iter().any(|word| word == "phorreur")
+}
+
+fn resolve_ocr_turn_target(
+    ocr_name: &str,
+    current_window: &WindowInfo,
+    windows: &[WindowInfo],
+    stable_character_names: &HashMap<WindowHandle, String>,
+) -> Option<(WindowInfo, String)> {
+    for candidate in windows {
+        if candidate.handle == current_window.handle {
+            continue;
+        }
+        if character_names_match(ocr_name, &candidate.character_name()) {
+            let character_name = stable_character_names
+                .get(&candidate.handle)
+                .cloned()
+                .unwrap_or_else(|| candidate.character_name());
+            return Some((candidate.clone(), character_name));
+        }
+    }
+
+    (canonicalize_character_name(ocr_name).len() >= 4)
+        .then(|| (current_window.clone(), ocr_name.to_string()))
+}
+
 fn process_window(
     platform: &(dyn Platform + 'static),
     events: &broadcast::Sender<TurnEvent>,
@@ -495,7 +601,6 @@ fn process_window(
 
     let fight_candidate = boutique_ok && pa_pm_ok && !boutique_match && pa_pm_match;
     if !fight_candidate {
-        entry.observe_character_name(info.character_name(), entry.detection.in_fight);
         detection.overlay_show_pass_preview = config.overlay.show_pass_preview;
         detection.overlay_show_pass_similarity = config.overlay.show_pass_similarity;
         detection.overlay_show_check_flash = config.overlay.show_check_flash;
@@ -643,32 +748,21 @@ fn process_window(
                                                 entry.last_name_confidence = None;
 
                                                 if !normalized.is_empty() {
-                                                    // Try to match another window title/character
-                                                    // using the debounced value.
-                                                    for candidate in windows {
-                                                        if candidate.handle == info.handle {
-                                                            continue;
-                                                        }
-                                                        if character_names_match(
+                                                    if let Some((window, character_name)) =
+                                                        resolve_ocr_turn_target(
                                                             &normalized,
-                                                            &candidate.character_name(),
-                                                        ) {
-                                                            let character_name =
-                                                                stable_character_names
-                                                                    .get(&candidate.handle)
-                                                                    .cloned()
-                                                                    .unwrap_or_else(|| {
-                                                                        candidate.character_name()
-                                                                    });
-                                                            let event = TurnEvent::PlayerTurn {
-                                                                window: candidate.clone(),
-                                                                character_name,
-                                                                timestamp: entry.last_update,
-                                                            };
-                                                            telemetry::log_event(&event);
-                                                            let _ = events.send(event);
-                                                            break;
-                                                        }
+                                                            info,
+                                                            windows,
+                                                            stable_character_names,
+                                                        )
+                                                    {
+                                                        let event = TurnEvent::PlayerTurn {
+                                                            window,
+                                                            character_name,
+                                                            timestamp: entry.last_update,
+                                                        };
+                                                        telemetry::log_event(&event);
+                                                        let _ = events.send(event);
                                                     }
                                                 }
                                             }
@@ -1037,6 +1131,191 @@ mod performance_tests {
         assert!(!character_names_match(
             "Bebe Phorreur",
             "Le-Caillot-De-Tooitsu"
+        ));
+    }
+
+    #[test]
+    fn phorreur_titles_keep_the_enutrof_owner_after_direct_client_switches() {
+        let mut state = WindowTurnState::new(&WindowInfo {
+            handle: WindowHandle(7),
+            title: "La-Paix-Selon-Tooitsu - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        });
+
+        state.detection.in_fight = true;
+        observe_window_character_name(&mut state, "Les-Bourses-De-Tooitsu".to_string());
+        assert_eq!(state.character_name, "Les-Bourses-De-Tooitsu");
+
+        for summon in ["Phorreur", "Phorreur Mature", "Bébé phorreur"] {
+            observe_window_character_name(&mut state, summon.to_string());
+            assert_eq!(state.character_name, "Les-Bourses-De-Tooitsu");
+        }
+    }
+
+    #[test]
+    fn previously_unknown_direct_character_title_replaces_the_owner_during_combat() {
+        let mut state = WindowTurnState::new(&WindowInfo {
+            handle: WindowHandle(7),
+            title: "Le-Caillot-De-Tooitsu - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        });
+        state.detection.in_fight = true;
+        observe_window_character_name(&mut state, "Brand-New-Character".to_string());
+
+        assert_eq!(state.character_name, "Brand-New-Character");
+    }
+
+    #[test]
+    fn unmatched_phorreur_ocr_still_reports_the_active_entity() {
+        let window = WindowInfo {
+            handle: WindowHandle(7),
+            title: "Phorreur - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        };
+
+        let (resolved_window, resolved_name) =
+            resolve_ocr_turn_target("Phorreur", &window, &[], &HashMap::new())
+                .expect("Phorreur should remain a supported OCR entity");
+
+        assert_eq!(resolved_window.handle, window.handle);
+        assert_eq!(resolved_name, "Phorreur");
+    }
+
+    #[test]
+    fn short_ocr_noise_is_ignored_instead_of_clearing_the_active_player() {
+        let window = WindowInfo {
+            handle: WindowHandle(7),
+            title: "La-Sentinelle-De-Tooitsu - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        };
+
+        assert!(resolve_ocr_turn_target("A", &window, &[], &HashMap::new()).is_none());
+    }
+
+    #[test]
+    fn foreground_phorreur_adulte_title_reports_the_active_entity_without_ocr() {
+        let window = WindowInfo {
+            handle: WindowHandle(7),
+            title: "Phorreur Adulte - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        };
+        let mut state = TurnStateMap::default();
+        state.upsert(&window).detection.in_fight = true;
+
+        let (resolved_window, resolved_name) = resolve_foreground_turn_target(
+            Some("Phorreur Adulte - WAKFU"),
+            &[window.clone()],
+            &state,
+        )
+        .expect("foreground Wakfu title should resolve without OCR during combat");
+
+        assert_eq!(resolved_window.handle, window.handle);
+        assert_eq!(resolved_name, "Phorreur Adulte");
+    }
+
+    #[test]
+    fn foreground_phorreur_title_reports_the_preserved_enutrof_owner() {
+        let window = WindowInfo {
+            handle: WindowHandle(7),
+            title: "Phorreur Adulte - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        };
+        let mut state = TurnStateMap::default();
+        let entry = state.upsert(&window);
+        entry.character_name = "Les-Bourses-De-Tooitsu".to_string();
+        entry.detection.in_fight = true;
+
+        let (_, resolved_name) =
+            resolve_foreground_turn_target(Some("Phorreur Adulte - WAKFU"), &[window], &state)
+                .expect("foreground summon should resolve to its preserved owner");
+
+        assert_eq!(resolved_name, "Les-Bourses-De-Tooitsu");
+    }
+
+    #[test]
+    fn foreground_identity_does_not_report_an_actor_outside_combat() {
+        let window = WindowInfo {
+            handle: WindowHandle(7),
+            title: "Les-Bourses-De-Tooitsu - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        };
+        let mut state = TurnStateMap::default();
+        state.upsert(&window);
+
+        assert!(resolve_foreground_turn_target(
+            Some("Les-Bourses-De-Tooitsu - WAKFU"),
+            &[window],
+            &state,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn clearing_active_observation_emits_once() {
+        let (events, mut receiver) = broadcast::channel(4);
+        let mut last_foreground_turn =
+            Some((WindowHandle(7), canonicalize_character_name("Nim-Aster")));
+
+        clear_active_character_observation(&events, &mut last_foreground_turn, false);
+
+        assert!(last_foreground_turn.is_none());
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TurnEvent::ActiveCharacterCleared { .. })
+        ));
+
+        clear_active_character_observation(&events, &mut last_foreground_turn, false);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn combat_end_clears_active_observation_without_a_foreground_dedupe_key() {
+        let (events, mut receiver) = broadcast::channel(4);
+        let mut last_foreground_turn = None;
+
+        clear_active_character_observation(&events, &mut last_foreground_turn, true);
+
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TurnEvent::ActiveCharacterCleared { .. })
         ));
     }
 }

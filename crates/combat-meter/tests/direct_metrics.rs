@@ -1,10 +1,12 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use tempfile::{NamedTempFile, TempDir};
 use wakfocus_combat_meter::{
-    candidate_log_paths, CombatMeter, EncounterStatus, LogTailer, MetricKind,
+    candidate_log_paths, freshest_related_log_file, is_related_log_path, CombatMeter,
+    EncounterStatus, LogTailer, MetricKind,
 };
 
 fn replay_fixture(name: &str) -> CombatMeter {
@@ -43,6 +45,23 @@ fn aggregates_direct_metrics_and_encounter_lifecycle() {
     assert_eq!(fae.damage_received, 120);
     assert_eq!(fae.healing, 35);
     assert_eq!(fae.shields, 40);
+}
+
+#[test]
+fn self_inflicted_damage_is_excluded_from_combat_totals() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 11 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Démence",
+        "[Information (combat)] Nim-Aster: -920 PV (Neutre) (Veines de Wakfu)",
+    ] {
+        meter.process_line(line);
+    }
+
+    let player = &meter.snapshot().players[0];
+    assert_eq!(player.damage_dealt, 0);
+    assert_eq!(player.damage_received, 0);
 }
 
 #[test]
@@ -326,6 +345,24 @@ fn attributes_an_elimination_to_the_known_source_of_the_finishing_damage() {
     }
 
     assert_eq!(meter.snapshot().players[0].eliminations, 1);
+}
+
+#[test]
+fn attributes_an_elimination_from_the_live_out_of_combat_marker() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Uppercut",
+        "[Information (combat)] Bouftou: -120 PV (Air)",
+        "[Information (combat)] Bouftou est hors-combat !",
+    ] {
+        meter.process_line(line);
+    }
+
+    let player = &meter.snapshot().players[0];
+    assert_eq!(player.eliminations, 1);
+    assert_eq!(player.suffered_kos, 0);
 }
 
 #[test]
@@ -683,6 +720,85 @@ fn tail_current_encounter_does_not_replay_a_completed_fight() {
 
     let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
     assert!(recovered.is_empty());
+}
+
+#[test]
+fn tail_current_encounter_recovers_a_partial_fight_without_a_creation_marker() {
+    let mut file = NamedTempFile::new().unwrap();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Old-Aster breed : 8 [100] isControlledByAI=false",
+        "[FIGHT] End fight with id 1",
+        "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Impact",
+        "[Information (combat)] Ennemi: -70 PV (Air)",
+    ] {
+        writeln!(file, "{line}").unwrap();
+    }
+    file.flush().unwrap();
+
+    let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    assert_eq!(
+        recovered,
+        vec![
+            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+            "[Information (combat)] Nim-Aster lance le sort Impact",
+            "[Information (combat)] Ennemi: -70 PV (Air)",
+        ]
+    );
+
+    let mut meter = CombatMeter::default();
+    for line in recovered {
+        meter.process_line(&line);
+    }
+    assert_eq!(meter.snapshot().status, EncounterStatus::Partial);
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 70);
+}
+
+#[test]
+fn leaving_the_world_discards_an_unfinished_partial_fight() {
+    let mut file = NamedTempFile::new().unwrap();
+    for line in [
+        "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Impact",
+        "[Information (combat)] Ennemi: -70 PV (Air)",
+        "INFO 14:53:52,888 [AWT-EventQueue-0] (chP:397) - on quitte le monde 527",
+    ] {
+        writeln!(file, "{line}").unwrap();
+    }
+    file.flush().unwrap();
+
+    let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    assert!(recovered.is_empty());
+
+    let mut meter = CombatMeter::default();
+    meter.process_line("[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false");
+    meter.process_line("[Information (combat)] Nim-Aster lance le sort Impact");
+    meter.process_line("[Information (combat)] Ennemi: -70 PV (Air)");
+    meter.process_line("INFO 14:53:52,888 [AWT-EventQueue-0] (chP:397) - on quitte le monde 527");
+    assert_eq!(meter.snapshot().status, EncounterStatus::Ended);
+    assert!(meter.take_completed_encounter().is_none());
+}
+
+#[test]
+fn numbered_wakfu_logs_are_related_and_the_freshest_is_selected() {
+    let directory = TempDir::new().unwrap();
+    let primary = directory.path().join("wakfu.log");
+    let numbered = directory.path().join("wakfu.log.1");
+    let unrelated = directory.path().join("wakfu_chat.log");
+    fs::write(&primary, "old\n").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&numbered, "current\n").unwrap();
+    fs::write(&unrelated, "chat\n").unwrap();
+
+    assert!(is_related_log_path(&primary, &numbered));
+    assert!(is_related_log_path(&numbered, &primary));
+    assert!(!is_related_log_path(&primary, &unrelated));
+    assert!(!is_related_log_path(
+        &directory.path().join("wakfu.log."),
+        &primary,
+    ));
+    assert_eq!(freshest_related_log_file(&primary), Some(numbered));
 }
 
 #[test]

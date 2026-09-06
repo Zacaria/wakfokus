@@ -55,8 +55,13 @@
 - [x] 4.20 Move durable character records, class controls, and history actions from Kikimeter configuration into a searchable Statistics tab.
 - [x] 4.21 Add bounded six-character grouped metric comparisons with independently toggleable data series, cumulative values, and derived per-complete-fight values.
 - [x] 4.22 Open the main settings window at a graph-readable resizable size and visually validate its normal and minimum-size layouts in the installed application.
-- [x] 4.23 Conservatively attribute explicit target KOs to matching recent direct-player damage, persist elimination totals, and cover ambiguous and multi-target cases.
+- [x] 4.23 Conservatively attribute explicit target KO and out-of-combat markers to matching recent direct-player damage, persist elimination totals, and cover ambiguous and multi-target cases.
 - [x] 4.24 Generate and integrate a coherent original icon set for fights, eliminations, suffered KOs, and reset; verify icon-only count metadata at normal and minimum window sizes.
+- [x] 4.25 Exclude conservatively identified self-inflicted damage from both dealt and received totals.
+- [x] 4.26 Keep direct-player identity current when Wakfu reuses a client window, while preserving the Enutrof owner through every short Phorreur title variant; verify the owner row stays highlighted live.
+- [x] 4.27 Replace the single-metric overlay with the approved compact two-by-two ratio grid, showing all four exact values with their established icons and colors, scaling each metric to its own encounter leader, and retaining move and next-client controls.
+- [x] 4.28 Detect numbered sibling Wakfu logs from concurrent clients, switch only while waiting or after an encounter ends, and recover a partial fight when the selected client missed its creation marker.
+- [x] 4.29 Keep the completed encounter visible through idle time and idle source rotation, replacing it only when the next encounter starts or the user explicitly resets it.
 
 ## 5. Full Kikimeter parity release gate
 - [ ] 5.1 Inventory every observable Amaliassistant Kikimeter behavior into a parity matrix, including metrics, encounter lifecycle, summon patterns, player ordering, XP/progress, loot tracking, class/breed metadata, display normalization, and supported configuration.

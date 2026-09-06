@@ -6,6 +6,7 @@ import {
   classAsset,
   keyboardNudge,
   metricValue,
+  maximumMetricValues,
   normalizeKikimeterConfig,
   percentOfMax,
   rankPlayers,
@@ -19,8 +20,31 @@ const players = [
 test("ranks and measures players by the selected metric", () => {
   assert.deepEqual(rankPlayers(players, "received").map((player) => player.name), ["Fae", "Nim"]);
   assert.equal(metricValue(players[1], "healing"), 35);
-  assert.equal(percentOfMax(70, 120), 58);
+  assert.equal(percentOfMax(70, 120), (70 / 120) * 100);
+  assert.equal(percentOfMax(1, 1_000), 0.1);
   assert.equal(percentOfMax(0, 0), 0);
+});
+
+test("scales each live metric against its own encounter maximum", () => {
+  assert.deepEqual(maximumMetricValues(players), {
+    dealt: 120,
+    received: 120,
+    healing: 35,
+    shields: 40,
+  });
+  assert.deepEqual(
+    maximumMetricValues([
+      ...players,
+      { name: "Rook", breed: 1, player_id: 3, damage_dealt: 20, damage_received: 40, healing: 5, shields: 300 },
+    ]),
+    { dealt: 120, received: 120, healing: 35, shields: 300 },
+  );
+  assert.deepEqual(maximumMetricValues([]), {
+    dealt: 0,
+    received: 0,
+    healing: 0,
+    shields: 0,
+  });
 });
 
 test("maps known breeds and falls back safely", () => {

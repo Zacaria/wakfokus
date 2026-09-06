@@ -43,6 +43,15 @@ fn summarize(event: &TurnEvent) -> (&'static str, String) {
             "player_turn",
             format!("{} ({})", character_name, window.title),
         ),
+        TurnEvent::ActiveCharacterObserved {
+            window,
+            character_name,
+            ..
+        } => (
+            "active_character_observed",
+            format!("{} ({})", character_name, window.title),
+        ),
+        TurnEvent::ActiveCharacterCleared { .. } => ("active_character_cleared", String::new()),
         TurnEvent::EndTurn {
             window,
             character_name,
@@ -71,5 +80,22 @@ pub fn read_recent(limit: usize) -> Vec<String> {
         lines[lines.len() - limit..].to_vec()
     } else {
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_character_clear_has_an_explicit_telemetry_kind() {
+        let event = TurnEvent::ActiveCharacterCleared {
+            timestamp: Utc::now(),
+        };
+
+        assert_eq!(
+            summarize(&event),
+            ("active_character_cleared", String::new())
+        );
     }
 }

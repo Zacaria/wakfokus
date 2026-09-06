@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -12,8 +12,8 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::Utc;
 use notify::{
-    Config as NotifyConfig, Event as NotifyEvent, EventKind as NotifyEventKind, RecommendedWatcher,
-    RecursiveMode, Watcher,
+    Config as NotifyConfig, Event as NotifyEvent, EventKind as NotifyEventKind, RecursiveMode,
+    Watcher,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -22,8 +22,9 @@ use tokio::sync::broadcast;
 
 use wakfocus_audio::AudioEngine;
 use wakfocus_combat_meter::{
-    discover_log_file, CharacterHistorySnapshot, CharacterHistoryStore, CombatMeter,
-    EncounterSnapshot, LogTailer, MetricKind, PlayerStats,
+    discover_log_file, freshest_related_log_file, is_related_log_path, CharacterHistorySnapshot,
+    CharacterHistoryStore, CombatMeter, EncounterSnapshot, EncounterStatus, LogTailer, MetricKind,
+    PlayerStats,
 };
 use wakfocus_core::config::{
     ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, UserConfig,
@@ -46,6 +47,13 @@ use wakfocus_platform_mac::{ensure_accessibility_permission, ensure_screen_captu
 
 type SharedPlatform = Arc<dyn Platform + 'static>;
 
+#[cfg(target_os = "macos")]
+type KikimeterLogWatcher = notify::KqueueWatcher;
+#[cfg(not(target_os = "macos"))]
+type KikimeterParentWatcher = notify::RecommendedWatcher;
+#[cfg(not(target_os = "macos"))]
+type KikimeterLogWatcher = notify::RecommendedWatcher;
+
 struct AppState {
     config: Arc<ConfigStore>,
     runtime: Arc<FocusRuntimeHandle>,
@@ -54,7 +62,193 @@ struct AppState {
     aux_visible: Arc<AtomicBool>,
     last_focused: Arc<RwLock<Option<WindowHandle>>>,
     combat: Arc<RwLock<CombatRuntime>>,
-    combat_watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
+    combat_watcher: Arc<Mutex<Option<KikimeterWatcher>>>,
+}
+
+fn request_kikimeter_watch_refresh(refreshes: &SyncSender<()>) -> bool {
+    match refreshes.try_send(()) {
+        Ok(()) | Err(TrySendError::Full(())) => true,
+        Err(TrySendError::Disconnected(())) => false,
+    }
+}
+
+fn update_active_watched_log(
+    active_log_path: &RwLock<PathBuf>,
+    next_log_path: Option<PathBuf>,
+) -> bool {
+    let Some(next_log_path) = next_log_path else {
+        return false;
+    };
+    let mut active_log_path = active_log_path.write();
+    if *active_log_path == next_log_path {
+        return false;
+    }
+    *active_log_path = next_log_path;
+    true
+}
+
+#[cfg(target_os = "macos")]
+struct KikimeterParentWatcher {
+    stop: std::os::unix::net::UnixStream,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+#[cfg(target_os = "macos")]
+impl KikimeterParentWatcher {
+    fn start(parent: &Path, refreshes: SyncSender<()>) -> Result<Self, String> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::net::UnixStream;
+
+        let directory = std::fs::File::open(parent).map_err(|error| error.to_string())?;
+        let (stop_reader, stop_writer) = UnixStream::pair().map_err(|error| error.to_string())?;
+        let raw_kqueue = unsafe { libc::kqueue() };
+        if raw_kqueue < 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let kqueue = unsafe { OwnedFd::from_raw_fd(raw_kqueue) };
+
+        let changes = [
+            libc::kevent {
+                ident: directory.as_raw_fd() as libc::uintptr_t,
+                filter: libc::EVFILT_VNODE,
+                flags: (libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR) as u16,
+                fflags: libc::NOTE_WRITE | libc::NOTE_RENAME | libc::NOTE_DELETE,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            },
+            libc::kevent {
+                ident: stop_reader.as_raw_fd() as libc::uintptr_t,
+                filter: libc::EVFILT_READ,
+                flags: (libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR) as u16,
+                fflags: 0,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            },
+        ];
+        let registered = unsafe {
+            libc::kevent(
+                kqueue.as_raw_fd(),
+                changes.as_ptr(),
+                changes.len() as libc::c_int,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        if registered < 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+
+        let thread = thread::Builder::new()
+            .name("wakfocus-kikimeter-parent-watch".to_string())
+            .spawn(move || {
+                let _directory = directory;
+                let stop_reader = stop_reader;
+                let kqueue = kqueue;
+                loop {
+                    let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+                    let count = unsafe {
+                        libc::kevent(
+                            kqueue.as_raw_fd(),
+                            std::ptr::null(),
+                            0,
+                            event.as_mut_ptr(),
+                            1,
+                            std::ptr::null(),
+                        )
+                    };
+                    if count < 0 {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    if count == 0 {
+                        continue;
+                    }
+                    let event = unsafe { event.assume_init() };
+                    if event.filter == libc::EVFILT_READ
+                        && event.ident == stop_reader.as_raw_fd() as libc::uintptr_t
+                    {
+                        break;
+                    }
+                    if !request_kikimeter_watch_refresh(&refreshes) {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+
+        Ok(Self {
+            stop: stop_writer,
+            thread: Some(thread),
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for KikimeterParentWatcher {
+    fn drop(&mut self) {
+        use std::io::Write;
+
+        let _ = self.stop.write_all(&[1]);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn start_parent_directory_watcher(
+    parent: &Path,
+    refreshes: SyncSender<()>,
+) -> Result<KikimeterParentWatcher, String> {
+    KikimeterParentWatcher::start(parent, refreshes)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start_parent_directory_watcher(
+    parent: &Path,
+    refreshes: SyncSender<()>,
+) -> Result<KikimeterParentWatcher, String> {
+    let mut watcher = Watcher::new(
+        move |event: notify::Result<NotifyEvent>| {
+            let changed_entries = event.as_ref().is_ok_and(|event| {
+                matches!(
+                    event.kind,
+                    NotifyEventKind::Create(_)
+                        | NotifyEventKind::Remove(_)
+                        | NotifyEventKind::Modify(notify::event::ModifyKind::Name(_))
+                )
+            });
+            if changed_entries {
+                request_kikimeter_watch_refresh(&refreshes);
+            }
+        },
+        NotifyConfig::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    watcher
+        .watch(parent, RecursiveMode::NonRecursive)
+        .map_err(|error| error.to_string())?;
+    Ok(watcher)
+}
+
+struct KikimeterWatcher {
+    refreshes: SyncSender<()>,
+    stop_requested: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for KikimeterWatcher {
+    fn drop(&mut self) {
+        self.stop_requested.store(true, Ordering::Release);
+        request_kikimeter_watch_refresh(&self.refreshes);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 struct CombatRuntime {
@@ -66,7 +260,14 @@ struct CombatRuntime {
     history_error: Option<String>,
     pending_history: VecDeque<EncounterSnapshot>,
     pending_detected_players: BTreeMap<String, PlayerStats>,
+    active_entity: Option<ActiveEntity>,
     active_character: Option<String>,
+}
+
+#[derive(Clone)]
+struct ActiveEntity {
+    window: WindowInfo,
+    character_name: String,
 }
 
 impl CombatRuntime {
@@ -87,6 +288,7 @@ impl CombatRuntime {
             history_error,
             pending_history: VecDeque::new(),
             pending_detected_players: BTreeMap::new(),
+            active_entity: None,
             active_character: None,
         }
     }
@@ -453,31 +655,26 @@ fn start_runtime_tasks(handle: AppHandle) {
                     let payload = serialize_turn_event(&event);
                     let _ = turn_handle.emit_to("main", "turn_event", &payload);
                     let _ = turn_handle.emit_to("notify", "turn_event", &payload);
-                    let current_active_character = turn_handle
-                        .state::<AppState>()
-                        .combat
-                        .read()
-                        .active_character
-                        .clone();
-                    let active_character = next_active_character(current_active_character, &event);
-                    turn_handle
-                        .state::<AppState>()
-                        .combat
-                        .write()
-                        .active_character = active_character.clone();
+                    let active_character = {
+                        let state = turn_handle.state::<AppState>();
+                        let mut combat = state.combat.write();
+                        update_active_identity_from_event(&mut combat, &event)
+                    };
                     let _ = turn_handle.emit_to(
                         "kikimeter",
                         "kikimeter_active_character",
                         &active_character,
                     );
-                    process_turn_event(
-                        &turn_handle,
-                        &config,
-                        &platform,
-                        &last_focused,
-                        &audio,
-                        &event,
-                    );
+                    if is_actionable_runtime_event(&event) {
+                        process_turn_event(
+                            &turn_handle,
+                            &config,
+                            &platform,
+                            &last_focused,
+                            &audio,
+                            &event,
+                        );
+                    }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -533,6 +730,7 @@ fn process_turn_event(
 ) {
     let snapshot = config.snapshot();
     match event {
+        TurnEvent::ActiveCharacterObserved { .. } | TurnEvent::ActiveCharacterCleared { .. } => {}
         TurnEvent::PlayerTurn {
             window,
             character_name,
@@ -624,18 +822,161 @@ fn process_turn_event(
     }
 }
 
-fn next_active_character(current: Option<String>, event: &TurnEvent) -> Option<String> {
+fn is_actionable_runtime_event(event: &TurnEvent) -> bool {
+    !matches!(
+        event,
+        TurnEvent::ActiveCharacterObserved { .. } | TurnEvent::ActiveCharacterCleared { .. }
+    )
+}
+
+fn next_active_character(
+    current: Option<String>,
+    event: &TurnEvent,
+    players: &[PlayerStats],
+) -> Option<String> {
     match event {
-        TurnEvent::PlayerTurn { character_name, .. } => Some(character_name.clone()),
-        TurnEvent::EndTurn { character_name, .. }
-            if current.as_deref() == Some(character_name.as_str()) =>
-        {
-            None
+        TurnEvent::PlayerTurn { .. } | TurnEvent::ActiveCharacterObserved { .. } => {
+            resolve_kikimeter_active_character(event, players)
         }
         TurnEvent::EndTurn { .. }
-        | TurnEvent::PermissionRequired(_)
-        | TurnEvent::PermissionRestored => current,
+        | TurnEvent::ActiveCharacterCleared { .. }
+        | TurnEvent::PermissionRequired(_) => None,
+        TurnEvent::PermissionRestored => current,
     }
+}
+
+fn resolve_kikimeter_active_character(
+    event: &TurnEvent,
+    players: &[PlayerStats],
+) -> Option<String> {
+    active_entity_from_event(event)
+        .as_ref()
+        .and_then(|entity| resolve_active_entity(entity, players))
+}
+
+fn active_entity_from_event(event: &TurnEvent) -> Option<ActiveEntity> {
+    let (window, character_name) = match event {
+        TurnEvent::PlayerTurn {
+            window,
+            character_name,
+            ..
+        }
+        | TurnEvent::ActiveCharacterObserved {
+            window,
+            character_name,
+            ..
+        } => (window, character_name),
+        TurnEvent::EndTurn { .. }
+        | TurnEvent::ActiveCharacterCleared { .. }
+        | TurnEvent::PermissionRequired(_)
+        | TurnEvent::PermissionRestored => return None,
+    };
+
+    Some(ActiveEntity {
+        window: window.clone(),
+        character_name: character_name.clone(),
+    })
+}
+
+fn resolve_active_entity(entity: &ActiveEntity, players: &[PlayerStats]) -> Option<String> {
+    let window_name = entity.window.character_name();
+    if let Some(player) = find_roster_player(players, &window_name) {
+        return Some(player.name.clone());
+    }
+    if let Some(player) = find_roster_player(players, &entity.character_name) {
+        return Some(player.name.clone());
+    }
+    let is_phorreur = is_phorreur_name(&window_name) || is_phorreur_name(&entity.character_name);
+    if is_phorreur {
+        let mut enutrofs = players.iter().filter(|player| player.breed == Some(3));
+        let owner = enutrofs.next();
+        if owner.is_some() && enutrofs.next().is_none() {
+            return owner.map(|player| player.name.clone());
+        }
+    }
+
+    (players.is_empty() && !is_phorreur).then(|| entity.character_name.clone())
+}
+
+fn refresh_active_character(runtime: &mut CombatRuntime) {
+    let players = runtime.meter.snapshot().players;
+    runtime.active_character = runtime
+        .active_entity
+        .as_ref()
+        .and_then(|entity| resolve_active_entity(entity, &players));
+}
+
+fn clear_active_identity(runtime: &mut CombatRuntime) {
+    runtime.active_entity = None;
+    runtime.active_character = None;
+}
+
+fn update_active_identity_from_event(
+    runtime: &mut CombatRuntime,
+    event: &TurnEvent,
+) -> Option<String> {
+    if let Some(active_entity) = active_entity_from_event(event) {
+        runtime.active_entity = Some(active_entity);
+    } else if matches!(
+        event,
+        TurnEvent::EndTurn { .. }
+            | TurnEvent::ActiveCharacterCleared { .. }
+            | TurnEvent::PermissionRequired(_)
+    ) {
+        clear_active_identity(runtime);
+    }
+
+    let players = runtime.meter.snapshot().players;
+    runtime.active_character =
+        next_active_character(runtime.active_character.clone(), event, &players);
+    runtime.active_character.clone()
+}
+
+fn sync_active_identity_with_meter(runtime: &mut CombatRuntime) {
+    match runtime.meter.snapshot().status {
+        EncounterStatus::Ended => clear_active_identity(runtime),
+        EncounterStatus::Waiting
+        | EncounterStatus::Active
+        | EncounterStatus::Partial
+        | EncounterStatus::Paused
+        | EncounterStatus::Error => refresh_active_character(runtime),
+    }
+}
+
+fn reset_kikimeter_encounter(runtime: &mut CombatRuntime) {
+    runtime.meter.reset();
+    clear_active_identity(runtime);
+}
+
+fn find_roster_player<'a>(players: &'a [PlayerStats], name: &str) -> Option<&'a PlayerStats> {
+    let canonical_name = canonicalize_kikimeter_name(name);
+    players
+        .iter()
+        .find(|player| canonicalize_kikimeter_name(&player.name) == canonical_name)
+}
+
+fn is_phorreur_name(name: &str) -> bool {
+    canonicalize_kikimeter_name(name).contains("phorreur")
+}
+
+fn canonicalize_kikimeter_name(value: &str) -> String {
+    value
+        .chars()
+        .filter_map(|character| {
+            let lower = character.to_lowercase().next()?;
+            let normalized = match lower {
+                'à' | 'â' | 'ä' => 'a',
+                'ç' => 'c',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'î' | 'ï' => 'i',
+                'ô' | 'ö' => 'o',
+                'ù' | 'û' | 'ü' => 'u',
+                'ÿ' => 'y',
+                other => other,
+            };
+            normalized.is_alphanumeric().then_some(normalized)
+        })
+        .collect()
 }
 
 fn serialize_turn_event(event: &TurnEvent) -> TurnEventPayload {
@@ -650,6 +991,26 @@ fn serialize_turn_event(event: &TurnEvent) -> TurnEventPayload {
             timestamp: timestamp.to_rfc3339(),
             window_handle: Some(window.handle.0),
             window_title: Some(window.title.clone()),
+            permission: None,
+        },
+        TurnEvent::ActiveCharacterObserved {
+            window,
+            character_name,
+            timestamp,
+        } => TurnEventPayload {
+            kind: "active_character_observed",
+            character_name: Some(character_name.clone()),
+            timestamp: timestamp.to_rfc3339(),
+            window_handle: Some(window.handle.0),
+            window_title: Some(window.title.clone()),
+            permission: None,
+        },
+        TurnEvent::ActiveCharacterCleared { timestamp } => TurnEventPayload {
+            kind: "active_character_cleared",
+            character_name: None,
+            timestamp: timestamp.to_rfc3339(),
+            window_handle: None,
+            window_title: None,
             permission: None,
         },
         TurnEvent::EndTurn {
@@ -846,34 +1207,94 @@ fn persist_kikimeter_history(runtime: &mut CombatRuntime) {
     runtime.history_error = open_error.or(completion_error).or(detection_error);
 }
 
+fn normalized_existing_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| {
+        path.parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok())
+            .and_then(|parent| path.file_name().map(|name| parent.join(name)))
+            .unwrap_or_else(|| path.to_path_buf())
+    })
+}
+
 fn kikimeter_event_matches(event: &NotifyEvent, log_path: &Path) -> bool {
+    let log_path = normalized_existing_path(log_path);
     !matches!(event.kind, NotifyEventKind::Access(_))
-        && event
-            .paths
-            .iter()
-            .any(|path| path == log_path || log_path.parent().is_some_and(|parent| path == parent))
+        && event.paths.iter().any(|path| {
+            let path = normalized_existing_path(path);
+            is_related_log_path(&log_path, &path)
+                || log_path.parent().is_some_and(|parent| path == parent)
+        })
 }
 
 fn should_process_kikimeter_log(enabled: bool) -> bool {
     enabled
 }
 
+fn install_kikimeter_log_source(
+    runtime: &mut CombatRuntime,
+    log_path: &Path,
+) -> Result<(), String> {
+    let (tailer, recovered_lines) =
+        LogTailer::tail_current_encounter(log_path).map_err(|error| error.to_string())?;
+    if !recovered_lines.is_empty() {
+        runtime.meter.reset();
+    }
+    runtime.active_entity = None;
+    runtime.active_character = None;
+    runtime.log_path = Some(log_path.to_path_buf());
+    runtime.tailer = Some(tailer);
+    apply_kikimeter_recovery(runtime, recovered_lines);
+    runtime.error = None;
+    Ok(())
+}
+
+fn refresh_kikimeter_log_source(
+    runtime: &mut CombatRuntime,
+    configured_path: &Path,
+) -> Result<bool, String> {
+    if !matches!(
+        runtime.meter.snapshot().status,
+        EncounterStatus::Waiting | EncounterStatus::Ended
+    ) {
+        return Ok(false);
+    }
+    let Some(freshest_path) = freshest_related_log_file(configured_path) else {
+        return Ok(false);
+    };
+    if runtime.log_path.as_deref() == Some(freshest_path.as_path()) {
+        return Ok(false);
+    }
+
+    install_kikimeter_log_source(runtime, &freshest_path)?;
+    Ok(true)
+}
+
+fn refresh_ended_kikimeter_log_source(
+    runtime: &mut CombatRuntime,
+    configured_path: &Path,
+) -> Result<bool, String> {
+    if runtime.meter.snapshot().status != EncounterStatus::Ended {
+        return Ok(false);
+    }
+    refresh_kikimeter_log_source(runtime, configured_path)
+}
+
 fn handle_kikimeter_log_event(
     app: &AppHandle,
     config: &Arc<ConfigStore>,
     combat: &Arc<RwLock<CombatRuntime>>,
-    watched_path: &Path,
+    configured_path: &Path,
     event: notify::Result<NotifyEvent>,
 ) {
     let meter_config = config.snapshot().kikimeter;
     if !should_process_kikimeter_log(meter_config.enabled)
-        || meter_config.log_path.as_deref() != Some(watched_path)
+        || meter_config.log_path.as_deref() != Some(configured_path)
     {
         return;
     }
 
     let (live_payload, main_payload) = match event {
-        Ok(event) if kikimeter_event_matches(&event, watched_path) => {
+        Ok(event) if kikimeter_event_matches(&event, configured_path) => {
             let mut runtime = combat.write();
             let previous_error = runtime.error.clone();
             let previous_history_error = runtime.history_error.clone();
@@ -881,14 +1302,27 @@ fn handle_kikimeter_log_event(
                 .history
                 .as_ref()
                 .map(CharacterHistoryStore::revision);
-            let Some(tailer) = runtime.tailer.as_mut() else {
-                return;
-            };
-            match tailer.read_bounded_available() {
-                Ok(batch) => {
-                    runtime.error = None;
+            let (source_changed, source_refresh_failed) =
+                match refresh_kikimeter_log_source(&mut runtime, configured_path) {
+                    Ok(changed) => (changed, false),
+                    Err(error) => {
+                        runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
+                        (false, true)
+                    }
+                };
+            let read_result = runtime
+                .tailer
+                .as_mut()
+                .map(LogTailer::read_bounded_available);
+            match read_result {
+                Some(Ok(batch)) => {
+                    if !source_refresh_failed {
+                        runtime.error = None;
+                    }
                     if batch.lines.is_empty()
                         && !batch.dropped_data
+                        && !source_changed
+                        && !source_refresh_failed
                         && previous_error.is_none()
                         && runtime.pending_history.is_empty()
                         && runtime.pending_detected_players.is_empty()
@@ -908,11 +1342,20 @@ fn handle_kikimeter_log_event(
                         );
                     }
                     persist_kikimeter_history(&mut runtime);
+                    match refresh_ended_kikimeter_log_source(&mut runtime, configured_path) {
+                        Ok(_) => {}
+                        Err(error) => {
+                            runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
+                        }
+                    }
+                    sync_active_identity_with_meter(&mut runtime);
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     runtime.error = Some(format!("Unable to follow Wakfu log: {error}"));
                 }
-            }
+                None if !source_refresh_failed => return,
+                None => {}
+            };
             let history_changed = previous_history_revision
                 != runtime
                     .history
@@ -945,12 +1388,7 @@ fn handle_kikimeter_log_event(
     }
 }
 
-fn open_kikimeter_tailer(
-    runtime: &mut CombatRuntime,
-    log_path: &Path,
-) -> Result<LogTailer, String> {
-    let (tailer, recovered_lines) =
-        LogTailer::tail_current_encounter(log_path).map_err(|error| error.to_string())?;
+fn apply_kikimeter_recovery(runtime: &mut CombatRuntime, recovered_lines: Vec<String>) {
     if !recovered_lines.is_empty() {
         for line in recovered_lines {
             runtime.meter.process_line(&line);
@@ -959,7 +1397,251 @@ fn open_kikimeter_tailer(
         queue_detected_characters(runtime);
         persist_kikimeter_history(runtime);
     }
-    Ok(tailer)
+}
+
+const MAX_DIRECT_KIKIMETER_LOG_WATCHES: usize = 64;
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct DirectWatchIdentity {
+    device: u64,
+    inode: u64,
+}
+
+#[cfg(unix)]
+fn direct_watch_identity(path: &Path) -> Option<DirectWatchIdentity> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(DirectWatchIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    })
+}
+
+#[cfg(not(unix))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct DirectWatchIdentity {
+    modified: std::time::SystemTime,
+    length: u64,
+}
+
+#[cfg(not(unix))]
+fn direct_watch_identity(path: &Path) -> Option<DirectWatchIdentity> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(DirectWatchIdentity {
+        modified: metadata.modified().ok()?,
+        length: metadata.len(),
+    })
+}
+
+fn direct_kikimeter_log_watch_paths(parent: &Path, log_path: &Path) -> Vec<PathBuf> {
+    let mut related_logs = std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && is_related_log_path(log_path, path))
+        .map(|path| {
+            let modified = std::fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            (path == log_path, modified, path)
+        })
+        .collect::<Vec<_>>();
+    related_logs.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| right.1.cmp(&left.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    related_logs.truncate(MAX_DIRECT_KIKIMETER_LOG_WATCHES);
+    related_logs
+        .into_iter()
+        .map(|(_, _, related_log)| related_log)
+        .collect()
+}
+
+fn attach_direct_kikimeter_log_watches<F>(
+    parent: &Path,
+    log_path: &Path,
+    mut watch: F,
+) -> notify::Result<()>
+where
+    F: FnMut(&Path, RecursiveMode) -> notify::Result<()>,
+{
+    for related_log in direct_kikimeter_log_watch_paths(parent, log_path) {
+        let _ = watch(&related_log, RecursiveMode::NonRecursive);
+    }
+
+    Ok(())
+}
+
+fn configure_kikimeter_runtime_source(
+    runtime: &mut CombatRuntime,
+    configured_path: &Path,
+) -> PathBuf {
+    let log_path =
+        freshest_related_log_file(configured_path).unwrap_or_else(|| configured_path.to_path_buf());
+    let current_source_is_related = runtime.tailer.is_some()
+        && runtime
+            .log_path
+            .as_deref()
+            .is_some_and(|path| is_related_log_path(configured_path, path));
+    let result = if current_source_is_related {
+        refresh_kikimeter_log_source(runtime, configured_path).map(|_| ())
+    } else {
+        install_kikimeter_log_source(runtime, &log_path)
+    };
+
+    if let Err(error) = result {
+        let current_source_is_retryable = runtime.tailer.is_some()
+            && runtime
+                .log_path
+                .as_deref()
+                .is_some_and(|path| is_related_log_path(configured_path, path));
+        if !current_source_is_retryable {
+            runtime.log_path = None;
+            runtime.tailer = None;
+            runtime.active_entity = None;
+            runtime.active_character = None;
+            runtime.meter.reset();
+        }
+        runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
+    }
+
+    log_path
+}
+
+fn start_kikimeter_watcher<F>(
+    parent: PathBuf,
+    initial_log_path: PathBuf,
+    on_event: F,
+) -> Result<KikimeterWatcher, String>
+where
+    F: FnMut(notify::Result<NotifyEvent>) -> Option<PathBuf> + Send + 'static,
+{
+    let (refreshes, refresh_receiver) = mpsc::sync_channel(1);
+    let parent_refreshes = refreshes.clone();
+    let direct_refreshes = refreshes.clone();
+    let manager_refreshes = refreshes.clone();
+    let stop_requested = Arc::new(AtomicBool::new(false));
+    let watcher_stop_requested = Arc::clone(&stop_requested);
+    let active_log_path = Arc::new(RwLock::new(initial_log_path.clone()));
+    let direct_active_log_path = Arc::clone(&active_log_path);
+    let manager_active_log_path = Arc::clone(&active_log_path);
+    let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
+    let thread = thread::Builder::new()
+        .name("wakfocus-kikimeter-watcher".to_string())
+        .spawn(move || {
+            let parent_watcher = start_parent_directory_watcher(&parent, parent_refreshes);
+            let on_event = Arc::new(Mutex::new(on_event));
+            let direct_on_event = Arc::clone(&on_event);
+            let log_watcher = Watcher::new(
+                move |event: notify::Result<NotifyEvent>| {
+                    let next_log_path = direct_on_event.lock()(event);
+                    if update_active_watched_log(&direct_active_log_path, next_log_path) {
+                        request_kikimeter_watch_refresh(&direct_refreshes);
+                    }
+                },
+                NotifyConfig::default(),
+            )
+            .and_then(|mut watcher: KikimeterLogWatcher| {
+                let mut watched_paths = HashMap::new();
+                attach_direct_kikimeter_log_watches(&parent, &initial_log_path, |path, mode| {
+                    let result = watcher.watch(path, mode);
+                    if result.is_ok() {
+                        if let Some(identity) = direct_watch_identity(path) {
+                            watched_paths.insert(path.to_path_buf(), identity);
+                        } else {
+                            let _ = watcher.unwatch(path);
+                        }
+                    }
+                    result
+                })?;
+                Ok((watcher, watched_paths))
+            })
+            .map_err(|error| error.to_string());
+
+            let (_parent_watcher, mut log_watcher, mut watched_paths) = match parent_watcher
+                .and_then(|parent_watcher| {
+                    log_watcher.map(|(log_watcher, watched_paths)| {
+                        (parent_watcher, log_watcher, watched_paths)
+                    })
+                }) {
+                Ok(watchers) => {
+                    let _ = ready_sender.send(Ok(()));
+                    watchers
+                }
+                Err(error) => {
+                    let _ = ready_sender.send(Err(error.to_string()));
+                    return;
+                }
+            };
+
+            while refresh_receiver.recv().is_ok() {
+                if watcher_stop_requested.load(Ordering::Acquire) {
+                    break;
+                }
+                let active_log_path = manager_active_log_path.read().clone();
+                let desired_paths = direct_kikimeter_log_watch_paths(&parent, &active_log_path);
+                let desired_set = desired_paths.iter().cloned().collect::<HashSet<_>>();
+                let stale_paths = watched_paths
+                    .iter()
+                    .filter_map(|(path, watched_identity)| {
+                        let current_identity = direct_watch_identity(path);
+                        (!desired_set.contains(path)
+                            || current_identity.as_ref() != Some(watched_identity))
+                        .then(|| path.clone())
+                    })
+                    .collect::<Vec<_>>();
+                for stale_path in stale_paths {
+                    let _ = log_watcher.unwatch(&stale_path);
+                    watched_paths.remove(&stale_path);
+                }
+                for path in desired_paths {
+                    if watched_paths.contains_key(&path) {
+                        continue;
+                    }
+                    if log_watcher
+                        .watch(&path, RecursiveMode::NonRecursive)
+                        .is_ok()
+                    {
+                        if let Some(identity) = direct_watch_identity(&path) {
+                            watched_paths.insert(path, identity);
+                        } else {
+                            let _ = log_watcher.unwatch(&path);
+                        }
+                    }
+                }
+                let next_log_path = on_event.lock()(Ok(NotifyEvent {
+                    kind: NotifyEventKind::Any,
+                    paths: vec![parent.clone()],
+                    attrs: Default::default(),
+                }));
+                if update_active_watched_log(&manager_active_log_path, next_log_path) {
+                    request_kikimeter_watch_refresh(&manager_refreshes);
+                }
+            }
+        })
+        .map_err(|error| error.to_string())?;
+
+    match ready_receiver.recv() {
+        Ok(Ok(())) => Ok(KikimeterWatcher {
+            refreshes,
+            stop_requested,
+            thread: Some(thread),
+        }),
+        Ok(Err(error)) => {
+            let _ = thread.join();
+            Err(error)
+        }
+        Err(error) => {
+            let _ = thread.join();
+            Err(format!("Unable to start Wakfu log watcher: {error}"))
+        }
+    }
 }
 
 fn configure_kikimeter_watcher(app: &AppHandle) {
@@ -972,7 +1654,7 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
         return;
     }
 
-    let Some(log_path) = meter_config.log_path.clone().or_else(discover_log_file) else {
+    let Some(configured_path) = meter_config.log_path.clone().or_else(discover_log_file) else {
         state.combat_watcher.lock().take();
         let mut runtime = state.combat.write();
         runtime.log_path = None;
@@ -981,54 +1663,32 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
         return;
     };
     if meter_config.log_path.is_none() {
-        state.config.set_kikimeter_log_path(Some(log_path.clone()));
+        state
+            .config
+            .set_kikimeter_log_path(Some(configured_path.clone()));
     }
-    let Some(parent) = log_path.parent().map(PathBuf::from) else {
+    let Some(parent) = configured_path.parent().map(PathBuf::from) else {
         state.combat_watcher.lock().take();
         let mut runtime = state.combat.write();
-        runtime.log_path = Some(log_path);
-        runtime.tailer = None;
         runtime.error = Some("Wakfu combat log has no parent directory".to_string());
         return;
     };
-
-    {
+    let log_path = {
         let mut runtime = state.combat.write();
-        let path_changed = runtime.log_path.as_ref() != Some(&log_path);
-        runtime.log_path = Some(log_path.clone());
-        runtime.error = None;
-        if path_changed {
-            runtime.meter.reset();
-        }
-        runtime.tailer = match open_kikimeter_tailer(&mut runtime, &log_path) {
-            Ok(tailer) => Some(tailer),
-            Err(error) => {
-                runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
-                None
-            }
-        };
-    }
+        configure_kikimeter_runtime_source(&mut runtime, &configured_path)
+    };
 
     let event_app = app.clone();
     let event_config = Arc::clone(&state.config);
     let event_combat = Arc::clone(&state.combat);
-    let event_path = log_path.clone();
-    let watcher = Watcher::new(
-        move |event| {
-            handle_kikimeter_log_event(
-                &event_app,
-                &event_config,
-                &event_combat,
-                &event_path,
-                event,
-            );
-        },
-        NotifyConfig::default(),
-    )
-    .and_then(|mut watcher: RecommendedWatcher| {
-        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
-        watcher.watch(&log_path, RecursiveMode::NonRecursive)?;
-        Ok(watcher)
+    let event_path = configured_path.clone();
+    let watcher = start_kikimeter_watcher(parent, log_path, move |event| {
+        handle_kikimeter_log_event(&event_app, &event_config, &event_combat, &event_path, event);
+        event_combat
+            .read()
+            .log_path
+            .clone()
+            .or_else(|| Some(event_path.clone()))
     });
 
     match watcher {
@@ -1947,13 +2607,6 @@ fn set_kikimeter_log_path(
             .map_err(|error| error.to_string())?;
     }
     state.config.set_kikimeter_log_path(normalized);
-    {
-        let mut runtime = state.combat.write();
-        runtime.log_path = None;
-        runtime.tailer = None;
-        runtime.error = None;
-        runtime.meter.reset();
-    }
     configure_kikimeter_watcher(&app_handle);
     Ok(broadcast_kikimeter(&app_handle, &state))
 }
@@ -2026,7 +2679,7 @@ fn pause_kikimeter(
 
 #[tauri::command]
 fn reset_kikimeter(state: State<'_, AppState>, app_handle: AppHandle) -> KikimeterStatePayload {
-    state.combat.write().meter.reset();
+    reset_kikimeter_encounter(&mut state.combat.write());
     broadcast_kikimeter(&app_handle, &state)
 }
 
@@ -2279,14 +2932,314 @@ mod kikimeter_window_tests {
     }
 
     #[test]
-    fn kikimeter_only_reacts_to_the_watched_log() {
+    fn kikimeter_reacts_to_the_watched_log_and_numbered_siblings() {
         let watched = PathBuf::from("/tmp/wakfu.log");
         let matching = NotifyEvent::new(NotifyEventKind::Any).add_path(watched.clone());
+        let numbered =
+            NotifyEvent::new(NotifyEventKind::Any).add_path(PathBuf::from("/tmp/wakfu.log.1"));
         let unrelated =
             NotifyEvent::new(NotifyEventKind::Any).add_path(PathBuf::from("/tmp/other.log"));
 
         assert!(kikimeter_event_matches(&matching, &watched));
+        assert!(kikimeter_event_matches(&numbered, &watched));
         assert!(!kikimeter_event_matches(&unrelated, &watched));
+    }
+
+    #[test]
+    fn waiting_kikimeter_switches_to_the_fresh_numbered_log_and_recovers_its_fight() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should follow the Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-numbered-log-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("temporary log directory should exist");
+        let primary = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        std::fs::write(&primary, b"[FIGHT] End fight with id 1\n")
+            .expect("primary log should be writable");
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(
+            &numbered,
+            b"[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false\n[Information (combat)] Nim-Aster lance le sort Impact\n[Information (combat)] Ennemi: -70 PV (Air)\n",
+        )
+        .expect("numbered log should be writable");
+
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime.log_path = Some(primary.clone());
+        runtime.tailer = Some(LogTailer::tail_new(&primary).expect("primary log should open"));
+
+        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
+        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
+        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Partial);
+        assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 70);
+
+        std::fs::remove_dir_all(directory).expect("temporary log directory should be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_sibling_open_keeps_the_previous_source_and_retries() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-source-retry-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let primary = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        std::fs::write(&primary, "").unwrap();
+
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime.log_path = Some(primary.clone());
+        runtime.tailer = Some(LogTailer::tail_new(&primary).unwrap());
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(
+            &numbered,
+            "[_FL_] fightId=9 Nim-Aster breed : 8 [101] isControlledByAI=false\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&numbered, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).is_err());
+        assert_eq!(runtime.log_path.as_deref(), Some(primary.as_path()));
+        assert!(runtime.tailer.is_some());
+
+        std::fs::set_permissions(&numbered, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
+        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_startup_open_keeps_the_source_retryable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-startup-retry-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let log_path = directory.join("wakfu.log");
+        std::fs::write(
+            &log_path,
+            "[_FL_] fightId=9 Nova breed : 3 [202] isControlledByAI=false\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&log_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        assert!(install_kikimeter_log_source(&mut runtime, &log_path).is_err());
+        assert!(runtime.log_path.is_none());
+        assert!(runtime.tailer.is_none());
+
+        std::fs::set_permissions(&log_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(refresh_kikimeter_log_source(&mut runtime, &log_path).unwrap());
+        assert_eq!(runtime.log_path.as_deref(), Some(log_path.as_path()));
+        assert!(runtime.tailer.is_some());
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_reconfiguration_preserves_the_active_same_family_source() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-reconfiguration-retry-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let primary = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        std::fs::write(
+            &primary,
+            "[_FL_] fightId=9 Nova breed : 3 [202] isControlledByAI=false\n[Information (combat)] Nova lance le sort Pelle\n[Information (combat)] Ennemi: -90 PV (Eau)\n",
+        )
+        .unwrap();
+
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        install_kikimeter_log_source(&mut runtime, &primary).unwrap();
+        let before = runtime.meter.snapshot();
+        assert_eq!(before.status, EncounterStatus::Partial);
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&numbered, "newer but temporarily unreadable\n").unwrap();
+        std::fs::set_permissions(&numbered, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let selected_path = configure_kikimeter_runtime_source(&mut runtime, &primary);
+
+        assert_eq!(selected_path, numbered);
+        assert_eq!(runtime.log_path.as_deref(), Some(primary.as_path()));
+        assert!(runtime.tailer.is_some());
+        assert_eq!(runtime.meter.snapshot(), before);
+        assert!(runtime.error.is_none());
+
+        runtime
+            .meter
+            .process_line("INFO 15:12:00,000 [AWT-EventQueue-0] - on quitte le monde 527");
+        let ended = runtime.meter.snapshot();
+        assert_eq!(ended.status, EncounterStatus::Ended);
+
+        let retried_path = configure_kikimeter_runtime_source(&mut runtime, &primary);
+
+        assert_eq!(retried_path, selected_path);
+        assert_eq!(runtime.log_path.as_deref(), Some(primary.as_path()));
+        assert!(runtime.tailer.is_some());
+        assert_eq!(runtime.meter.snapshot(), ended);
+        assert!(runtime.error.is_some());
+
+        std::fs::set_permissions(&selected_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn idle_source_rotation_keeps_ended_fight_until_the_next_fight_starts() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-ended-fight-retention-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let primary = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        std::fs::write(&primary, "existing\n").unwrap();
+
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime.log_path = Some(primary.clone());
+        runtime.tailer = Some(LogTailer::tail_new(&primary).unwrap());
+        for line in [
+            "CREATION DU COMBAT",
+            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+            "[Information (combat)] Nim-Aster lance le sort Impact",
+            "[Information (combat)] Ennemi: -70 PV (Air)",
+            "[FIGHT] End fight with id 2",
+        ] {
+            runtime.meter.process_line(line);
+        }
+        let ended = runtime.meter.snapshot();
+        assert_eq!(ended.status, EncounterStatus::Ended);
+        assert_eq!(ended.players[0].damage_dealt, 70);
+
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&numbered, "idle log line\n").unwrap();
+
+        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
+        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
+        assert_eq!(runtime.meter.snapshot(), ended);
+
+        let mut numbered_writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&numbered)
+            .unwrap();
+        for line in [
+            "CREATION DU COMBAT",
+            "[_FL_] fightId=3 Nova breed : 3 [202] isControlledByAI=false",
+        ] {
+            writeln!(numbered_writer, "{line}").unwrap();
+        }
+        numbered_writer.flush().unwrap();
+        let batch = runtime
+            .tailer
+            .as_mut()
+            .unwrap()
+            .read_bounded_available()
+            .unwrap();
+        for line in batch.lines {
+            runtime.meter.process_line(&line);
+        }
+
+        let next_fight = runtime.meter.snapshot();
+        assert_eq!(next_fight.status, EncounterStatus::Active);
+        assert_eq!(next_fight.players.len(), 1);
+        assert_eq!(next_fight.players[0].name, "Nova");
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ended_source_switches_to_a_fresher_sibling_in_the_same_event_batch() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-coalesced-log-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let primary = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        std::fs::write(
+            &primary,
+            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false\n",
+        )
+        .unwrap();
+
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime
+            .meter
+            .process_line("[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false");
+        runtime.log_path = Some(primary.clone());
+        runtime.tailer = Some(LogTailer::tail_new(&primary).unwrap());
+
+        let mut primary_writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&primary)
+            .unwrap();
+        writeln!(
+            primary_writer,
+            "INFO 15:12:00,000 [AWT-EventQueue-0] - on quitte le monde 527"
+        )
+        .unwrap();
+        primary_writer.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(
+            &numbered,
+            "[_FL_] fightId=3 Nova breed : 3 [202] isControlledByAI=false\n[Information (combat)] Nova lance le sort Pelle\n[Information (combat)] Ennemi: -90 PV (Eau)\n",
+        )
+        .unwrap();
+
+        assert!(!refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
+        let batch = runtime
+            .tailer
+            .as_mut()
+            .unwrap()
+            .read_bounded_available()
+            .unwrap();
+        for line in batch.lines {
+            runtime.meter.process_line(&line);
+        }
+        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Ended);
+
+        assert!(refresh_ended_kikimeter_log_source(&mut runtime, &primary).unwrap());
+        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
+        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Partial);
+        assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 90);
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -2304,17 +3257,11 @@ mod kikimeter_window_tests {
         std::fs::write(&log_path, b"existing\n").expect("test log should be writable");
 
         let (sender, receiver) = std::sync::mpsc::channel();
-        let mut watcher: RecommendedWatcher = Watcher::new(
-            move |event| sender.send(event).unwrap(),
-            NotifyConfig::default(),
-        )
-        .expect("native watcher should initialize");
-        watcher
-            .watch(&directory, RecursiveMode::NonRecursive)
-            .expect("temporary directory should be watchable");
-        watcher
-            .watch(&log_path, RecursiveMode::NonRecursive)
-            .expect("temporary log should be watchable");
+        let watcher = start_kikimeter_watcher(directory.clone(), log_path.clone(), move |event| {
+            sender.send(event).unwrap();
+            None
+        })
+        .expect("temporary log and directory should be watchable");
         std::thread::sleep(Duration::from_millis(500));
 
         let mut file = std::fs::OpenOptions::new()
@@ -2323,6 +3270,108 @@ mod kikimeter_window_tests {
             .expect("test log should open for append");
         writeln!(file, "new combat line").expect("test log append should succeed");
         file.sync_all().expect("test log append should flush");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = false;
+        let mut received = Vec::new();
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event)) if kikimeter_event_matches(&event, &log_path) => {
+                    observed = true;
+                    break;
+                }
+                Ok(event) => received.push(format!("{event:?}")),
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_file(&log_path).expect("temporary log should be removable");
+        std::fs::remove_dir(&directory).expect("temporary watcher directory should be removable");
+        assert!(
+            observed,
+            "native watcher did not report the appended log line; received {received:?}"
+        );
+    }
+
+    #[test]
+    fn native_watcher_reports_a_numbered_sibling_append() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-sibling-log-watcher-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let configured_path = directory.join("wakfu.log");
+        let sibling_path = directory.join("wakfu.log.1");
+        std::fs::write(&configured_path, b"existing\n").unwrap();
+        std::fs::write(&sibling_path, b"existing sibling\n").unwrap();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watcher =
+            start_kikimeter_watcher(directory.clone(), configured_path.clone(), move |event| {
+                sender.send(event).unwrap();
+                None
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&sibling_path)
+            .unwrap();
+        writeln!(file, "new sibling combat line").unwrap();
+        file.sync_all().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event)) if kikimeter_event_matches(&event, &configured_path) => {
+                    observed = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(observed, "native watcher did not report sibling append");
+    }
+
+    #[test]
+    fn parent_watcher_survives_a_missing_log_and_reports_its_creation() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-missing-log-watcher-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let log_path = directory.join("wakfu.log");
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watcher = start_kikimeter_watcher(directory.clone(), log_path.clone(), move |event| {
+            sender.send(event).unwrap();
+            None
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+
+        std::fs::write(
+            &log_path,
+            "[_FL_] fightId=9 Nova breed : 3 [202] isControlledByAI=false\n",
+        )
+        .unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut observed = false;
@@ -2339,12 +3388,9 @@ mod kikimeter_window_tests {
         }
 
         drop(watcher);
-        std::fs::remove_file(&log_path).expect("temporary log should be removable");
-        std::fs::remove_dir(&directory).expect("temporary watcher directory should be removable");
-        assert!(
-            observed,
-            "native watcher did not report the appended log line"
-        );
+        std::fs::remove_file(&log_path).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+        assert!(observed, "parent watcher did not report log creation");
     }
 
     #[test]
@@ -2620,7 +3666,7 @@ mod kikimeter_window_tests {
         .unwrap();
         let mut runtime = CombatRuntime::new(directory.join("kikimeter-history.json"));
 
-        runtime.tailer = Some(open_kikimeter_tailer(&mut runtime, &log_path).unwrap());
+        install_kikimeter_log_source(&mut runtime, &log_path).unwrap();
 
         let snapshot = runtime.meter.snapshot();
         assert_eq!(
@@ -2673,7 +3719,7 @@ mod kikimeter_window_tests {
     }
 
     #[test]
-    fn stale_end_turn_does_not_clear_the_new_active_character() {
+    fn end_turn_and_permission_events_clear_the_active_highlight() {
         let current = Some("Fae-Lin".to_string());
         let stale_end = TurnEvent::EndTurn {
             window: WindowInfo {
@@ -2704,11 +3750,725 @@ mod kikimeter_window_tests {
             timestamp: Utc::now(),
         };
 
-        assert_eq!(next_active_character(current.clone(), &stale_end), current);
         assert_eq!(
-            next_active_character(Some("Fae-Lin".to_string()), &matching_end),
+            next_active_character(current.clone(), &stale_end, &[]),
             None
         );
+        assert_eq!(
+            next_active_character(Some("Fae-Lin".to_string()), &matching_end, &[]),
+            None
+        );
+        assert_eq!(
+            next_active_character(
+                current,
+                &TurnEvent::PermissionRequired(PermissionState::AccessibilityRequired),
+                &[],
+            ),
+            None
+        );
+        assert_eq!(
+            next_active_character(
+                Some("Fae-Lin".to_string()),
+                &TurnEvent::ActiveCharacterCleared {
+                    timestamp: Utc::now(),
+                },
+                &[],
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn combat_log_end_clears_only_active_identity_and_retains_completed_rows() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-active-clear-{}-{suffix}",
+            std::process::id()
+        ));
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime.active_entity = Some(ActiveEntity {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Nim-Aster - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Nim-Aster".to_string(),
+        });
+        runtime.active_character = Some("Nim-Aster".to_string());
+        for line in [
+            "CREATION DU COMBAT",
+            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
+            "[Information (combat)] Nim-Aster lance le sort Impact",
+            "[Information (combat)] Ennemi: -70 PV (Air)",
+            "[FIGHT] End fight with id 2",
+        ] {
+            runtime.meter.process_line(line);
+        }
+        let ended = runtime.meter.snapshot();
+
+        sync_active_identity_with_meter(&mut runtime);
+
+        assert_eq!(runtime.meter.snapshot(), ended);
+        assert_eq!(ended.status, EncounterStatus::Ended);
+        assert_eq!(ended.players[0].damage_dealt, 70);
+        assert!(runtime.active_entity.is_none());
+        assert!(runtime.active_character.is_none());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn explicit_meter_reset_clears_active_identity() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-reset-active-{}-{suffix}",
+            std::process::id()
+        ));
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime.active_character = Some("Nim-Aster".to_string());
+        runtime.active_entity = Some(ActiveEntity {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Nim-Aster - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Nim-Aster".to_string(),
+        });
+
+        reset_kikimeter_encounter(&mut runtime);
+
+        assert!(runtime.active_entity.is_none());
+        assert!(runtime.active_character.is_none());
+        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Waiting);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn turn_end_and_permission_loss_clear_both_runtime_identity_fields() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-turn-end-clear-{}-{suffix}",
+            std::process::id()
+        ));
+        let mut runtime = CombatRuntime::new(directory.join("history.json"));
+        runtime.active_character = Some("Nim-Aster".to_string());
+        runtime.active_entity = Some(ActiveEntity {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Nim-Aster - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Nim-Aster".to_string(),
+        });
+        let end = TurnEvent::EndTurn {
+            window: runtime.active_entity.as_ref().unwrap().window.clone(),
+            character_name: "Nim-Aster".to_string(),
+            timestamp: Utc::now(),
+        };
+
+        update_active_identity_from_event(&mut runtime, &end);
+
+        assert!(runtime.active_entity.is_none());
+        assert!(runtime.active_character.is_none());
+
+        runtime.active_character = Some("Nim-Aster".to_string());
+        runtime.active_entity = Some(ActiveEntity {
+            window: match end {
+                TurnEvent::EndTurn { ref window, .. } => window.clone(),
+                _ => unreachable!(),
+            },
+            character_name: "Nim-Aster".to_string(),
+        });
+        update_active_identity_from_event(
+            &mut runtime,
+            &TurnEvent::PermissionRequired(PermissionState::AccessibilityRequired),
+        );
+
+        assert!(runtime.active_entity.is_none());
+        assert!(runtime.active_character.is_none());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn active_character_clear_serializes_for_frontend_consumers() {
+        let payload = serialize_turn_event(&TurnEvent::ActiveCharacterCleared {
+            timestamp: Utc::now(),
+        });
+
+        assert_eq!(payload.kind, "active_character_cleared");
+        assert!(payload.character_name.is_none());
+        assert!(payload.window_handle.is_none());
+    }
+
+    #[test]
+    fn direct_watcher_scope_is_bounded_to_existing_related_logs() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-watch-scope-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(directory.join("nested")).unwrap();
+        let configured = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        let unrelated = directory.join("other.log");
+        let nested = directory.join("nested/wakfu.log.2");
+        for path in [&configured, &numbered, &unrelated, &nested] {
+            std::fs::write(path, b"existing\n").unwrap();
+        }
+        let mut observed = Vec::new();
+
+        attach_direct_kikimeter_log_watches(&directory, &configured, |path, mode| {
+            observed.push((path.to_path_buf(), mode));
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(observed
+            .iter()
+            .all(|(_, mode)| matches!(mode, RecursiveMode::NonRecursive)));
+        assert!(observed.iter().any(|(path, _)| path == &configured));
+        assert!(observed.iter().any(|(path, _)| path == &numbered));
+        assert!(!observed.iter().any(|(path, _)| path == &unrelated));
+        assert!(!observed.iter().any(|(path, _)| path == &nested));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn direct_watcher_cap_prioritizes_the_freshest_related_logs() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-watch-freshness-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let configured = directory.join("wakfu.log");
+        std::fs::write(&configured, b"configured\n").unwrap();
+        for index in 0..65 {
+            std::fs::write(
+                directory.join(format!("wakfu.log.{index}")),
+                format!("numbered {index}\n"),
+            )
+            .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let freshest = directory.join("wakfu.log.9");
+        std::fs::write(&freshest, b"freshest\n").unwrap();
+        let mut observed = Vec::new();
+
+        attach_direct_kikimeter_log_watches(&directory, &configured, |path, _| {
+            observed.push(path.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(observed.len(), MAX_DIRECT_KIKIMETER_LOG_WATCHES);
+        assert!(
+            observed.contains(&freshest),
+            "freshest related log was omitted by the direct-watch cap"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn direct_watcher_keeps_a_post_start_active_source_pinned_under_the_cap() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-active-watch-cap-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let configured = directory.join("wakfu.log");
+        std::fs::write(&configured, b"configured\n").unwrap();
+        let active = directory.join("wakfu.log.999");
+        let reported_active = Arc::new(RwLock::new(configured.clone()));
+        let callback_active = Arc::clone(&reported_active);
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watcher =
+            start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
+                sender.send(event).unwrap();
+                Some(callback_active.read().clone())
+            })
+            .unwrap();
+
+        *reported_active.write() = active.clone();
+        std::fs::write(&active, b"new active source\n").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        for index in 0..65 {
+            std::fs::write(
+                directory.join(format!("wakfu.log.{index}")),
+                format!("newer sibling {index}\n"),
+            )
+            .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        while receiver.try_recv().is_ok() {}
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&active)
+            .unwrap();
+        writeln!(file, "append to current active source").unwrap();
+        file.sync_all().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event))
+                    if event.paths.iter().any(|path| {
+                        normalized_existing_path(path) == normalized_existing_path(&active)
+                    }) && matches!(event.kind, NotifyEventKind::Modify(_)) =>
+                {
+                    observed = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(observed, "post-start active source was evicted by the cap");
+    }
+
+    #[test]
+    fn parent_refresh_signals_are_bounded_and_coalesced() {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+
+        assert!(request_kikimeter_watch_refresh(&sender));
+        assert!(request_kikimeter_watch_refresh(&sender));
+        receiver.recv().unwrap();
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_log_changes_its_direct_watch_identity() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "wakfocus-watch-identity-{}-{suffix}.log",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"first\n").unwrap();
+        let old_file = std::fs::File::open(&path).unwrap();
+        let first = direct_watch_identity(&path).unwrap();
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"second\n").unwrap();
+        let second = direct_watch_identity(&path).unwrap();
+
+        assert_ne!(first, second);
+        drop(old_file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_log_watcher_uses_kqueue_on_macos() {
+        assert_eq!(KikimeterLogWatcher::kind(), notify::WatcherKind::Kqueue);
+    }
+
+    #[test]
+    fn native_parent_watch_reports_append_to_numeric_sibling_created_after_startup() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-late-watch-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let configured = directory.join("wakfu.log");
+        let numbered = directory.join("wakfu.log.1");
+        std::fs::write(&configured, b"existing\n").unwrap();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watcher =
+            start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
+                sender.send(event).unwrap();
+                None
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+
+        std::fs::write(&numbered, b"created later\n").unwrap();
+        let creation_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < creation_deadline {
+            let remaining = creation_deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event))
+                    if event.paths.iter().any(|path| {
+                        normalized_existing_path(path) == normalized_existing_path(&numbered)
+                    }) && matches!(event.kind, NotifyEventKind::Create(_)) =>
+                {
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&numbered)
+            .unwrap();
+        writeln!(file, "later sibling append").unwrap();
+        file.sync_all().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event))
+                    if event.paths.iter().any(|path| {
+                        normalized_existing_path(path) == normalized_existing_path(&numbered)
+                    }) && matches!(event.kind, NotifyEventKind::Modify(_)) =>
+                {
+                    observed = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(
+            observed,
+            "parent watcher did not report late sibling append"
+        );
+    }
+
+    #[test]
+    fn native_parent_watch_reconciles_a_deleted_and_recreated_log() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-recreated-watch-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let configured = directory.join("wakfu.log");
+        std::fs::write(&configured, b"first incarnation\n").unwrap();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watcher =
+            start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
+                sender.send(event).unwrap();
+                None
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+
+        std::fs::remove_file(&configured).unwrap();
+        std::fs::write(&configured, b"second incarnation\n").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        while receiver.try_recv().is_ok() {}
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&configured)
+            .unwrap();
+        writeln!(file, "append after recreation").unwrap();
+        file.sync_all().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event))
+                    if event.paths.iter().any(|path| {
+                        normalized_existing_path(path) == normalized_existing_path(&configured)
+                    }) && matches!(event.kind, NotifyEventKind::Modify(_)) =>
+                {
+                    observed = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(observed, "recreated configured log was not rewatched");
+    }
+
+    #[test]
+    fn native_parent_watch_ignores_nested_unrelated_changes() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-nested-watch-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let configured = directory.join("wakfu.log");
+        std::fs::write(&configured, b"existing\n").unwrap();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watcher =
+            start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
+                sender.send(event).unwrap();
+                None
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+
+        let nested = directory.join("unrelated/deeper/wakfu.log.1");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, b"unrelated nested content\n").unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut observed_nested = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(remaining) {
+                Ok(Ok(event))
+                    if event.paths.iter().any(|path| {
+                        normalized_existing_path(path) == normalized_existing_path(&nested)
+                    }) =>
+                {
+                    observed_nested = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        drop(watcher);
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(!observed_nested, "parent watcher reported a nested path");
+    }
+
+    #[test]
+    fn phorreur_adulte_turn_resolves_to_the_only_enutrof_in_the_kikimeter_roster() {
+        let event = TurnEvent::PlayerTurn {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Phorreur Adulte - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Phorreur Adulte".to_string(),
+            timestamp: Utc::now(),
+        };
+        let players = vec![
+            PlayerStats {
+                name: "La-Sentinelle-De-Tooitsu".to_string(),
+                breed: Some(2),
+                ..PlayerStats::default()
+            },
+            PlayerStats {
+                name: "Les-Bourses-De-Tooitsu".to_string(),
+                breed: Some(3),
+                ..PlayerStats::default()
+            },
+        ];
+
+        assert_eq!(
+            resolve_kikimeter_active_character(&event, &players),
+            Some("Les-Bourses-De-Tooitsu".to_string())
+        );
+    }
+
+    #[test]
+    fn foreground_observation_has_no_turn_audio_or_focus_side_effects() {
+        let event = TurnEvent::ActiveCharacterObserved {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Les-Bourses-De-Tooitsu - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Les-Bourses-De-Tooitsu".to_string(),
+            timestamp: Utc::now(),
+        };
+
+        assert!(!is_actionable_runtime_event(&event));
+    }
+
+    #[test]
+    fn preserved_owner_resolves_the_correct_enutrof_when_multiple_are_present() {
+        let event = TurnEvent::ActiveCharacterObserved {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Phorreur Adulte - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Les-Bourses-De-Tooitsu".to_string(),
+            timestamp: Utc::now(),
+        };
+        let players = vec![
+            PlayerStats {
+                name: "Autre-Enutrof".to_string(),
+                breed: Some(3),
+                ..PlayerStats::default()
+            },
+            PlayerStats {
+                name: "Les-Bourses-De-Tooitsu".to_string(),
+                breed: Some(3),
+                ..PlayerStats::default()
+            },
+        ];
+
+        assert_eq!(
+            resolve_kikimeter_active_character(&event, &players),
+            Some("Les-Bourses-De-Tooitsu".to_string())
+        );
+    }
+
+    #[test]
+    fn unresolved_phorreur_observation_is_resolved_when_the_roster_arrives() {
+        let event = TurnEvent::ActiveCharacterObserved {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Phorreur Adulte - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Phorreur Adulte".to_string(),
+            timestamp: Utc::now(),
+        };
+        let active_entity = active_entity_from_event(&event).expect("foreground actor");
+
+        assert_eq!(resolve_active_entity(&active_entity, &[]), None);
+
+        let players = vec![PlayerStats {
+            name: "Les-Bourses-De-Tooitsu".to_string(),
+            breed: Some(3),
+            ..PlayerStats::default()
+        }];
+        assert_eq!(
+            resolve_active_entity(&active_entity, &players),
+            Some("Les-Bourses-De-Tooitsu".to_string())
+        );
+    }
+
+    #[test]
+    fn direct_window_title_wins_over_a_stale_runtime_owner() {
+        let event = TurnEvent::PlayerTurn {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "La-Sentinelle-De-Tooitsu - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Les-Bourses-De-Tooitsu".to_string(),
+            timestamp: Utc::now(),
+        };
+        let players = vec![
+            PlayerStats {
+                name: "La-Sentinelle-De-Tooitsu".to_string(),
+                ..PlayerStats::default()
+            },
+            PlayerStats {
+                name: "Les-Bourses-De-Tooitsu".to_string(),
+                breed: Some(3),
+                ..PlayerStats::default()
+            },
+        ];
+
+        assert_eq!(
+            resolve_kikimeter_active_character(&event, &players),
+            Some("La-Sentinelle-De-Tooitsu".to_string())
+        );
+    }
+
+    #[test]
+    fn unmatched_entity_clears_the_kikimeter_highlight() {
+        let event = TurnEvent::PlayerTurn {
+            window: WindowInfo {
+                handle: WindowHandle(1),
+                title: "Scaraboss - WAKFU".to_string(),
+                bounds: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+            },
+            character_name: "Scaraboss".to_string(),
+            timestamp: Utc::now(),
+        };
+        let players = vec![PlayerStats {
+            name: "Les-Bourses-De-Tooitsu".to_string(),
+            breed: Some(3),
+            ..PlayerStats::default()
+        }];
+
+        assert_eq!(resolve_kikimeter_active_character(&event, &players), None);
     }
 
     #[test]

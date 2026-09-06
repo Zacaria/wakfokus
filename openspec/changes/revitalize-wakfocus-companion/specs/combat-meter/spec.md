@@ -28,6 +28,25 @@ The Kikimeter module MUST read combat events from a user-selected or locally dis
 - **WHEN** combat events are parsed without a known encounter start
 - **THEN** the snapshot is marked partial until the next complete encounter boundary.
 
+#### Scenario: Multiple clients write numbered sibling logs
+- **GIVEN** concurrent Wakfu clients write `wakfu.log` and numbered siblings such as `wakfu.log.1`
+- **WHEN** the configured source is waiting or has ended and a fresher sibling receives combat activity
+- **THEN** Kikimeter follows that sibling, recovers roster and metric lines after the last completed encounter even when its creation marker was missed, and marks the recovered encounter partial
+- **AND** the native watcher reports subsequent appends to every numeric sibling rather than only the file selected at startup
+- **AND** it does not switch away from a source while that source has an active or partial encounter.
+
+#### Scenario: Selected source is temporarily unavailable at startup
+- **GIVEN** the freshest related log is missing or cannot be opened when monitoring starts or is reconfigured
+- **WHEN** its parent directory remains watchable
+- **THEN** Kikimeter keeps that parent watcher active, does not record the failed candidate as the selected source, and retries when related filesystem activity occurs
+- **AND** a previously readable source from the same log family remains usable until the candidate opens successfully.
+
+#### Scenario: A client leaves the world with an unfinished encounter
+- **GIVEN** the selected log contains an active or partial encounter without a supported combat-end marker
+- **WHEN** Wakfu records that the client leaves the world
+- **THEN** Kikimeter ends the encounter without archiving its incomplete totals and permits a fresher numbered sibling to become the active source.
+- **AND** if the world-leave marker and fresher sibling activity arrive in one coalesced file notification, source selection is reevaluated after processing the marker without waiting for another notification.
+
 ### Requirement: Core Kikimeter metrics
 The combat-meter core MUST deterministically aggregate damage dealt, damage received, healing performed, and shields granted per direct player for the current encounter.
 
@@ -35,6 +54,11 @@ The combat-meter core MUST deterministically aggregate damage dealt, damage rece
 - **GIVEN** a direct player action and a target damage line occur in one combat context
 - **WHEN** the lines are parsed
 - **THEN** the source player's damage-dealt total and the target player's damage-received total increase by the parsed amount exactly once.
+
+#### Scenario: Self-inflicted damage
+- **GIVEN** the current direct player is also the target of a damage line
+- **WHEN** the line is parsed
+- **THEN** the amount is excluded from both damage-dealt and damage-received totals.
 
 #### Scenario: Multiple local clients mirror one combat event
 - **GIVEN** multiple Wakfu clients append timestamped copies of the same normalized combat event to the shared log within the bounded mirror window
@@ -57,7 +81,9 @@ The Kikimeter module MUST expose explicit waiting, active, partial, paused, and 
 #### Scenario: Encounter starts and ends
 - **GIVEN** supported combat-boundary lines are received
 - **WHEN** a fight begins and later ends
-- **THEN** the module creates one encounter, preserves its final snapshot at completion, and waits for an explicit reset or next encounter according to configuration.
+- **THEN** the module creates one encounter and preserves its final snapshot at completion
+- **AND** idle time and idle source rotation do not clear that snapshot
+- **AND** only an explicit reset or the start or recovery of the next encounter replaces it.
 
 #### Scenario: User pauses monitoring
 - **GIVEN** an encounter is active
@@ -99,8 +125,9 @@ The Kikimeter module MUST persist local lifetime aggregates for direct players f
 
 #### Scenario: Confirmed elimination attribution
 - **GIVEN** a direct player's supported damage event names a target during the current spell context
-- **WHEN** the log subsequently reports that same target as explicitly KO
+- **WHEN** the log subsequently reports that same target as explicitly `est KO !` or `est hors-combat !`
 - **THEN** the direct player's elimination count increases once
+- **AND** an `est hors-combat !` marker alone does not increment a direct player's suffered-KO count
 - **AND** WakFocus leaves the elimination unattributed when the recent damage source or target cannot be matched rather than guessing.
 
 #### Scenario: History survives restart

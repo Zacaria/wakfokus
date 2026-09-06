@@ -52,8 +52,8 @@ impl WindowTurnState {
         self.last_update = Utc::now();
     }
 
-    pub fn observe_character_name(&mut self, name: String, in_fight: bool) {
-        if !in_fight {
+    pub fn observe_character_name(&mut self, name: String, preserve_owner: bool) {
+        if !preserve_owner {
             self.set_character_name(name);
         }
     }
@@ -105,8 +105,18 @@ impl TurnStateMap {
         self.entries.get(handle)
     }
 
+    pub fn character_names(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .values()
+            .map(|state| state.character_name.as_str())
+    }
+
     pub fn any_player_turn(&self) -> bool {
         self.entries.values().any(|state| state.is_player_turn)
+    }
+
+    pub fn any_in_fight(&self) -> bool {
+        self.entries.values().any(|state| state.detection.in_fight)
     }
 
     pub fn set_all_not_player(&mut self) {
@@ -135,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn summon_title_does_not_replace_the_owning_character_during_combat() {
+    fn transient_summon_title_does_not_replace_the_owning_character() {
         let owner = window(7, "Le-Caillot-De-Tooitsu - WAKFU");
         let mut state = WindowTurnState::new(&owner);
 
@@ -145,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn character_title_updates_outside_combat() {
+    fn direct_character_title_replaces_a_stale_owner() {
         let owner = window(7, "Le-Caillot-De-Tooitsu - WAKFU");
         let mut state = WindowTurnState::new(&owner);
 

@@ -24,7 +24,7 @@ test("Kikimeter follows the combat log through file-change notifications", () =>
   assert.doesNotMatch(nativeSource, /KIKIMETER_POLL_INTERVAL/);
   assert.match(
     nativeSource,
-    /if meter_config\.log_path\.is_none\(\) \{[\s\S]*set_kikimeter_log_path\(Some\(log_path\.clone\(\)\)\)/,
+    /if meter_config\.log_path\.is_none\(\) \{[\s\S]*set_kikimeter_log_path\(Some\(configured_path\.clone\(\)\)\)/,
   );
 });
 
@@ -42,6 +42,15 @@ test("hidden Kikimeter keeps history monitoring while the module stays enabled",
     nativeSource.indexOf("fn set_kikimeter_log_path"),
   );
   assert.doesNotMatch(visibilityCommand, /configure_kikimeter_watcher/);
+});
+
+test("log-path reconfiguration delegates runtime changes to the transactional watcher setup", () => {
+  const pathCommand = nativeSource.slice(
+    nativeSource.indexOf("fn set_kikimeter_log_path"),
+    nativeSource.indexOf("fn set_kikimeter_opacity"),
+  );
+  assert.match(pathCommand, /configure_kikimeter_watcher/);
+  assert.doesNotMatch(pathCommand, /runtime\.(log_path|tailer|meter)/);
 });
 
 test("Focus runtime events do not fan out into Kikimeter webviews", () => {
@@ -62,9 +71,13 @@ test("combat-log updates only refresh the main settings window when history or h
   assert.match(nativeSource, /fn kikimeter_live_payload/);
   assert.match(nativeSource, /emit_to\("kikimeter", "kikimeter_snapshot", &live_payload\)/);
   assert.match(nativeSource, /pending_detected_players/);
+  const detectedCharacterPersistence = nativeSource.slice(
+    nativeSource.indexOf("fn persist_detected_characters"),
+    nativeSource.indexOf("fn queue_detected_characters"),
+  );
   assert.doesNotMatch(
-    nativeSource,
-    /fn persist_detected_characters[\s\S]*runtime\.meter\.snapshot\(\)\.players/,
+    detectedCharacterPersistence,
+    /runtime\.meter\.snapshot\(\)\.players/,
   );
 });
 

@@ -35,6 +35,14 @@ pub enum TurnEvent {
         character_name: String,
         timestamp: DateTime<Utc>,
     },
+    ActiveCharacterObserved {
+        window: WindowInfo,
+        character_name: String,
+        timestamp: DateTime<Utc>,
+    },
+    ActiveCharacterCleared {
+        timestamp: DateTime<Utc>,
+    },
     EndTurn {
         window: WindowInfo,
         character_name: String,

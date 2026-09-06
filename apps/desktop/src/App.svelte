@@ -896,13 +896,13 @@
 
               <div class="grid gap-4 md:grid-cols-2">
                 <div class="space-y-2">
-                  <p class="text-sm font-medium">Mesure affichée</p>
-                  <div class="flex flex-wrap gap-2" aria-label="Mesure affichée">
+                  <p class="text-sm font-medium">Trier les personnages par</p>
+                  <div class="flex flex-wrap gap-2" aria-label="Tri des personnages">
                     {#each KIKIMETER_METRICS as metric}
                       <button
                         type="button"
                         class={`grid h-11 w-11 place-items-center rounded-xl border transition hover:border-primary/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${$kikimeter.config.selected_metric === metric.id ? "border-primary bg-primary/10" : "border-border/40 bg-white/5"}`}
-                        aria-label={`Afficher : ${metric.label}`}
+                        aria-label={`Trier par : ${metric.label}`}
                         aria-pressed={$kikimeter.config.selected_metric === metric.id}
                         title={metric.label}
                         on:click={() =>

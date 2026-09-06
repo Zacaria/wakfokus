@@ -9,6 +9,7 @@ const switchSource = readFileSync(new URL("./components/ui/switch/Switch.svelte"
 const checkboxSource = readFileSync(new URL("./components/ui/checkbox/Checkbox.svelte", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const nativeSource = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
+const typesSource = readFileSync(new URL("./types.ts", import.meta.url), "utf8");
 
 test("Kikimeter configuration lives in a dedicated WakFocus tab", () => {
   assert.match(appSource, /TabsTrigger value="kikimeter">Kikimeter/);
@@ -28,10 +29,51 @@ test("compact Kikimeter has next-focus and active-player affordances without an 
   assert.match(overlaySource, /state = \{ \.\.\.state, \.\.\.event\.payload \}/);
 });
 
+test("compact Kikimeter retains snapshot rows while reporting a log error", () => {
+  assert.match(
+    overlaySource,
+    /\$: rankedPlayers = rankPlayers\(state\.snapshot\.players, selectedMetric\)/,
+  );
+  assert.doesNotMatch(overlaySource, /rankedPlayers = state\.error \? \[\]/);
+});
+
+test("compact Kikimeter shows all four live metrics in the approved ratio grid", () => {
+  assert.match(overlaySource, /\{#each KIKIMETER_METRICS as metric\}/);
+  assert.match(overlaySource, /class="metric-grid"/);
+  assert.match(overlaySource, /class="metric-item"/);
+  assert.match(overlaySource, /src=\{metric\.icon\}/);
+  assert.match(overlaySource, /formatter\.format\(metricValue\(player, metric\.id\)\)/);
+  assert.match(overlaySource, /maximumMetricValues/);
+  assert.match(overlaySource, /maximumValues\[metric\.id\]/);
+  assert.match(
+    overlaySource,
+    /\.bar-fill[^}]*background: var\(--metric-color\)/s,
+  );
+  assert.doesNotMatch(overlaySource, /\.bar-fill[^}]*var\(--meter-color\)/s);
+  assert.doesNotMatch(overlaySource, /class="metric-icon-rail"/);
+  assert.doesNotMatch(overlaySource, /chooseMetric/);
+
+  for (const color of ["#c9254b", "#e34b3d", "#45afc1", "#43b36b"]) {
+    assert.match(kikimeterSource, new RegExp(color));
+  }
+});
+
+test("active Kikimeter row uses a restrained Wakfu-blue turn rail around the portrait and metric grid", () => {
+  assert.match(overlaySource, /--turn-accent: #52c9ef/);
+  assert.match(overlaySource, /\.player-row\.is-active::before/);
+  assert.match(overlaySource, /\.player-row\.is-active::after/);
+  assert.match(overlaySource, /\.player-row\.is-active \.class-face/);
+  assert.match(overlaySource, /\.player-row\.is-active \.metric-grid[^{]*\{[^}]*box-shadow:/s);
+});
+
 test("frontend exposes durable character-history commands", () => {
   assert.match(apiSource, /set_kikimeter_character_class/);
   assert.match(apiSource, /reset_kikimeter_character/);
   assert.match(apiSource, /delete_kikimeter_character/);
+});
+
+test("frontend turn-event contract includes active-character clearing", () => {
+  assert.match(typesSource, /'active_character_cleared'/);
 });
 
 test("settings reload authoritative Kikimeter state after a failed mutation", () => {
@@ -55,10 +97,11 @@ test("character classes are selected from an accessible face grid instead of a d
   assert.match(appSource, /on:keydown=\{handleClassPickerKeydown\}/);
 });
 
-test("the selected Kikimeter metric uses the Stratfu icon rail instead of a dropdown", () => {
+test("Kikimeter settings use Stratfu icons to choose the player sort order", () => {
   assert.doesNotMatch(appSource, /kikimeterMetricOptions/);
+  assert.match(appSource, />Trier les personnages par</);
   assert.match(appSource, /KIKIMETER_METRICS as metric/);
-  assert.match(appSource, /aria-label=\{`Afficher : \$\{metric\.label\}`\}/);
+  assert.match(appSource, /aria-label=\{`Trier par : \$\{metric\.label\}`\}/);
   assert.match(appSource, /aria-pressed=\{\$kikimeter\.config\.selected_metric === metric\.id\}/);
   assert.match(appSource, /setKikimeterMetric\(metric\.id\)/);
   assert.match(appSource, /src=\{metric\.icon\}/);

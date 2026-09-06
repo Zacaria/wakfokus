@@ -21,6 +21,7 @@ Thumbs.db
 
 # Logs
 *.log
+!crates/combat-meter/tests/fixtures/*.log
 
 # Environment files
 .env

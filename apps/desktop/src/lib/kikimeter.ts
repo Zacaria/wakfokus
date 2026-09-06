@@ -154,6 +154,15 @@ export function metricValue(player: KikimeterPlayer, metric: KikimeterMetric): n
   }
 }
 
+export function maximumMetricValues(players: KikimeterPlayer[]): Record<KikimeterMetric, number> {
+  return {
+    dealt: Math.max(0, ...players.map((player) => metricValue(player, "dealt"))),
+    received: Math.max(0, ...players.map((player) => metricValue(player, "received"))),
+    healing: Math.max(0, ...players.map((player) => metricValue(player, "healing"))),
+    shields: Math.max(0, ...players.map((player) => metricValue(player, "shields"))),
+  };
+}
+
 export function rankPlayers(players: KikimeterPlayer[], metric: KikimeterMetric): KikimeterPlayer[] {
   return [...players].sort((left, right) => {
     const metricDifference = metricValue(right, metric) - metricValue(left, metric);
@@ -163,7 +172,7 @@ export function rankPlayers(players: KikimeterPlayer[], metric: KikimeterMetric)
 
 export function percentOfMax(value: number, maximum: number): number {
   if (maximum <= 0 || value <= 0) return 0;
-  return Math.round(Math.min(100, (value / maximum) * 100));
+  return Math.min(100, (value / maximum) * 100);
 }
 
 export function keyboardNudge(key: string, shifted: boolean): { x: number; y: number } | null {

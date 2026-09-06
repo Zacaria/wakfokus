@@ -5,18 +5,18 @@
     focusNextWindow,
     getKikimeterState,
     nudgeKikimeter,
-    setKikimeterMetric,
   } from "$lib/api";
   import {
     applyAuthoritativeMutation,
     classAsset,
     keyboardNudge,
     KIKIMETER_METRICS,
+    maximumMetricValues,
     metricValue,
     percentOfMax,
     rankPlayers,
   } from "$lib/kikimeter";
-  import type { KikimeterMetric, KikimeterStatePayload } from "$lib/types";
+  import type { KikimeterStatePayload } from "$lib/types";
 
   const demoMode = new URLSearchParams(window.location.search).has("demo");
   const emptyState: KikimeterStatePayload = {
@@ -51,6 +51,9 @@
         { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 48210, damage_received: 9640, healing: 1280, shields: 6200, eliminations: 4, suffered_kos: 0 },
         { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 36140, damage_received: 12880, healing: 8420, shields: 2400, eliminations: 2, suffered_kos: 0 },
         { name: "Rook", breed: 1, player_id: 103, damage_dealt: 21980, damage_received: 15110, healing: 520, shields: 9800, eliminations: 1, suffered_kos: 0 },
+        { name: "Gold-Eye", breed: 3, player_id: 104, damage_dealt: 18940, damage_received: 7420, healing: 0, shields: 5100, eliminations: 1, suffered_kos: 0 },
+        { name: "Moss-Kin", breed: 11, player_id: 105, damage_dealt: 12760, damage_received: 6080, healing: 4720, shields: 1800, eliminations: 0, suffered_kos: 0 },
+        { name: "Ash-Step", breed: 4, player_id: 106, damage_dealt: 9860, damage_received: 11240, healing: 0, shields: 760, eliminations: 0, suffered_kos: 0 },
       ],
     },
     active_character: "Fae-Lin",
@@ -61,9 +64,8 @@
   let formatter = new Intl.NumberFormat("en-US");
 
   $: selectedMetric = state.config.selected_metric;
-  $: selectedDefinition = KIKIMETER_METRICS.find((metric) => metric.id === selectedMetric) ?? KIKIMETER_METRICS[0];
-  $: rankedPlayers = state.error ? [] : rankPlayers(state.snapshot.players, selectedMetric);
-  $: maximumValue = Math.max(0, ...rankedPlayers.map((player) => metricValue(player, selectedMetric)));
+  $: rankedPlayers = rankPlayers(state.snapshot.players, selectedMetric);
+  $: maximumValues = maximumMetricValues(rankedPlayers);
   $: statusText = getStatusText(state);
 
   onMount(() => {
@@ -117,15 +119,6 @@
     localError = result.error ?? "";
   }
 
-  function chooseMetric(metric: KikimeterMetric) {
-    if (demoMode) {
-      state = { ...state, config: { ...state.config, selected_metric: metric } };
-      return;
-    }
-    void run(() => setKikimeterMetric(metric));
-  }
-
-
   function moveWithKeyboard(event: KeyboardEvent) {
     const movement = keyboardNudge(event.key, event.shiftKey);
     if (!movement) return;
@@ -161,12 +154,12 @@
 
 <div
   class="kikimeter-root"
-  style={`--overlay-scale:${state.config.scale / 100};--overlay-opacity:${state.config.opacity / 100};--meter-color:${selectedDefinition.color}`}
+  style={`--overlay-scale:${state.config.scale / 100};--overlay-opacity:${state.config.opacity / 100}`}
 >
   <section
     class="meter-overlay"
     class:is-paused={state.snapshot.status === "paused"}
-    data-selected-metric={selectedMetric}
+    data-sort-metric={selectedMetric}
     aria-label="Kikimeter live encounter"
   >
     <button
@@ -181,19 +174,6 @@
     </button>
 
     <div class="meter-toolbar">
-      <nav class="metric-icon-rail" aria-label="Metric mode">
-        {#each KIKIMETER_METRICS as metric}
-          <button
-            type="button"
-            aria-label={metric.label}
-            title={metric.label}
-            aria-pressed={metric.id === selectedMetric}
-            on:click={() => chooseMetric(metric.id)}
-          >
-            <img src={metric.icon} alt="" />
-          </button>
-        {/each}
-      </nav>
       <div class="toolbar-tail">
         {#if state.error || localError || (state.snapshot.status !== "active" && state.snapshot.status !== "waiting")}
           <span class:warn={state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
@@ -206,11 +186,10 @@
 
     <span class="sr-only" aria-live="polite">{statusText}</span>
     <section class="ranked">
-      <h2 class="sr-only">{selectedDefinition.label}</h2>
+      <h2 class="sr-only">All combat metrics</h2>
       {#if rankedPlayers.length}
         <div class="player-list">
           {#each rankedPlayers.slice(0, 6) as player (player.player_id ?? player.name)}
-            {@const value = metricValue(player, selectedMetric)}
             {@const portrait = classAsset(effectiveBreed(player.name, player.breed))}
             {@const active = isActiveCharacter(player.name)}
             <div class="player-row" class:is-active={active} aria-current={active ? "true" : undefined}>
@@ -220,12 +199,21 @@
               {:else}
                 <span class="class-fallback" aria-hidden="true">{player.name.slice(0, 1)}</span>
               {/if}
-              <div class="person">
-                <div class="bar">
-                  <span class="bar-fill" style={`--value:${percentOfMax(value, maximumValue)}%`}></span>
-                  <strong class="bar-name">{player.name}</strong>
-                  <strong class="bar-value">{formatter.format(value)}</strong>
-                </div>
+              <strong class="player-name">{player.name}</strong>
+              <div class="metric-grid">
+                {#each KIKIMETER_METRICS as metric}
+                  <div
+                    class="metric-item"
+                    style={`--metric-color:${metric.color}`}
+                    aria-label={`${metric.label}: ${formatter.format(metricValue(player, metric.id))}`}
+                  >
+                    <img class="metric-icon" src={metric.icon} alt="" title={metric.label} />
+                    <div class="bar">
+                      <span class="bar-fill" style={`--value:${percentOfMax(metricValue(player, metric.id), maximumValues[metric.id])}%`}></span>
+                      <strong class="bar-value">{formatter.format(metricValue(player, metric.id))}</strong>
+                    </div>
+                  </div>
+                {/each}
               </div>
             </div>
           {/each}
@@ -246,34 +234,34 @@
   button { font: inherit; }
   button:focus-visible { outline: 2px solid rgba(255,255,255,.72); outline-offset: 2px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-  .kikimeter-root { position: relative; width: 420px; min-height: 260px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .kikimeter-root { --turn-accent: #52c9ef; position: relative; width: 420px; min-height: 260px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   .meter-overlay { position: relative; width: 420px; padding: 5px 7px 7px; border-radius: 9px; background: rgba(29,30,34,var(--overlay-opacity)); box-shadow: 0 4px 16px rgba(0,0,0,.2); }
   .meter-overlay.is-paused { filter: saturate(.65); }
-  .overlay-drag-handle, .metric-icon-rail button, .next-window { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
+  .overlay-drag-handle, .next-window { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
   .overlay-drag-handle { position: absolute; top: 6px; left: 50%; z-index: 3; transform: translateX(-50%); cursor: grab; }
-  .overlay-drag-handle:hover, .metric-icon-rail button:hover, .next-window:hover { color: white; background: rgba(255,255,255,.09); }
+  .overlay-drag-handle:hover, .next-window:hover { color: white; background: rgba(255,255,255,.09); }
   .overlay-drag-handle svg { width: 17px; height: 8px; fill: currentColor; pointer-events: none; }
-  .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: space-between; }
-  .metric-icon-rail { display: flex; align-items: center; gap: 2px; }
-  .metric-icon-rail button[aria-pressed="true"] { color: white; background: rgba(255,255,255,.14); box-shadow: inset 0 -2px var(--meter-color); }
-  .metric-icon-rail img { width: 22px; height: 22px; display: block; }
+  .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: flex-end; }
   .toolbar-tail { display: flex; align-items: center; gap: 1px; }
   .next-window svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .ranked { padding: 0; }
   .player-list { display: grid; }
-  .player-row { min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
-  .player-row.is-active .class-face, .player-row.is-active .class-fallback { filter: drop-shadow(0 0 4px rgba(255,255,255,.9)); }
-  .player-row.is-active .bar { outline: 2px solid rgba(255,255,255,.82); outline-offset: -2px; }
+  .player-row { position: relative; min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
+  .player-row.is-active::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: -2px; width: 2px; border-radius: 999px; background: var(--turn-accent); box-shadow: 0 0 5px rgba(82,201,239,.78); }
+  .player-row.is-active::after { content: ""; position: absolute; top: 50%; left: 0; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--turn-accent); filter: drop-shadow(0 0 3px rgba(82,201,239,.72)); transform: translateY(-50%); }
+  .player-row.is-active .class-face, .player-row.is-active .class-fallback { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--turn-accent), 0 0 6px rgba(82,201,239,.72); }
+  .player-row.is-active .metric-grid { border-radius: 5px; box-shadow: 0 0 0 1px rgba(164,236,255,.9), 0 0 6px rgba(82,201,239,.58); }
   .class-face, .class-fallback { width: 30px; height: 30px; flex: 0 0 30px; }
   .class-face { object-fit: contain; }
   .class-fallback { display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.14); color: white; font-weight: 700; font-size: 12px; }
   .class-fallback[hidden] { display: none; }
-  .person { min-width: 0; flex: 1; }
-  .bar { position: relative; height: 28px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--meter-color) 24%, rgba(255,255,255,.08)); }
-  .bar-fill { position: absolute; inset: 0 auto 0 0; width: var(--value); height: 100%; border-radius: 999px; background: var(--meter-color); transition: width 160ms ease, background-color 120ms ease; }
-  .bar-name, .bar-value { position: absolute; top: 50%; z-index: 1; transform: translateY(-50%); color: white; font-size: 12px; line-height: 1; text-shadow: 0 1px 2px rgba(0,0,0,.75); }
-  .bar-name { left: 8px; max-width: calc(100% - 82px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar-value { right: 8px; font-variant-numeric: tabular-nums; }
+  .player-name { width: 86px; min-width: 0; overflow: hidden; color: white; font-size: 12px; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
+  .metric-grid { min-width: 0; flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 7px; padding: 1px; }
+  .metric-item { min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 2px; }
+  .metric-icon { width: 13px; height: 13px; display: block; object-fit: contain; }
+  .bar { position: relative; height: 14px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--metric-color) 17%, rgba(255,255,255,.075)); }
+  .bar-fill { position: absolute; inset: 0 auto 0 0; width: var(--value); height: 100%; border-radius: 999px; background: var(--metric-color); transition: width 160ms ease, background-color 120ms ease; }
+  .bar-value { position: absolute; top: 50%; right: 3px; z-index: 1; transform: translateY(-50%); color: white; font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
   .empty-state { min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; color: rgba(245,247,249,.72); font-size: 12px; }
   .state-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: rgba(245,247,249,.55); }
   .state-dot.warn { background: #d6a441; }

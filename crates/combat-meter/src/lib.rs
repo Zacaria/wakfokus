@@ -36,6 +36,10 @@ static PLAYER_KO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?)\s+est KO\s+!\s*$")
         .expect("valid player KO regex")
 });
+static OUT_OF_COMBAT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[Information \(combat\)\]\s+(.+?)\s+est hors-combat\s+!\s*$")
+        .expect("valid out-of-combat regex")
+});
 static DAMAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+-([0-9][0-9 ]*)\s+PV")
         .expect("valid damage regex")
@@ -153,6 +157,17 @@ impl CombatMeter {
             return;
         }
 
+        if line.contains("on quitte le monde") {
+            if self.status != EncounterStatus::Waiting {
+                self.status = EncounterStatus::Ended;
+            }
+            self.recent_log_events.clear();
+            self.mirrored_client_copies = 0;
+            self.current_caster = None;
+            self.recent_damage_sources.clear();
+            return;
+        }
+
         if line.contains("[FIGHT] End fight")
             || line.contains("Combat terminé")
             || line.contains("NetInFight Removed")
@@ -219,15 +234,17 @@ impl CombatMeter {
         if let Some(captures) = PLAYER_KO.captures(&line) {
             self.ensure_encounter();
             let name = normalize_entity(&captures[1]);
-            let finishing_source = self.recent_damage_sources.remove(&name);
             if let Some(player) = self.players.get_mut(&name) {
                 player.suffered_kos = player.suffered_kos.saturating_add(1);
             }
-            if let Some(caster) = finishing_source.filter(|caster| caster != &name) {
-                if let Some(player) = self.players.get_mut(&caster) {
-                    player.eliminations = player.eliminations.saturating_add(1);
-                }
-            }
+            self.attribute_elimination(&name);
+            return;
+        }
+
+        if let Some(captures) = OUT_OF_COMBAT.captures(&line) {
+            self.ensure_encounter();
+            let name = normalize_entity(&captures[1]);
+            self.attribute_elimination(&name);
             return;
         }
 
@@ -238,10 +255,15 @@ impl CombatMeter {
                 self.ignored_lines += 1;
                 return;
             };
+            let caster = self.current_caster.clone();
+            if caster.as_ref() == Some(&target) {
+                self.recent_damage_sources.remove(&target);
+                return;
+            }
             if let Some(player) = self.players.get_mut(&target) {
                 player.damage_received = player.damage_received.saturating_add(amount);
             }
-            if let Some(caster) = self.current_caster.clone() {
+            if let Some(caster) = caster {
                 self.recent_damage_sources
                     .insert(target.clone(), caster.clone());
                 if let Some(player) = self.players.get_mut(&caster) {
@@ -321,6 +343,15 @@ impl CombatMeter {
         self.current_caster = None;
         self.recent_damage_sources.clear();
         self.ignored_lines = 0;
+    }
+
+    fn attribute_elimination(&mut self, target: &str) {
+        let finishing_source = self.recent_damage_sources.remove(target);
+        if let Some(caster) = finishing_source.filter(|caster| caster != target) {
+            if let Some(player) = self.players.get_mut(&caster) {
+                player.eliminations = player.eliminations.saturating_add(1);
+            }
+        }
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -566,12 +597,15 @@ impl LogTailer {
             line.contains("[FIGHT] End fight")
                 || line.contains("Combat terminé")
                 || line.contains("NetInFight Removed")
+                || line.contains("on quitte le monde")
         });
         let recovery_start = lines
             .iter()
             .enumerate()
             .skip(last_end.map_or(0, |index| index + 1))
-            .find_map(|(index, line)| line.contains("CREATION DU COMBAT").then_some(index));
+            .find_map(|(index, line)| {
+                (line.contains("CREATION DU COMBAT") || PLAYER_JOIN.is_match(line)).then_some(index)
+            });
         let recovered = recovery_start
             .map(|index| lines[index..].to_vec())
             .unwrap_or_default();
@@ -714,6 +748,61 @@ pub fn discover_log_file() -> Option<PathBuf> {
     candidate_log_paths(home.as_deref(), app_data.as_deref())
         .into_iter()
         .find(|path| path.is_file())
+}
+
+fn log_family_root(path: &Path) -> PathBuf {
+    let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+        return path.to_path_buf();
+    };
+    let root_name = file_name
+        .rsplit_once('.')
+        .filter(|(root, suffix)| {
+            root.ends_with(".log")
+                && !suffix.is_empty()
+                && suffix.chars().all(|value| value.is_ascii_digit())
+        })
+        .map_or(file_name, |(root, _)| root);
+    path.with_file_name(root_name)
+}
+
+pub fn is_related_log_path(configured_path: &Path, candidate_path: &Path) -> bool {
+    let root = log_family_root(configured_path);
+    if candidate_path.parent() != root.parent() {
+        return false;
+    }
+    let Some(root_name) = root.file_name().and_then(|name| name.to_str()) else {
+        return candidate_path == root;
+    };
+    let Some(candidate_name) = candidate_path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    candidate_name == root_name
+        || candidate_name
+            .strip_prefix(root_name)
+            .and_then(|suffix| suffix.strip_prefix('.'))
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.chars().all(|value| value.is_ascii_digit())
+            })
+}
+
+pub fn freshest_related_log_file(configured_path: &Path) -> Option<PathBuf> {
+    let root = log_family_root(configured_path);
+    let parent = root.parent()?;
+    fs::read_dir(parent)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && is_related_log_path(&root, path))
+        .filter_map(|path| {
+            let modified = fs::metadata(&path).ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .max_by(|(left_modified, left_path), (right_modified, right_path)| {
+            left_modified
+                .cmp(right_modified)
+                .then_with(|| left_path.cmp(right_path))
+        })
+        .map(|(_, path)| path)
 }
 
 pub fn candidate_log_paths(home: Option<&Path>, app_data: Option<&Path>) -> Vec<PathBuf> {

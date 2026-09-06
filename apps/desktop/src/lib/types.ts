@@ -199,7 +199,7 @@ export interface AppStatePayload {
 }
 
 export interface TurnEventPayload {
-  kind: 'player_turn' | 'end_turn' | 'permission_required' | 'permission_restored';
+  kind: 'player_turn' | 'active_character_observed' | 'active_character_cleared' | 'end_turn' | 'permission_required' | 'permission_restored';
   character_name?: string;
   timestamp: string;
   window_handle?: number;
