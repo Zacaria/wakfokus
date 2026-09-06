@@ -62,6 +62,13 @@
 - [x] 4.27 Replace the single-metric overlay with the approved compact two-by-two ratio grid, showing all four exact values with their established icons and colors, scaling each metric to its own encounter leader, and retaining move and next-client controls.
 - [x] 4.28 Detect numbered sibling Wakfu logs from concurrent clients, switch only while waiting or after an encounter ends, and recover a partial fight when the selected client missed its creation marker.
 - [x] 4.29 Keep the completed encounter visible through idle time and idle source rotation, replacing it only when the next encounter starts or the user explicitly resets it.
+- [x] 4.30 Migrate the atomic local history file to retain at most 50 stable, timestamped complete or explicitly ended partial encounter snapshots without adding partial values to lifetime totals.
+- [x] 4.31 Add overlay single-chevron browsing with `LIVE`, archive position/time, partial labeling, per-fight independent metric scales, no historical active-row highlight, and one-time live return when a new fight starts.
+- [x] 4.32 Replace the next-client double-chevron with an accessible overlapping-windows cycle icon that cannot be confused with fight chronology.
+- [x] 4.33 Add separate Character/Fight Statistics views with a chronological fight list, complete two-by-two selected-fight detail, and confirmed detail-history clearing that preserves aggregates and current state.
+- [x] 4.34 Cover version-1 migration, 50-entry eviction, partial archival boundaries, clear-history isolation, navigation boundaries, and live-return behavior with backend and frontend regressions.
+- [x] 4.35 Bound failed-persistence retry state to 50 completed snapshots and 256 recently observed identities, with a sticky visible data-loss error on eviction.
+- [x] 4.36 Keep recovered live encounters visibly marked partial independently from their active runtime status.
 
 ## 5. Full Kikimeter parity release gate
 - [ ] 5.1 Inventory every observable Amaliassistant Kikimeter behavior into a parity matrix, including metrics, encounter lifecycle, summon patterns, player ordering, XP/progress, loot tracking, class/breed metadata, display normalization, and supported configuration.

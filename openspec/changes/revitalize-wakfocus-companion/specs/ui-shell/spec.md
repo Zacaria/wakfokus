@@ -48,12 +48,25 @@ The Kikimeter window MUST present the current encounter and all four direct comb
 #### Scenario: Empty or partial encounter
 - **GIVEN** no complete encounter is available or monitoring began mid-fight
 - **WHEN** the Kikimeter window is visible
-- **THEN** it distinguishes waiting from partial data and offers the smallest relevant recovery action.
+- **THEN** it distinguishes waiting from partial data and offers the smallest relevant recovery action
+- **AND** a recovered live encounter remains visibly marked partial even when its runtime status is active.
 
 #### Scenario: Advance to the next Wakfu client
 - **GIVEN** the Kikimeter overlay is interactive
 - **WHEN** the user activates the icon-only next-client control in the right side of its header
-- **THEN** WakFocus invokes the same next-window focus behavior as the legacy Focus overlay and exposes an accessible name and tooltip without showing configuration.
+- **THEN** WakFocus invokes the same next-window focus behavior as the legacy Focus overlay and exposes an accessible name and tooltip without showing configuration
+- **AND** its overlapping-window cycle glyph is visually distinct from the single chronological chevrons used for fight history.
+
+#### Scenario: Browse recent fights in the overlay
+- **GIVEN** one or more archived fight details exist
+- **WHEN** the user activates the older or newer single-chevron control
+- **THEN** the overlay renders that immutable encounter with its own per-metric maxima, completion time, archive position, and partial marker
+- **AND** historical rows do not show the live active-character highlight.
+
+#### Scenario: A new fight starts while history is selected
+- **GIVEN** the overlay is showing an archived fight
+- **WHEN** a new complete or recovered encounter starts
+- **THEN** the selection returns to `LIVE` once and subsequent combat updates do not prevent deliberate history browsing.
 
 #### Scenario: Active turn belongs to a summon or unknown entity
 - **GIVEN** Focus reports a summon, enemy, or unmatched active name
@@ -91,7 +104,7 @@ The Kikimeter overlay MUST support persistent placement, adjustable opacity and 
 #### Scenario: Overlay header remains play-focused
 - **GIVEN** the Kikimeter overlay is visible
 - **WHEN** the user inspects its header
-- **THEN** the move handle and next-client action are available while metric selectors and the former three-dot configuration menu are absent.
+- **THEN** the move handle, compact fight-history navigation, and next-client action are available while metric selectors and the former three-dot configuration menu are absent.
 
 #### Scenario: Play with click-through enabled
 - **GIVEN** click-through is enabled for Kikimeter
@@ -136,7 +149,7 @@ The WakFocus settings window MUST provide one Kikimeter tab for overlay controls
 - **AND** they return automatically when Wakfu becomes foreground again.
 
 ### Requirement: Scalable character statistics workspace
-The WakFocus settings window MUST provide a dedicated Statistics tab that remains usable with many known characters and compares only complete locally archived combat data.
+The WakFocus settings window MUST provide a dedicated Statistics tab that remains usable with many known characters, compares complete local aggregate data, and exposes detailed browsing of the newest 50 archived fights.
 
 #### Scenario: Explore a large character roster
 - **GIVEN** direct players have been detected across more records than fit in the visible roster
@@ -167,6 +180,17 @@ The WakFocus settings window MUST provide a dedicated Statistics tab that remain
 - **GIVEN** the user compares characters or resizes the settings window
 - **WHEN** the main WakFocus window renders
 - **THEN** it opens at a graph-readable desktop size, remains resizable, and keeps the roster and comparison canvas independently scrollable at its supported minimum size.
+
+#### Scenario: Inspect one archived fight
+- **GIVEN** detailed fight history exists
+- **WHEN** the user switches Statistics to Fights and selects an entry
+- **THEN** the sidebar identifies its date, time, complete or partial state, and participant count
+- **AND** the detail canvas shows every direct player with all four exact metrics, established icons and colors, and independent per-metric maxima.
+
+#### Scenario: Clear only detailed fights
+- **GIVEN** detailed fights and character aggregates exist
+- **WHEN** the user confirms the dedicated Clear fight history action
+- **THEN** the fight list becomes empty while character totals and current encounter data remain available.
 
 ### Requirement: First-run setup
 The shell MUST guide users through required Focus permissions and Kikimeter log configuration without implying that both modules must be enabled.

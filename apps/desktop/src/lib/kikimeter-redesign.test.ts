@@ -32,7 +32,7 @@ test("compact Kikimeter has next-focus and active-player affordances without an 
 test("compact Kikimeter retains snapshot rows while reporting a log error", () => {
   assert.match(
     overlaySource,
-    /\$: rankedPlayers = rankPlayers\(state\.snapshot\.players, selectedMetric\)/,
+    /\$: rankedPlayers = rankPlayers\(viewedSnapshot\.players, selectedMetric\)/,
   );
   assert.doesNotMatch(overlaySource, /rankedPlayers = state\.error \? \[\]/);
 });
@@ -70,6 +70,42 @@ test("frontend exposes durable character-history commands", () => {
   assert.match(apiSource, /set_kikimeter_character_class/);
   assert.match(apiSource, /reset_kikimeter_character/);
   assert.match(apiSource, /delete_kikimeter_character/);
+  assert.match(apiSource, /clear_kikimeter_fight_history/);
+  assert.match(typesSource, /encounters: KikimeterEncounterHistory\[\]/);
+});
+
+test("overlay history navigation uses single chevrons and a distinct client-cycle icon", () => {
+  assert.match(overlaySource, /aria-label="Combat précédent"/);
+  assert.match(overlaySource, /aria-label="Combat suivant"/);
+  assert.match(overlaySource, /olderFightCursor/);
+  assert.match(overlaySource, /newerFightCursor/);
+  assert.match(overlaySource, /history-marker/);
+  assert.match(overlaySource, /class="window-cycle-icon"/);
+  assert.doesNotMatch(overlaySource, /M8 5l5 5-5 5/);
+});
+
+test("recovered partial live fights expose their partial state", () => {
+  const statusFunction = overlaySource.match(
+    /function getStatusText\(payload: KikimeterStatePayload\) \{[\s\S]*?\n  \}/,
+  )?.[0] ?? "";
+  const toolbarTail = overlaySource.match(
+    /<div class="toolbar-tail">[\s\S]*?<\/div>/,
+  )?.[0] ?? "";
+
+  assert.match(statusFunction, /payload\.snapshot\.partial/);
+  assert.ok(
+    statusFunction.indexOf("payload.snapshot.partial")
+      < statusFunction.indexOf('payload.snapshot.status === "active"'),
+  );
+  assert.match(toolbarTail, /\{#if[^}]*state\.snapshot\.partial/);
+});
+
+test("Statistics exposes per-fight detail and an independently confirmed clear action", () => {
+  assert.match(appSource, /statisticsView/);
+  assert.match(appSource, /value="fights"/);
+  assert.match(appSource, /selectedStatisticsEncounter/);
+  assert.match(appSource, /clearKikimeterFightHistory/);
+  assert.match(appSource, /Effacer les 50 derniers combats/);
 });
 
 test("frontend turn-event contract includes active-character clearing", () => {
@@ -80,10 +116,10 @@ test("settings reload authoritative Kikimeter state after a failed mutation", ()
   assert.match(appSource, /catch \(error\)[\s\S]*getKikimeterState\(\)/);
 });
 
-test("destructive character-history deletion requires named confirmation", () => {
+test("destructive character-total deletion requires named confirmation without rewriting fights", () => {
   assert.match(
     appSource,
-    /handleDeleteKikimeterCharacter\(name: string\)[\s\S]*confirm\(`Supprimer "\$\{name\}" et tout son historique \?`\)/,
+    /handleDeleteKikimeterCharacter\(name: string\)[\s\S]*confirm\(`Supprimer la fiche de "\$\{name\}" et ses totaux \? Les combats archivés resteront disponibles\.`\)/,
   );
 });
 

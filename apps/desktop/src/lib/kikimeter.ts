@@ -1,8 +1,10 @@
 import type {
   KikimeterCharacterHistory,
   KikimeterConfig,
+  KikimeterEncounterHistory,
   KikimeterMetric,
   KikimeterPlayer,
+  KikimeterSnapshot,
 } from "$lib/types";
 
 export type KikimeterHistoryMetric =
@@ -59,11 +61,83 @@ export const KIKIMETER_METRICS: Array<{
   color: string;
   icon: string;
 }> = [
-  { id: "dealt", label: "Damage dealt", color: "#c9254b", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
-  { id: "received", label: "Damage received", color: "#e34b3d", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
-  { id: "healing", label: "Healing", color: "#45afc1", icon: "/assets/kikimeter/metrics/HP.png" },
-  { id: "shields", label: "Shields", color: "#43b36b", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
+  { id: "dealt", label: "Dégâts infligés", color: "#c9254b", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
+  { id: "received", label: "Dégâts reçus", color: "#e34b3d", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
+  { id: "healing", label: "Soins", color: "#45afc1", icon: "/assets/kikimeter/metrics/HP.png" },
+  { id: "shields", label: "Armure donnée", color: "#43b36b", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
 ];
+
+export function newestEncounters(
+  encounters: KikimeterEncounterHistory[],
+): KikimeterEncounterHistory[] {
+  return [...encounters].reverse();
+}
+
+function encounterMatchesSnapshot(
+  snapshot: KikimeterSnapshot,
+  encounter: KikimeterEncounterHistory,
+): boolean {
+  if (
+    snapshot.status !== "ended" ||
+    snapshot.partial !== encounter.partial ||
+    snapshot.players.length !== encounter.players.length
+  ) {
+    return false;
+  }
+  return snapshot.players.every((player, index) => {
+    const archived = encounter.players[index];
+    return archived !== undefined &&
+      player.name === archived.name &&
+      player.breed === archived.breed &&
+      player.player_id === archived.player_id &&
+      player.damage_dealt === archived.damage_dealt &&
+      player.damage_received === archived.damage_received &&
+      player.healing === archived.healing &&
+      player.shields === archived.shields &&
+      player.eliminations === archived.eliminations &&
+      player.suffered_kos === archived.suffered_kos;
+  });
+}
+
+export function olderFightCursor(
+  cursor: number | null,
+  liveSnapshot: KikimeterSnapshot,
+  newestFirst: KikimeterEncounterHistory[],
+): number | null {
+  if (newestFirst.length === 0) return null;
+  if (cursor === null) {
+    const firstOlder = encounterMatchesSnapshot(liveSnapshot, newestFirst[0]) ? 1 : 0;
+    return firstOlder < newestFirst.length ? firstOlder : null;
+  }
+  return Math.min(cursor + 1, newestFirst.length - 1);
+}
+
+export function newerFightCursor(cursor: number | null): number | null {
+  if (cursor === null || cursor <= 0) return null;
+  return cursor - 1;
+}
+
+export function fightHistoryPosition(cursor: number, encounterCount: number): number {
+  return Math.max(1, encounterCount - cursor);
+}
+
+export function rebaseFightCursor(
+  selectedEncounterId: number | null,
+  newestFirst: KikimeterEncounterHistory[],
+): number | null {
+  if (selectedEncounterId === null) return null;
+  const index = newestFirst.findIndex((encounter) => encounter.id === selectedEncounterId);
+  return index >= 0 ? index : null;
+}
+
+export function shouldReturnToLive(
+  _previous: KikimeterSnapshot,
+  _next: KikimeterSnapshot,
+  previousGeneration: number,
+  nextGeneration: number,
+): boolean {
+  return previousGeneration !== nextGeneration;
+}
 
 export const KIKIMETER_HISTORY_METRICS: Array<{
   id: keyof Pick<

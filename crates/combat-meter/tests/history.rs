@@ -22,6 +22,21 @@ fn completed_player(damage: u64, kos: u64) -> EncounterSnapshot {
     }
 }
 
+fn ended_partial_player(damage: u64) -> EncounterSnapshot {
+    EncounterSnapshot {
+        status: EncounterStatus::Ended,
+        partial: true,
+        players: vec![PlayerStats {
+            name: "Nim-Aster".to_string(),
+            breed: Some(8),
+            player_id: Some(101),
+            damage_dealt: damage,
+            ..PlayerStats::default()
+        }],
+        ignored_lines: 0,
+    }
+}
+
 #[test]
 fn lifetime_history_persists_complete_fights_and_character_controls() {
     let temp = TempDir::new().unwrap();
@@ -166,4 +181,105 @@ fn existing_history_without_eliminations_loads_with_a_zero_default() {
     let character = &history.snapshot().characters[0];
     assert_eq!(character.eliminations, 0);
     assert_eq!(character.fights, 2);
+}
+
+#[test]
+fn explicitly_ended_partial_encounter_is_archived_without_aggregating() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("kikimeter-history.json");
+    let mut store = CharacterHistoryStore::open(path).unwrap();
+
+    assert!(store
+        .record_completed_encounter(&ended_partial_player(9_999))
+        .unwrap());
+
+    let snapshot = store.snapshot();
+    assert!(snapshot.characters.is_empty());
+    assert_eq!(snapshot.encounters.len(), 1);
+    assert!(snapshot.encounters[0].partial);
+    assert_eq!(snapshot.encounters[0].players[0].name, "Nim-Aster");
+    assert_eq!(snapshot.encounters[0].players[0].damage_dealt, 9_999);
+}
+
+#[test]
+fn completed_encounter_identity_and_timestamp_survive_restart() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("kikimeter-history.json");
+    let mut store = CharacterHistoryStore::open(&path).unwrap();
+
+    store
+        .record_completed_encounter(&completed_player(120, 1))
+        .unwrap();
+    let first = store.snapshot().encounters[0].clone();
+
+    let reopened = CharacterHistoryStore::open(path).unwrap();
+    let restored = &reopened.snapshot().encounters[0];
+    assert_eq!(restored.id, first.id);
+    assert_eq!(restored.completed_at_ms, first.completed_at_ms);
+    assert_eq!(restored.players, first.players);
+    assert!(!restored.partial);
+}
+
+#[test]
+fn detailed_history_keeps_only_the_newest_fifty_encounters() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("kikimeter-history.json");
+    let mut store = CharacterHistoryStore::open(path).unwrap();
+
+    for damage in 0..51 {
+        store
+            .record_completed_encounter(&completed_player(damage, 0))
+            .unwrap();
+    }
+
+    let encounters = &store.snapshot().encounters;
+    assert_eq!(encounters.len(), 50);
+    assert_eq!(encounters[0].players[0].damage_dealt, 1);
+    assert_eq!(encounters[49].players[0].damage_dealt, 50);
+    assert!(encounters.windows(2).all(|pair| pair[0].id < pair[1].id));
+}
+
+#[test]
+fn clearing_detailed_history_preserves_character_totals() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("kikimeter-history.json");
+    let mut store = CharacterHistoryStore::open(path).unwrap();
+    store
+        .record_completed_encounter(&completed_player(120, 1))
+        .unwrap();
+
+    assert!(store.clear_encounters().unwrap());
+
+    let snapshot = store.snapshot();
+    assert!(snapshot.encounters.is_empty());
+    assert_eq!(snapshot.characters.len(), 1);
+    assert_eq!(snapshot.characters[0].damage_dealt, 120);
+    assert_eq!(snapshot.characters[0].fights, 1);
+}
+
+#[test]
+fn version_one_history_migrates_without_losing_character_totals() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("kikimeter-history.json");
+    fs::write(
+        &path,
+        r#"{
+  "version": 1,
+  "characters": [{
+    "name": "Legacy-Aster",
+    "damage_dealt": 120,
+    "fights": 2,
+    "suffered_kos": 1
+  }]
+}"#,
+    )
+    .unwrap();
+
+    let history = CharacterHistoryStore::open(path).unwrap();
+    let snapshot = history.snapshot();
+    assert_eq!(snapshot.version, 2);
+    assert!(snapshot.encounters.is_empty());
+    assert_eq!(snapshot.characters[0].name, "Legacy-Aster");
+    assert_eq!(snapshot.characters[0].damage_dealt, 120);
+    assert_eq!(snapshot.characters[0].fights, 2);
 }

@@ -332,6 +332,64 @@ fn complete_encounter_is_finalized_once_with_explicit_player_ko() {
 }
 
 #[test]
+fn explicitly_ended_partial_encounter_is_finalized_for_detail_history() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+        "[Information (combat)] Nim-Aster lance le sort Impact",
+        "[Information (combat)] Bouftou: -120 PV (Air)",
+        "[FIGHT] End fight with id 1",
+    ] {
+        meter.process_line(line);
+    }
+
+    let completed = meter.take_completed_encounter().unwrap();
+    assert_eq!(completed.status, EncounterStatus::Ended);
+    assert!(completed.partial);
+    assert_eq!(completed.players[0].damage_dealt, 120);
+    assert!(meter.take_completed_encounter().is_none());
+}
+
+#[test]
+fn encounter_generation_increments_for_back_to_back_creation_markers() {
+    let mut meter = CombatMeter::default();
+
+    meter.process_line("[FIGHT] CREATION DU COMBAT");
+    let first_generation = meter.encounter_generation();
+    meter.process_line("[FIGHT] CREATION DU COMBAT");
+
+    assert!(first_generation > 0);
+    assert_eq!(meter.encounter_generation(), first_generation + 1);
+}
+
+#[test]
+fn encounter_generation_increments_when_a_partial_fight_is_recovered() {
+    let mut meter = CombatMeter::default();
+
+    meter.process_line(
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+    );
+
+    assert_eq!(meter.encounter_generation(), 1);
+    assert_eq!(meter.snapshot().status, EncounterStatus::Partial);
+}
+
+#[test]
+fn pausing_a_recovered_partial_encounter_prevents_durable_finalization() {
+    let mut meter = CombatMeter::default();
+    meter.process_line(
+        "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+    );
+
+    meter.set_paused(true);
+    meter.process_line("[FIGHT] End fight with id 1");
+    meter.set_paused(false);
+
+    assert_eq!(meter.snapshot().status, EncounterStatus::Ended);
+    assert!(meter.take_completed_encounter().is_none());
+}
+
+#[test]
 fn attributes_an_elimination_to_the_known_source_of_the_finishing_damage() {
     let mut meter = CombatMeter::default();
     for line in [

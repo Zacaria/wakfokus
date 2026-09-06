@@ -122,6 +122,10 @@ export function resetKikimeter() {
   return invoke<KikimeterStatePayload>("reset_kikimeter");
 }
 
+export function clearKikimeterFightHistory() {
+  return invoke<KikimeterStatePayload>("clear_kikimeter_fight_history");
+}
+
 export function setKikimeterCharacterClass(name: string, breed: number | null) {
   return invoke<KikimeterStatePayload>("set_kikimeter_character_class", { name, breed });
 }

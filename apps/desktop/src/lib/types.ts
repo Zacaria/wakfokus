@@ -109,6 +109,7 @@ export interface KikimeterSnapshot {
 export interface KikimeterStatePayload {
   config: KikimeterConfig;
   snapshot: KikimeterSnapshot;
+  encounter_generation: number;
   history: KikimeterHistorySnapshot;
   active_character?: string | null;
   log_path?: string | null;
@@ -134,6 +135,14 @@ export interface KikimeterCharacterHistory {
 export interface KikimeterHistorySnapshot {
   version: number;
   characters: KikimeterCharacterHistory[];
+  encounters: KikimeterEncounterHistory[];
+}
+
+export interface KikimeterEncounterHistory {
+  id: number;
+  completed_at_ms: number;
+  partial: boolean;
+  players: KikimeterPlayer[];
 }
 
 export type PassColor = [number, number, number];

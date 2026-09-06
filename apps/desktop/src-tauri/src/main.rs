@@ -260,6 +260,8 @@ struct CombatRuntime {
     history_error: Option<String>,
     pending_history: VecDeque<EncounterSnapshot>,
     pending_detected_players: BTreeMap<String, PlayerStats>,
+    pending_detected_player_order: VecDeque<String>,
+    history_retry_overflow: bool,
     active_entity: Option<ActiveEntity>,
     active_character: Option<String>,
 }
@@ -288,11 +290,18 @@ impl CombatRuntime {
             history_error,
             pending_history: VecDeque::new(),
             pending_detected_players: BTreeMap::new(),
+            pending_detected_player_order: VecDeque::new(),
+            history_retry_overflow: false,
             active_entity: None,
             active_character: None,
         }
     }
 }
+
+const MAX_PENDING_HISTORY_RETRIES: usize = 50;
+const MAX_PENDING_DETECTED_PLAYER_RETRIES: usize = 256;
+const HISTORY_RETRY_OVERFLOW_ERROR: &str =
+    "Kikimeter history retry buffer full; oldest unsaved records were discarded";
 
 #[derive(Clone)]
 struct AudioController {
@@ -396,6 +405,7 @@ struct StatusPayload {
 struct KikimeterStatePayload {
     config: KikimeterConfig,
     snapshot: EncounterSnapshot,
+    encounter_generation: u64,
     history: CharacterHistorySnapshot,
     active_character: Option<String>,
     log_path: Option<String>,
@@ -407,6 +417,9 @@ struct KikimeterStatePayload {
 #[derive(Serialize, Clone)]
 struct KikimeterLivePayload {
     snapshot: EncounterSnapshot,
+    encounter_generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history: Option<CharacterHistorySnapshot>,
     active_character: Option<String>,
     log_healthy: bool,
     error: Option<String>,
@@ -627,6 +640,7 @@ fn main() {
             set_kikimeter_metric,
             pause_kikimeter,
             reset_kikimeter,
+            clear_kikimeter_fight_history,
             set_kikimeter_character_class,
             reset_kikimeter_character,
             delete_kikimeter_character,
@@ -1093,6 +1107,7 @@ fn kikimeter_payload(config: &KikimeterConfig, runtime: &CombatRuntime) -> Kikim
     KikimeterStatePayload {
         config: config.clone(),
         snapshot: runtime.meter.snapshot(),
+        encounter_generation: runtime.meter.encounter_generation(),
         history: runtime
             .history
             .as_ref()
@@ -1109,9 +1124,17 @@ fn kikimeter_payload(config: &KikimeterConfig, runtime: &CombatRuntime) -> Kikim
     }
 }
 
-fn kikimeter_live_payload(runtime: &CombatRuntime) -> KikimeterLivePayload {
+fn kikimeter_live_payload(runtime: &CombatRuntime, include_history: bool) -> KikimeterLivePayload {
     KikimeterLivePayload {
         snapshot: runtime.meter.snapshot(),
+        encounter_generation: runtime.meter.encounter_generation(),
+        history: include_history.then(|| {
+            runtime
+                .history
+                .as_ref()
+                .map(CharacterHistoryStore::snapshot)
+                .unwrap_or_default()
+        }),
         active_character: runtime.active_character.clone(),
         log_healthy: runtime.log_path.as_ref().is_some_and(|path| path.is_file())
             && runtime.error.is_none(),
@@ -1121,6 +1144,10 @@ fn kikimeter_live_payload(runtime: &CombatRuntime) -> KikimeterLivePayload {
 
 fn persist_completed_encounters(runtime: &mut CombatRuntime) -> Result<(), String> {
     while let Some(encounter) = runtime.meter.take_completed_encounter() {
+        if runtime.pending_history.len() >= MAX_PENDING_HISTORY_RETRIES {
+            runtime.pending_history.pop_front();
+            runtime.history_retry_overflow = true;
+        }
         runtime.pending_history.push_back(encounter);
     }
 
@@ -1155,21 +1182,34 @@ fn persist_detected_characters(runtime: &mut CombatRuntime) -> Result<(), String
         .observe_players(&players)
         .map_err(|error| format!("Impossible d'enregistrer les personnages détectés : {error}"))?;
     runtime.pending_detected_players.clear();
+    runtime.pending_detected_player_order.clear();
     Ok(())
 }
 
 fn queue_detected_characters(runtime: &mut CombatRuntime) {
     for player in runtime.meter.take_observed_players() {
-        runtime
-            .pending_detected_players
-            .insert(player.name.trim().to_lowercase(), player);
+        let key = player.name.trim().to_lowercase();
+        if runtime.pending_detected_players.contains_key(&key) {
+            runtime
+                .pending_detected_player_order
+                .retain(|pending| pending != &key);
+        } else if runtime.pending_detected_players.len() >= MAX_PENDING_DETECTED_PLAYER_RETRIES {
+            if let Some(oldest) = runtime.pending_detected_player_order.pop_front() {
+                runtime.pending_detected_players.remove(&oldest);
+            }
+            runtime.history_retry_overflow = true;
+        }
+        runtime.pending_detected_player_order.push_back(key.clone());
+        runtime.pending_detected_players.insert(key, player);
     }
 }
 
 fn forget_pending_detected_character(runtime: &mut CombatRuntime, name: &str) {
+    let key = name.trim().to_lowercase();
+    runtime.pending_detected_players.remove(&key);
     runtime
-        .pending_detected_players
-        .remove(&name.trim().to_lowercase());
+        .pending_detected_player_order
+        .retain(|pending| pending != &key);
 }
 
 fn reset_character_history(runtime: &mut CombatRuntime, name: &str) -> Result<bool, String> {
@@ -1196,6 +1236,16 @@ fn delete_character_history(runtime: &mut CombatRuntime, name: &str) -> Result<b
     Ok(deleted)
 }
 
+fn clear_encounter_history(runtime: &mut CombatRuntime) -> Result<bool, String> {
+    persist_completed_encounters(runtime)?;
+    runtime
+        .history
+        .as_mut()
+        .ok_or_else(|| "Kikimeter history is unavailable".to_string())?
+        .clear_encounters()
+        .map_err(|error| error.to_string())
+}
+
 fn persist_kikimeter_history(runtime: &mut CombatRuntime) {
     let open_error = runtime
         .history
@@ -1204,7 +1254,13 @@ fn persist_kikimeter_history(runtime: &mut CombatRuntime) {
         .flatten();
     let completion_error = persist_completed_encounters(runtime).err();
     let detection_error = persist_detected_characters(runtime).err();
-    runtime.history_error = open_error.or(completion_error).or(detection_error);
+    let overflow_error = runtime
+        .history_retry_overflow
+        .then(|| HISTORY_RETRY_OVERFLOW_ERROR.to_string());
+    runtime.history_error = overflow_error
+        .or(open_error)
+        .or(completion_error)
+        .or(detection_error);
 }
 
 fn normalized_existing_path(path: &Path) -> PathBuf {
@@ -1337,7 +1393,7 @@ fn handle_kikimeter_log_event(
                     if batch.dropped_data {
                         runtime.meter.mark_partial();
                         runtime.error = Some(
-                            "Le journal Wakfu a dépassé la limite de lecture sûre ; tout combat interrompu par les données ignorées ne sera pas archivé"
+                            "Le journal Wakfu a dépassé la limite de lecture sûre ; les données de combat concernées peuvent être incomplètes"
                                 .to_string(),
                         );
                     }
@@ -1365,7 +1421,7 @@ fn handle_kikimeter_log_event(
                 previous_error != runtime.error || previous_history_error != runtime.history_error;
             let notify_main = history_changed || health_changed;
             (
-                kikimeter_live_payload(&runtime),
+                kikimeter_live_payload(&runtime, history_changed),
                 notify_main.then(|| kikimeter_payload(&meter_config, &runtime)),
             )
         }
@@ -1374,7 +1430,7 @@ fn handle_kikimeter_log_event(
             let mut runtime = combat.write();
             runtime.error = Some(format!("Unable to watch Wakfu log: {error}"));
             (
-                kikimeter_live_payload(&runtime),
+                kikimeter_live_payload(&runtime, false),
                 Some(kikimeter_payload(&meter_config, &runtime)),
             )
         }
@@ -1393,7 +1449,7 @@ fn apply_kikimeter_recovery(runtime: &mut CombatRuntime, recovered_lines: Vec<St
         for line in recovered_lines {
             runtime.meter.process_line(&line);
         }
-        runtime.meter.mark_partial();
+        runtime.meter.mark_recovered_partial();
         queue_detected_characters(runtime);
         persist_kikimeter_history(runtime);
     }
@@ -2681,6 +2737,15 @@ fn pause_kikimeter(
 fn reset_kikimeter(state: State<'_, AppState>, app_handle: AppHandle) -> KikimeterStatePayload {
     reset_kikimeter_encounter(&mut state.combat.write());
     broadcast_kikimeter(&app_handle, &state)
+}
+
+#[tauri::command]
+fn clear_kikimeter_fight_history(
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<KikimeterStatePayload, String> {
+    clear_encounter_history(&mut state.combat.write())?;
+    Ok(broadcast_kikimeter(&app_handle, &state))
 }
 
 #[tauri::command]
@@ -4469,6 +4534,145 @@ mod kikimeter_window_tests {
         }];
 
         assert_eq!(resolve_kikimeter_active_character(&event, &players), None);
+    }
+
+    #[test]
+    fn clear_encounter_history_preserves_character_totals() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-history-clear-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut runtime = CombatRuntime::new(directory.join("kikimeter-history.json"));
+        for line in [
+            "CREATION DU COMBAT",
+            "[_FL_] fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
+            "[Information (combat)] Nim-Aster lance le sort Impact",
+            "[Information (combat)] Bouftou: -120 PV (Air)",
+            "[FIGHT] End fight with id 1",
+        ] {
+            runtime.meter.process_line(line);
+        }
+        persist_kikimeter_history(&mut runtime);
+        let before = runtime.history.as_ref().unwrap().snapshot();
+        assert_eq!(before.characters[0].damage_dealt, 120);
+        assert_eq!(before.encounters.len(), 1);
+
+        assert!(clear_encounter_history(&mut runtime).unwrap());
+
+        let after = runtime.history.as_ref().unwrap().snapshot();
+        assert_eq!(after.characters[0].damage_dealt, 120);
+        assert!(after.encounters.is_empty());
+        drop(runtime);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn desktop_recovery_archives_an_explicitly_ended_partial_fight() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-history-recovery-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut runtime = CombatRuntime::new(directory.join("kikimeter-history.json"));
+
+        apply_kikimeter_recovery(
+            &mut runtime,
+            vec![
+                "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false".to_string(),
+                "[Information (combat)] Nim-Aster lance le sort Impact".to_string(),
+                "[Information (combat)] Bouftou: -120 PV (Air)".to_string(),
+            ],
+        );
+        runtime.meter.process_line("[FIGHT] End fight with id 1");
+        persist_kikimeter_history(&mut runtime);
+
+        let history = runtime.history.as_ref().unwrap().snapshot();
+        assert_eq!(history.encounters.len(), 1);
+        assert!(history.encounters[0].partial);
+        assert_eq!(history.encounters[0].players[0].damage_dealt, 120);
+        assert_eq!(history.characters[0].fights, 0);
+        assert_eq!(history.characters[0].damage_dealt, 0);
+        drop(runtime);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn unavailable_history_keeps_retry_state_bounded_and_reports_data_loss() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-history-retry-bounds-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let history_path = directory.join("kikimeter-history.json");
+        std::fs::write(&history_path, b"{").unwrap();
+        let mut runtime = CombatRuntime::new(history_path);
+        assert!(runtime.history.is_none());
+
+        for index in 0..300 {
+            runtime.meter.process_line("CREATION DU COMBAT");
+            runtime.meter.process_line(&format!(
+                "[_FL_] join the fight at fightId={index} Fighter-{index} breed : 8 [{}] isControlledByAI=false",
+                index + 1
+            ));
+            runtime
+                .meter
+                .process_line(&format!("[FIGHT] End fight with id {index}"));
+            queue_detected_characters(&mut runtime);
+            persist_kikimeter_history(&mut runtime);
+        }
+
+        assert_eq!(runtime.pending_history.len(), 50);
+        assert_eq!(runtime.pending_detected_players.len(), 256);
+        assert_eq!(
+            runtime.pending_history.front().unwrap().players[0].name,
+            "Fighter-250"
+        );
+        assert!(!runtime.pending_detected_players.contains_key("fighter-0"));
+        assert!(runtime.pending_detected_players.contains_key("fighter-299"));
+        assert!(runtime
+            .history_error
+            .as_deref()
+            .is_some_and(|error| error.contains("retry buffer full")));
+
+        drop(runtime);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn live_payload_only_includes_history_when_requested() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "wakfocus-history-payload-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let runtime = CombatRuntime::new(directory.join("kikimeter-history.json"));
+
+        let sparse = serde_json::to_value(kikimeter_live_payload(&runtime, false)).unwrap();
+        let with_history = serde_json::to_value(kikimeter_live_payload(&runtime, true)).unwrap();
+
+        assert_eq!(sparse["encounter_generation"], 0);
+        assert_eq!(with_history["encounter_generation"], 0);
+        assert!(sparse.get("history").is_none());
+        assert!(with_history.get("history").is_some());
+        drop(runtime);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

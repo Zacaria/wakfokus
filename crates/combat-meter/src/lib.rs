@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 mod history;
 
-pub use history::{CharacterHistory, CharacterHistorySnapshot, CharacterHistoryStore};
+pub use history::{
+    CharacterHistory, CharacterHistorySnapshot, CharacterHistoryStore, EncounterHistory,
+};
 
 const MAX_PLAYERS: usize = 64;
 const MAX_LINE_BYTES: usize = 64 * 1024;
@@ -116,6 +118,8 @@ pub struct CombatMeter {
     status: EncounterStatus,
     partial: bool,
     paused: bool,
+    discard_finalization: bool,
+    encounter_generation: u64,
     players: BTreeMap<String, PlayerStats>,
     current_caster: Option<String>,
     recent_damage_sources: BTreeMap<String, String>,
@@ -152,8 +156,10 @@ impl CombatMeter {
         if line.contains("CREATION DU COMBAT") {
             self.reset_mirror_detection_for_new_encounter(&line);
             self.clear_current();
+            self.encounter_generation = self.encounter_generation.saturating_add(1);
             self.status = EncounterStatus::Active;
             self.partial = self.paused;
+            self.discard_finalization = self.paused;
             return;
         }
 
@@ -172,7 +178,11 @@ impl CombatMeter {
             || line.contains("Combat terminé")
             || line.contains("NetInFight Removed")
         {
-            if self.status == EncounterStatus::Active && !self.partial {
+            if matches!(
+                self.status,
+                EncounterStatus::Active | EncounterStatus::Partial
+            ) && !self.discard_finalization
+            {
                 self.status = EncounterStatus::Ended;
                 self.completed.push_back(self.snapshot());
             } else if self.status != EncounterStatus::Waiting {
@@ -324,6 +334,10 @@ impl CombatMeter {
         self.mirrored_client_copies = 0;
     }
 
+    pub fn encounter_generation(&self) -> u64 {
+        self.encounter_generation
+    }
+
     pub fn take_completed_encounter(&mut self) -> Option<EncounterSnapshot> {
         self.completed.pop_front()
     }
@@ -339,6 +353,7 @@ impl CombatMeter {
     fn clear_current(&mut self) {
         self.status = EncounterStatus::Waiting;
         self.partial = false;
+        self.discard_finalization = false;
         self.players.clear();
         self.current_caster = None;
         self.recent_damage_sources.clear();
@@ -355,13 +370,26 @@ impl CombatMeter {
     }
 
     pub fn set_paused(&mut self, paused: bool) {
-        if paused && self.status == EncounterStatus::Active {
+        if paused
+            && matches!(
+                self.status,
+                EncounterStatus::Active | EncounterStatus::Partial
+            )
+        {
             self.partial = true;
+            self.discard_finalization = true;
         }
         self.paused = paused;
     }
 
     pub fn mark_partial(&mut self) {
+        if self.status != EncounterStatus::Waiting {
+            self.partial = true;
+            self.discard_finalization = true;
+        }
+    }
+
+    pub fn mark_recovered_partial(&mut self) {
         if self.status != EncounterStatus::Waiting {
             self.partial = true;
         }
@@ -373,8 +401,10 @@ impl CombatMeter {
             self.current_caster = None;
             self.recent_damage_sources.clear();
             self.ignored_lines = 0;
+            self.discard_finalization = false;
         }
         if self.status == EncounterStatus::Waiting || self.status == EncounterStatus::Ended {
+            self.encounter_generation = self.encounter_generation.saturating_add(1);
             self.status = EncounterStatus::Partial;
             self.partial = true;
         }

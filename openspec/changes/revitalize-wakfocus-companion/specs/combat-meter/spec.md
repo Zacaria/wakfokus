@@ -133,12 +133,52 @@ The Kikimeter module MUST persist local lifetime aggregates for direct players f
 #### Scenario: History survives restart
 - **GIVEN** complete encounters have been finalized
 - **WHEN** WakFocus restarts
-- **THEN** cumulative metrics, fight counts, elimination counts, suffered-KO counts, and class choices are restored from a versioned local history file without transmitting them.
+- **THEN** cumulative metrics, fight counts, elimination counts, suffered-KO counts, class choices, and the bounded encounter-detail archive are restored from a versioned local history file without transmitting them.
 
 #### Scenario: History belongs to a newer unsupported version
 - **GIVEN** the local history file declares a version newer than this WakFocus build supports
 - **WHEN** WakFocus attempts to load it
 - **THEN** history loading fails visibly and the original file remains unchanged rather than being downgraded or overwritten.
+
+### Requirement: Bounded detailed fight archive
+Kikimeter MUST persist one chronological local archive containing at most the 50 newest non-empty fights finalized by a supported end boundary, independently from lifetime character totals.
+
+#### Scenario: Complete fight is archived
+- **GIVEN** a complete encounter contains direct-player metric rows
+- **WHEN** its first supported end marker finalizes it
+- **THEN** one timestamped detail snapshot is appended with every direct-player metric and a stable local id.
+
+#### Scenario: Explicitly ended partial fight is archived
+- **GIVEN** monitoring recovered a partial encounter with non-empty direct-player metric rows
+- **WHEN** a supported combat-end marker is observed
+- **THEN** one detail snapshot is appended and marked partial
+- **AND** its values do not alter lifetime totals, completed-fight counts, elimination totals, or suffered-KO totals.
+
+#### Scenario: Unbounded or discarded partial fight ends
+- **GIVEN** a partial encounter has no supported end marker or the user resets it
+- **WHEN** it is discarded or ends through a world-leave marker
+- **THEN** no detail snapshot or lifetime aggregate is added.
+
+#### Scenario: Fifty-entry bound is reached
+- **GIVEN** the archive already contains 50 detail snapshots
+- **WHEN** a new eligible fight is appended
+- **THEN** only the oldest detail snapshot is evicted and lifetime character totals remain unchanged.
+
+#### Scenario: History persistence remains unavailable
+- **GIVEN** the local history file cannot be loaded or written while combat logs continue
+- **WHEN** completed fights and newly detected identities exceed their retry capacities
+- **THEN** pending retries retain at most the newest 50 completed snapshots and 256 least-recently-observed identities
+- **AND** evicted unsaved data produces a persistent visible history error instead of allowing either retry collection to grow without bound.
+
+#### Scenario: Clear detailed fight history
+- **GIVEN** fight detail snapshots and lifetime character totals exist
+- **WHEN** the user confirms Clear fight history in Statistics
+- **THEN** all detail snapshots are removed atomically while lifetime totals, class choices, and the current encounter remain unchanged.
+
+#### Scenario: Migrate character-only history
+- **GIVEN** a valid version-1 local history file contains character totals but no encounter archive
+- **WHEN** a newer WakFocus build opens it
+- **THEN** the totals and class choices load unchanged with an empty detail archive and the next successful mutation persists the current version.
 
 ### Requirement: Managed character registry
 Kikimeter MUST maintain a local record for each detected direct player and support an optional manual class override plus explicit reset and delete semantics.

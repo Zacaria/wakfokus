@@ -9,12 +9,18 @@
   import {
     applyAuthoritativeMutation,
     classAsset,
+    fightHistoryPosition,
     keyboardNudge,
     KIKIMETER_METRICS,
     maximumMetricValues,
     metricValue,
+    newerFightCursor,
+    newestEncounters,
+    olderFightCursor,
     percentOfMax,
     rankPlayers,
+    rebaseFightCursor,
+    shouldReturnToLive,
   } from "$lib/kikimeter";
   import type { KikimeterStatePayload } from "$lib/types";
 
@@ -32,7 +38,8 @@
       selected_metric: "dealt",
     },
     snapshot: { status: "waiting", partial: false, players: [], ignored_lines: 0 },
-    history: { version: 1, characters: [] },
+    encounter_generation: 0,
+    history: { version: 2, characters: [], encounters: [] },
     active_character: null,
     log_path: null,
     log_healthy: false,
@@ -43,6 +50,7 @@
     ...emptyState,
     log_healthy: true,
     log_path: "/demo/wakfu.log",
+    encounter_generation: 3,
     snapshot: {
       status: "active",
       partial: false,
@@ -56,17 +64,63 @@
         { name: "Ash-Step", breed: 4, player_id: 106, damage_dealt: 9860, damage_received: 11240, healing: 0, shields: 760, eliminations: 0, suffered_kos: 0 },
       ],
     },
+    history: {
+      version: 2,
+      characters: [],
+      encounters: [
+        {
+          id: 1,
+          completed_at_ms: Date.now() - 18 * 60_000,
+          partial: true,
+          players: [
+            { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 22140, damage_received: 4120, healing: 0, shields: 3100, eliminations: 2, suffered_kos: 0 },
+            { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 19820, damage_received: 6890, healing: 5270, shields: 1200, eliminations: 1, suffered_kos: 0 },
+          ],
+        },
+        {
+          id: 2,
+          completed_at_ms: Date.now() - 7 * 60_000,
+          partial: false,
+          players: [
+            { name: "Nim-Aster", breed: 8, player_id: 101, damage_dealt: 39120, damage_received: 7250, healing: 980, shields: 4600, eliminations: 3, suffered_kos: 0 },
+            { name: "Fae-Lin", breed: 7, player_id: 102, damage_dealt: 28460, damage_received: 9340, healing: 7120, shields: 1880, eliminations: 2, suffered_kos: 0 },
+          ],
+        },
+      ],
+    },
     active_character: "Fae-Lin",
   };
 
   let state = demoMode ? demoState : emptyState;
   let localError = "";
   let formatter = new Intl.NumberFormat("en-US");
+  let historyCursor: number | null = null;
 
   $: selectedMetric = state.config.selected_metric;
-  $: rankedPlayers = rankPlayers(state.snapshot.players, selectedMetric);
+  $: archivedEncounters = newestEncounters(state.history.encounters);
+  $: selectedArchivedEncounter = historyCursor === null
+    ? null
+    : archivedEncounters[historyCursor] ?? null;
+  $: viewedSnapshot = selectedArchivedEncounter
+    ? {
+        status: "ended" as const,
+        partial: selectedArchivedEncounter.partial,
+        players: selectedArchivedEncounter.players,
+        ignored_lines: 0,
+      }
+    : state.snapshot;
+  $: viewingHistory = selectedArchivedEncounter !== null;
+  $: olderCursor = olderFightCursor(historyCursor, state.snapshot, archivedEncounters);
+  $: canBrowseOlder = olderCursor !== null && olderCursor !== historyCursor;
+  $: canBrowseNewer = historyCursor !== null;
+  $: rankedPlayers = rankPlayers(viewedSnapshot.players, selectedMetric);
   $: maximumValues = maximumMetricValues(rankedPlayers);
-  $: statusText = getStatusText(state);
+  $: statusText = selectedArchivedEncounter
+    ? `${selectedArchivedEncounter.partial ? "Combat partiel" : "Combat archivé"} · ${formatHistoryDate(selectedArchivedEncounter.completed_at_ms)}`
+    : getStatusText(state);
+  $: historyLabel = selectedArchivedEncounter
+    ? `Combat ${fightHistoryPosition(historyCursor ?? 0, archivedEncounters.length)}/${archivedEncounters.length} · ${formatHistoryTime(selectedArchivedEncounter.completed_at_ms)}`
+    : "LIVE";
 
   onMount(() => {
     if (demoMode) return;
@@ -75,6 +129,20 @@
       let listening = false;
       try {
         unlisten.push(await listen<Partial<KikimeterStatePayload>>("kikimeter_snapshot", (event) => {
+          if (event.payload.snapshot && shouldReturnToLive(
+            state.snapshot,
+            event.payload.snapshot,
+            state.encounter_generation,
+            event.payload.encounter_generation ?? state.encounter_generation,
+          )) {
+            historyCursor = null;
+          }
+          if (event.payload.history && historyCursor !== null) {
+            historyCursor = rebaseFightCursor(
+              selectedArchivedEncounter?.id ?? null,
+              newestEncounters(event.payload.history.encounters),
+            );
+          }
           state = { ...state, ...event.payload };
           localError = "";
         }));
@@ -100,10 +168,34 @@
     if (payload.error) return payload.error;
     if (payload.snapshot.status === "paused") return "Encounter paused";
     if (!payload.log_healthy) return "Waiting for the Wakfu combat log";
+    if (payload.snapshot.partial) return "Partial encounter — log attached mid-fight";
     if (payload.snapshot.status === "ended") return "Encounter ended";
-    if (payload.snapshot.status === "partial") return "Partial encounter — log attached mid-fight";
     if (payload.snapshot.status === "active") return "Combat detected";
     return "Waiting for combat";
+  }
+
+  function formatHistoryTime(timestamp: number) {
+    return new Intl.DateTimeFormat("fr-FR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(timestamp);
+  }
+
+  function formatHistoryDate(timestamp: number) {
+    return new Intl.DateTimeFormat("fr-FR", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(timestamp);
+  }
+
+  function browseOlderFight() {
+    historyCursor = olderFightCursor(historyCursor, state.snapshot, archivedEncounters);
+  }
+
+  function browseNewerFight() {
+    historyCursor = newerFightCursor(historyCursor);
   }
 
   async function run(action: () => Promise<KikimeterStatePayload>) {
@@ -135,7 +227,9 @@
   }
 
   function isActiveCharacter(name: string) {
-    return Boolean(state.active_character && normalizedName(state.active_character) === normalizedName(name));
+    return !viewingHistory && Boolean(
+      state.active_character && normalizedName(state.active_character) === normalizedName(name),
+    );
   }
 
   function effectiveBreed(name: string, detectedBreed?: number | null) {
@@ -159,8 +253,9 @@
   <section
     class="meter-overlay"
     class:is-paused={state.snapshot.status === "paused"}
+    class:is-history={viewingHistory}
     data-sort-metric={selectedMetric}
-    aria-label="Kikimeter live encounter"
+    aria-label={viewingHistory ? "Kikimeter combat archivé" : "Kikimeter live encounter"}
   >
     <button
       class="overlay-drag-handle"
@@ -174,12 +269,40 @@
     </button>
 
     <div class="meter-toolbar">
+      <div class="history-nav" aria-label="Navigation dans l'historique des combats">
+        <button
+          class="history-arrow"
+          type="button"
+          aria-label="Combat précédent"
+          title="Combat précédent"
+          disabled={!canBrowseOlder}
+          on:click={browseOlderFight}
+        >‹</button>
+        <span class="history-marker" class:is-history={viewingHistory} title={statusText}>
+          {#if viewingHistory}
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.5l2.2 1.4"/></svg>
+          {/if}
+          <span>{historyLabel}</span>
+        </span>
+        <button
+          class="history-arrow"
+          type="button"
+          aria-label="Combat suivant"
+          title="Combat suivant"
+          disabled={!canBrowseNewer}
+          on:click={browseNewerFight}
+        >›</button>
+      </div>
       <div class="toolbar-tail">
-        {#if state.error || localError || (state.snapshot.status !== "active" && state.snapshot.status !== "waiting")}
-          <span class:warn={state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
+        {#if viewingHistory || state.error || localError || state.snapshot.partial || (state.snapshot.status !== "active" && state.snapshot.status !== "waiting")}
+          <span class:warn={Boolean(selectedArchivedEncounter?.partial) || state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
         {/if}
         <button class="next-window" type="button" aria-label="Fenêtre Wakfu suivante" title="Fenêtre Wakfu suivante" on:click={() => void focusNextWindow().catch((error) => (localError = String(error)))}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6 6 6-6 6M14 6l6 6-6 6"/></svg>
+          <svg class="window-cycle-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="11" height="9" rx="1.4"/>
+            <rect x="9.5" y="10.5" width="11" height="9" rx="1.4"/>
+            <path d="M16.5 5.2a4.3 4.3 0 0 1 3.8 4.3M20.3 5.6v3.9h-3.9"/>
+          </svg>
         </button>
       </div>
     </div>
@@ -220,7 +343,7 @@
         </div>
       {:else}
         <div class="empty-state">
-          <span class:error={Boolean(state.error || localError)} class:warn={state.snapshot.status === "paused"} class="state-dot"></span>
+          <span class:error={Boolean(state.error || localError)} class:warn={state.snapshot.status === "paused" || state.snapshot.partial} class="state-dot"></span>
           <span>{statusText}</span>
         </div>
       {/if}
@@ -237,11 +360,19 @@
   .kikimeter-root { --turn-accent: #52c9ef; position: relative; width: 420px; min-height: 260px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   .meter-overlay { position: relative; width: 420px; padding: 5px 7px 7px; border-radius: 9px; background: rgba(29,30,34,var(--overlay-opacity)); box-shadow: 0 4px 16px rgba(0,0,0,.2); }
   .meter-overlay.is-paused { filter: saturate(.65); }
-  .overlay-drag-handle, .next-window { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
+  .meter-overlay.is-history { box-shadow: inset 0 1px 0 rgba(99,205,236,.34), 0 4px 16px rgba(0,0,0,.2); }
+  .overlay-drag-handle, .next-window, .history-arrow { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
   .overlay-drag-handle { position: absolute; top: 6px; left: 50%; z-index: 3; transform: translateX(-50%); cursor: grab; }
-  .overlay-drag-handle:hover, .next-window:hover { color: white; background: rgba(255,255,255,.09); }
+  .overlay-drag-handle:hover, .next-window:hover, .history-arrow:hover:not(:disabled) { color: white; background: rgba(255,255,255,.09); }
   .overlay-drag-handle svg { width: 17px; height: 8px; fill: currentColor; pointer-events: none; }
-  .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: flex-end; }
+  .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: space-between; }
+  .history-nav { display: flex; align-items: center; gap: 1px; }
+  .history-arrow { width: 24px; min-width: 24px; color: rgba(245,247,249,.8); font-size: 21px; line-height: 1; }
+  .history-arrow:disabled { opacity: .24; cursor: default; }
+  .history-marker { min-width: 36px; max-width: 120px; display: flex; align-items: center; justify-content: center; gap: 4px; overflow: hidden; color: rgba(245,247,249,.62); font-size: 9px; font-weight: 760; letter-spacing: .08em; line-height: 1; text-transform: uppercase; white-space: nowrap; }
+  .history-marker.is-history { color: #8ee3fa; letter-spacing: .01em; text-transform: none; }
+  .history-marker svg { width: 12px; height: 12px; flex: 0 0 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .history-marker span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .toolbar-tail { display: flex; align-items: center; gap: 1px; }
   .next-window svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .ranked { padding: 0; }

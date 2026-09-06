@@ -4,12 +4,19 @@ import test from "node:test";
 import {
   applyAuthoritativeMutation,
   classAsset,
+  fightHistoryPosition,
   keyboardNudge,
+  KIKIMETER_METRICS,
   metricValue,
   maximumMetricValues,
+  newerFightCursor,
+  newestEncounters,
   normalizeKikimeterConfig,
+  olderFightCursor,
   percentOfMax,
   rankPlayers,
+  rebaseFightCursor,
+  shouldReturnToLive,
 } from "./kikimeter.ts";
 
 const players = [
@@ -82,4 +89,76 @@ test("reloads authoritative state after a failed configuration mutation", async 
   assert.equal(reloads, 1);
   assert.deepEqual(result.value, { opacity: 42 });
   assert.match(result.error ?? "", /write failed/);
+});
+
+test("navigates encounter history without duplicating the retained live result", () => {
+  const latestPlayers = [{
+    name: "Nim",
+    breed: 8,
+    player_id: 1,
+    damage_dealt: 120,
+    damage_received: 70,
+    healing: 0,
+    shields: 0,
+    eliminations: 1,
+    suffered_kos: 0,
+  }];
+  const encounters = newestEncounters([
+    { id: 1, completed_at_ms: 1_000, partial: false, players: [{ ...latestPlayers[0], damage_dealt: 40 }] },
+    { id: 2, completed_at_ms: 2_000, partial: false, players: [{ ...latestPlayers[0], damage_dealt: 80 }] },
+    { id: 3, completed_at_ms: 3_000, partial: false, players: latestPlayers },
+  ]);
+  const ended = { status: "ended" as const, partial: false, players: latestPlayers, ignored_lines: 0 };
+  const active = { ...ended, status: "active" as const };
+
+  assert.deepEqual(encounters.map((encounter) => encounter.id), [3, 2, 1]);
+  assert.equal(olderFightCursor(null, ended, encounters), 1);
+  assert.equal(olderFightCursor(null, active, encounters), 0);
+  assert.equal(olderFightCursor(1, ended, encounters), 2);
+  assert.equal(olderFightCursor(2, ended, encounters), 2);
+  assert.equal(newerFightCursor(2), 1);
+  assert.equal(newerFightCursor(0), null);
+});
+
+test("returns the overlay to live only when a new encounter begins", () => {
+  const emptyPlayers: typeof players = [];
+  const ended = { status: "ended" as const, partial: false, players: emptyPlayers, ignored_lines: 0 };
+  const waiting = { ...ended, status: "waiting" as const };
+  const active = { ...ended, status: "active" as const };
+  const paused = { ...ended, status: "paused" as const, partial: true };
+  const partial = { ...ended, status: "partial" as const, partial: true };
+
+  assert.equal(shouldReturnToLive(ended, active, 4, 5), true);
+  assert.equal(shouldReturnToLive(waiting, partial, 5, 6), true);
+  assert.equal(shouldReturnToLive(active, active, 6, 7), true);
+  assert.equal(shouldReturnToLive(active, ended, 7, 8), true);
+  assert.equal(shouldReturnToLive(active, active, 7, 7), false);
+  assert.equal(shouldReturnToLive(active, ended, 7, 7), false);
+  assert.equal(shouldReturnToLive(paused, active, 7, 7), false);
+});
+
+test("keeps the selected archived fight stable when a newer fight is inserted", () => {
+  const encounters = [
+    { id: 3, completed_at_ms: 3_000, partial: false, players: [] },
+    { id: 2, completed_at_ms: 2_000, partial: false, players: [] },
+    { id: 1, completed_at_ms: 1_000, partial: false, players: [] },
+  ];
+
+  assert.equal(rebaseFightCursor(2, encounters), 1);
+  assert.equal(rebaseFightCursor(9, encounters), null);
+  assert.equal(rebaseFightCursor(null, encounters), null);
+});
+
+test("numbers retained fights from oldest to newest", () => {
+  assert.equal(fightHistoryPosition(0, 2), 2);
+  assert.equal(fightHistoryPosition(1, 2), 1);
+});
+
+test("uses French metric labels throughout the desktop UI", () => {
+  assert.deepEqual(KIKIMETER_METRICS.map((metric) => metric.label), [
+    "Dégâts infligés",
+    "Dégâts reçus",
+    "Soins",
+    "Armure donnée",
+  ]);
 });
