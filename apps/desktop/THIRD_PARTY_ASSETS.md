@@ -8,3 +8,5 @@ The class portraits and four metric icons under `public/assets/kikimeter/` were 
 - License/provenance status: not established in this repository.
 
 These files are a distribution/release blocker until the project records permission, an applicable license, or WakFocus-owned replacements. They must not be advertised or shipped as cleared assets based on this note alone.
+
+`classes/bellaphone.png` is not from Stratfu: it was rendered on 2026-12-16 from Ankama's own game files (`animations/players/players.jar`, `Smiley_201.anm`, `2_AnimSourire` frame 0, hair tinted green), so it carries the same Ankama provenance question as the rest of the game art.

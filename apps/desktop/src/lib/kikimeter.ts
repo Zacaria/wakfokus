@@ -32,6 +32,7 @@ const BREED_SLUGS: Record<number, string> = {
   16: "eliotrope",
   17: "huppermage",
   18: "ouginak",
+  20: "bellaphone",
 };
 
 export const KIKIMETER_CLASSES = [
@@ -53,6 +54,7 @@ export const KIKIMETER_CLASSES = [
   { id: 16, label: "Eliotrope" },
   { id: 17, label: "Huppermage" },
   { id: 18, label: "Ouginak" },
+  { id: 20, label: "Bellaphone" },
 ] as const;
 
 export const KIKIMETER_METRICS: Array<{
