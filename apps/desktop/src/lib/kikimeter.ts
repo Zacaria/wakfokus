@@ -28,10 +28,10 @@ const BREED_SLUGS: Record<number, string> = {
   12: "pandawa",
   13: "roublard",
   14: "zobal",
-  15: "steamer",
-  16: "eliotrope",
-  17: "huppermage",
-  18: "ouginak",
+  15: "ouginak",
+  16: "steamer",
+  18: "eliotrope",
+  19: "huppermage",
   20: "bellaphone",
 };
 
@@ -50,10 +50,10 @@ export const KIKIMETER_CLASSES = [
   { id: 12, label: "Pandawa" },
   { id: 13, label: "Roublard" },
   { id: 14, label: "Zobal" },
-  { id: 15, label: "Steamer" },
-  { id: 16, label: "Eliotrope" },
-  { id: 17, label: "Huppermage" },
-  { id: 18, label: "Ouginak" },
+  { id: 15, label: "Ouginak" },
+  { id: 16, label: "Steamer" },
+  { id: 18, label: "Eliotrope" },
+  { id: 19, label: "Huppermage" },
   { id: 20, label: "Bellaphone" },
 ] as const;
 

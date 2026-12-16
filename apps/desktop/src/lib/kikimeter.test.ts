@@ -61,6 +61,14 @@ test("maps known breeds and falls back safely", () => {
   assert.equal(classAsset(99), null);
 });
 
+test("maps breeds 15-20 to the ids the game uses", () => {
+  const slugs = { 15: "ouginak", 16: "steamer", 18: "eliotrope", 19: "huppermage", 20: "bellaphone" };
+  for (const [id, slug] of Object.entries(slugs)) {
+    assert.equal(classAsset(Number(id)), `/assets/kikimeter/classes/${slug}.png`);
+  }
+  assert.equal(classAsset(17), null); // "Désincarné", not a playable class
+});
+
 test("normalizes persisted presentation settings", () => {
   assert.deepEqual(
     normalizeKikimeterConfig({ opacity: 150, scale: 12, click_through: true, selected_metric: "shields" }),
