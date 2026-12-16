@@ -54,6 +54,13 @@ static SHIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+([0-9][0-9 ]*)\s+Armure")
         .expect("valid shield regex")
 });
+static BERSERK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+Berserk\s+\(Niv\.").unwrap()
+});
+
+/// How long a brief face reaction keeps priority over a weaker one, in log time.
+const FACE_REACTION_MS: u32 = 2_000;
+
 static LOG_TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b(\d{2}):(\d{2}):(\d{2}),(\d{3})\b").expect("valid log timestamp regex")
 });
@@ -105,6 +112,30 @@ impl PlayerStats {
     }
 }
 
+/// Brief expression a player's head shows after a combat event, weakest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceReaction {
+    Hit,
+    HealGiven,
+    Healed,
+    Berserk,
+    Kill,
+    Ko,
+}
+
+/// Live face of one player: the latest brief reaction plus durable states.
+/// `reaction_seq` grows on every new reaction so a viewer can replay it once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaceState {
+    pub reaction: Option<FaceReaction>,
+    pub reaction_seq: u64,
+    pub knocked_out: bool,
+    pub berserk: bool,
+    #[serde(skip)]
+    reaction_at_ms: Option<u32>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncounterSnapshot {
     pub status: EncounterStatus,
@@ -128,6 +159,9 @@ pub struct CombatMeter {
     observed_players: VecDeque<PlayerStats>,
     recent_log_events: VecDeque<RecentLogEvent>,
     mirrored_client_copies: usize,
+    faces: BTreeMap<String, FaceState>,
+    face_seq: u64,
+    line_ms: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -152,6 +186,7 @@ impl CombatMeter {
         if self.is_mirrored_duplicate(&line) {
             return;
         }
+        self.line_ms = timestamped_combat_event(&line).map(|(ms, _)| ms);
 
         if line.contains("CREATION DU COMBAT") {
             self.reset_mirror_detection_for_new_encounter(&line);
@@ -171,6 +206,7 @@ impl CombatMeter {
             self.mirrored_client_copies = 0;
             self.current_caster = None;
             self.recent_damage_sources.clear();
+            self.faces.clear();
             return;
         }
 
@@ -191,6 +227,7 @@ impl CombatMeter {
             self.recent_log_events.clear();
             self.mirrored_client_copies = 0;
             self.recent_damage_sources.clear();
+            self.faces.clear();
             return;
         }
 
@@ -237,7 +274,20 @@ impl CombatMeter {
         if let Some(captures) = SPELL_CAST.captures(&line) {
             self.ensure_encounter();
             self.recent_damage_sources.clear();
-            self.current_caster = Some(normalize_entity(&captures[1]));
+            let caster = normalize_entity(&captures[1]);
+            if let Some(face) = self.faces.get_mut(&caster) {
+                face.knocked_out = false;
+            }
+            self.current_caster = Some(caster);
+            return;
+        }
+
+        if let Some(captures) = BERSERK.captures(&line) {
+            self.ensure_encounter();
+            let name = normalize_entity(&captures[1]);
+            if self.react(&name, FaceReaction::Berserk) {
+                self.faces.entry(name).or_default().berserk = true;
+            }
             return;
         }
 
@@ -247,6 +297,7 @@ impl CombatMeter {
             if let Some(player) = self.players.get_mut(&name) {
                 player.suffered_kos = player.suffered_kos.saturating_add(1);
             }
+            self.knock_out(&name);
             self.attribute_elimination(&name);
             return;
         }
@@ -254,6 +305,7 @@ impl CombatMeter {
         if let Some(captures) = OUT_OF_COMBAT.captures(&line) {
             self.ensure_encounter();
             let name = normalize_entity(&captures[1]);
+            self.knock_out(&name);
             self.attribute_elimination(&name);
             return;
         }
@@ -273,6 +325,7 @@ impl CombatMeter {
             if let Some(player) = self.players.get_mut(&target) {
                 player.damage_received = player.damage_received.saturating_add(amount);
             }
+            self.react(&target, FaceReaction::Hit);
             if let Some(caster) = caster {
                 self.recent_damage_sources
                     .insert(target.clone(), caster.clone());
@@ -292,9 +345,17 @@ impl CombatMeter {
                 self.ignored_lines += 1;
                 return;
             };
-            let owner = self.current_caster.clone().unwrap_or(target);
+            let owner = self.current_caster.clone().unwrap_or(target.clone());
             if let Some(player) = self.players.get_mut(&owner) {
                 player.healing = player.healing.saturating_add(amount);
+            }
+            if self.react(&target, FaceReaction::Healed) {
+                let face = self.faces.entry(target.clone()).or_default();
+                face.knocked_out = false;
+                face.berserk = false;
+            }
+            if owner != target {
+                self.react(&owner, FaceReaction::HealGiven);
             }
             return;
         }
@@ -324,6 +385,11 @@ impl CombatMeter {
             players: self.players.values().cloned().collect(),
             ignored_lines: self.ignored_lines,
         }
+    }
+
+    /// Live faces of the current encounter's players, keyed by name.
+    pub fn faces(&self) -> &BTreeMap<String, FaceState> {
+        &self.faces
     }
 
     pub fn reset(&mut self) {
@@ -358,6 +424,7 @@ impl CombatMeter {
         self.current_caster = None;
         self.recent_damage_sources.clear();
         self.ignored_lines = 0;
+        self.faces.clear();
     }
 
     fn attribute_elimination(&mut self, target: &str) {
@@ -366,7 +433,41 @@ impl CombatMeter {
             if let Some(player) = self.players.get_mut(&caster) {
                 player.eliminations = player.eliminations.saturating_add(1);
             }
+            self.react(&caster, FaceReaction::Kill);
         }
+    }
+
+    fn knock_out(&mut self, name: &str) {
+        let already_out = self.faces.get(name).is_some_and(|face| face.knocked_out);
+        if !already_out && self.react(name, FaceReaction::Ko) {
+            let face = self.faces.entry(name.to_string()).or_default();
+            face.knocked_out = true;
+            face.berserk = false;
+        }
+    }
+
+    /// Records a brief reaction for a player character. A weaker reaction does not
+    /// replace a stronger one still playing. Returns false for non-players.
+    fn react(&mut self, name: &str, reaction: FaceReaction) -> bool {
+        if !self.players.contains_key(name) {
+            return false;
+        }
+        let now = self.line_ms;
+        let face = self.faces.entry(name.to_string()).or_default();
+        let still_playing = match (face.reaction_at_ms, now) {
+            (Some(at), Some(now)) => {
+                log_time_distance(now, at).is_some_and(|elapsed| elapsed < FACE_REACTION_MS)
+            }
+            _ => false,
+        };
+        if still_playing && face.reaction.is_some_and(|current| current > reaction) {
+            return true;
+        }
+        self.face_seq = self.face_seq.saturating_add(1);
+        face.reaction = Some(reaction);
+        face.reaction_seq = self.face_seq;
+        face.reaction_at_ms = now;
+        true
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -398,6 +499,7 @@ impl CombatMeter {
     fn ensure_encounter(&mut self) {
         if self.status == EncounterStatus::Ended {
             self.players.clear();
+            self.faces.clear();
             self.current_caster = None;
             self.recent_damage_sources.clear();
             self.ignored_lines = 0;

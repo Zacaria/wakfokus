@@ -9,6 +9,7 @@
   import {
     applyAuthoritativeMutation,
     classAsset,
+    faceAsset,
     fightHistoryPosition,
     keyboardNudge,
     KIKIMETER_METRICS,
@@ -21,6 +22,8 @@
     rankPlayers,
     rebaseFightCursor,
     shouldReturnToLive,
+    trackFaceReactions,
+    type PlayingReaction,
   } from "$lib/kikimeter";
   import type { KikimeterStatePayload } from "$lib/types";
 
@@ -95,6 +98,40 @@
   let localError = "";
   let formatter = new Intl.NumberFormat("en-US");
   let historyCursor: number | null = null;
+  let reactions: Record<string, PlayingReaction> | null = null;
+  let now = Date.now();
+  let faceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function updateFaces(faces: KikimeterStatePayload["faces"]) {
+    now = Date.now();
+    reactions = trackFaceReactions(reactions, faces, now);
+    const next = Math.min(...Object.values(reactions).map((r) => r.until).filter((until) => until > now));
+    clearTimeout(faceTimer);
+    if (Number.isFinite(next)) faceTimer = setTimeout(() => (now = Date.now()), next - now + 20);
+  }
+
+  function headAsset(
+    name: string,
+    breed: number | null | undefined,
+    faces: KikimeterStatePayload["faces"],
+    playing: Record<string, PlayingReaction> | null,
+    at: number,
+  ) {
+    if (viewingHistory) return classAsset(breed);
+    return faceAsset(breed, faces?.[name], playing?.[name], at);
+  }
+
+  // `?demo&replay=<url>` plays a recorded timeline of live payloads (dev clips).
+  async function playReplay(url: string) {
+    const frames: { at_ms: number; payload: Partial<KikimeterStatePayload> }[] = await (await fetch(url)).json();
+    const start = performance.now();
+    for (const frame of frames) {
+      const wait = frame.at_ms - (performance.now() - start);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      state = { ...state, ...frame.payload };
+      updateFaces(state.faces);
+    }
+  }
 
   $: selectedMetric = state.config.selected_metric;
   $: archivedEncounters = newestEncounters(state.history.encounters);
@@ -123,6 +160,8 @@
     : "LIVE";
 
   onMount(() => {
+    const replay = new URLSearchParams(window.location.search).get("replay");
+    if (demoMode && replay) void playReplay(replay);
     if (demoMode) return;
     const unlisten: UnlistenFn[] = [];
     void (async () => {
@@ -144,6 +183,7 @@
             );
           }
           state = { ...state, ...event.payload };
+          if (event.payload.faces !== undefined) updateFaces(event.payload.faces);
           localError = "";
         }));
         unlisten.push(await listen<string | null>("kikimeter_active_character", (event) => {
@@ -155,12 +195,16 @@
       }
       try {
         state = await getKikimeterState();
+        updateFaces(state.faces);
         if (listening) localError = "";
       } catch (error) {
         localError = String(error);
       }
     })();
-    return () => unlisten.forEach((stop) => stop());
+    return () => {
+      clearTimeout(faceTimer);
+      unlisten.forEach((stop) => stop());
+    };
   });
 
   function getStatusText(payload: KikimeterStatePayload) {
@@ -313,7 +357,7 @@
       {#if rankedPlayers.length}
         <div class="player-list">
           {#each rankedPlayers.slice(0, 6) as player (player.player_id ?? player.name)}
-            {@const portrait = classAsset(effectiveBreed(player.name, player.breed))}
+            {@const portrait = headAsset(player.name, effectiveBreed(player.name, player.breed), state.faces, reactions, now)}
             {@const active = isActiveCharacter(player.name)}
             <div class="player-row" class:is-active={active} aria-current={active ? "true" : undefined}>
               {#if portrait}

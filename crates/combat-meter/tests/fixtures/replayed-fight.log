@@ -1,0 +1,268 @@
+ INFO 01:34:30,130 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT
+ INFO 01:34:30,163 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Violette breed : 785 [-1759218596237096] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-62, -22, 0)}
+ INFO 01:34:30,170 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Verte breed : 125 [-1759218596237098] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-64, -28, 0)}
+ INFO 01:34:30,171 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Verte breed : 125 [-1759218596237097] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-58, -26, 0)}
+ INFO 01:34:30,172 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Orange breed : 124 [-1759218596237099] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-64, -25, 0)}
+ INFO 01:34:30,173 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Orange breed : 124 [-1759218596237100] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-61, -25, 0)}
+ INFO 01:34:30,174 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Bleue breed : 123 [-1759218596237101] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-66, -26, 0)}
+ INFO 01:34:30,174 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Larve Bleue breed : 123 [-1759218596237102] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-62, -30, 0)}
+ INFO 01:34:30,176 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Lartifice l'Explosive breed : 4097 [-1759218596237103] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-61, -28, 0)}
+ INFO 01:34:30,204 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 La-Rune breed : 19 [201] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-63, -31, 0)}
+ INFO 01:34:31,137 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 L'Ombre breed : 4 [202] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-61, -28, 0)}
+ INFO 01:34:31,361 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Le-Caillot breed : 11 [203] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-63, -25, 0)}
+ INFO 01:34:31,899 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 L'Aura breed : 20 [204] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-57, -27, 0)}
+ INFO 01:34:32,043 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 La-Raison breed : 12 [205] isControlledByAI=false obstacleId : 12 join the fight at {Point3 : (-63, -21, 0)}
+ INFO 01:34:32,158 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 La-Sentinelle breed : 9 [206] isControlledByAI=false obstacleId : 13 join the fight at {Point3 : (-57, -25, 0)}
+ INFO 01:34:53,068 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Cocon
+ INFO 01:34:55,060 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Crachat Muqueux
+ INFO 01:34:56,352 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle: -42 PV  (Feu)
+ INFO 01:34:57,026 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Tremblement Shineresque
+ INFO 01:34:58,494 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -140 PV (Air)
+ INFO 01:34:58,498 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle: -144 PV (Air)
+ INFO 01:35:08,641 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Démence
+ INFO 01:35:09,645 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -39 PV (Terre)
+ INFO 01:35:09,647 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -48 PV (Terre)
+ INFO 01:35:09,649 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -48 PV (Terre)
+ INFO 01:35:12,861 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Démence
+ INFO 01:35:13,827 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -49 PV (Terre)
+ INFO 01:35:13,830 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -43 PV (Terre)
+ INFO 01:35:13,832 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -48 PV (Terre)
+ INFO 01:35:16,101 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Colonnades
+ INFO 01:35:17,032 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -63 PV (Terre) (Parade !)
+ INFO 01:35:17,037 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: 9 Armure
+ INFO 01:35:17,043 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -75 PV (Terre)
+ INFO 01:35:17,047 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: 9 Armure
+ INFO 01:35:17,049 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -88 PV  (Terre)
+ INFO 01:35:17,050 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: 9 Armure
+ INFO 01:35:17,052 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: 9 Armure
+ INFO 01:35:21,460 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette lance le sort Morsure Larvesque
+ INFO 01:35:22,326 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -8 PV (Neutre)
+ INFO 01:35:22,958 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette lance le sort Mucus Aveuglant
+ INFO 01:35:23,777 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -26 PV  (Air)
+ INFO 01:35:33,764 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Aurora
+ INFO 01:35:55,752 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Candela
+ INFO 01:35:56,877 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -57 PV (Feu)
+ INFO 01:35:56,914 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -34 PV (Feu)
+ INFO 01:36:01,662 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Candela
+ INFO 01:36:02,894 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -53 PV (Feu)
+ INFO 01:36:02,931 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -26 PV (Feu) (Parade !)
+ INFO 01:36:08,098 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Aquilon
+ INFO 01:36:09,987 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -28 PV  (Air)
+ INFO 01:36:10,654 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -61 PV (Air)
+ INFO 01:36:23,693 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Ondée
+ INFO 01:36:24,888 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -24 PV  (Eau) (Parade !)
+ INFO 01:36:32,172 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange lance le sort Morsure Larvesque (Critiques)
+ INFO 01:36:33,133 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -15 PV (Neutre)
+ INFO 01:36:33,819 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange lance le sort Mucus Enflammé
+ INFO 01:36:34,747 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -38 PV (Feu)
+ INFO 01:36:45,674 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Fourberie (Critiques)
+ INFO 01:36:47,796 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -94 PV  (Air) (Parade !)
+ INFO 01:36:49,976 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Premier Sang
+ INFO 01:36:50,274 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -73 PV  (Feu)
+ INFO 01:36:50,304 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -1 PV  (Feu) (Hémorragie)
+ INFO 01:36:54,269 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Premier Sang
+ INFO 01:36:55,141 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -72 PV  (Feu)
+ INFO 01:36:55,157 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -1 PV  (Feu) (Hémorragie)
+ INFO 01:36:56,767 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Arnaque
+ INFO 01:36:57,298 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -70 PV  (Eau)
+ INFO 01:36:57,302 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -3 PV  (Eau) (Hémorragie)
+ INFO 01:36:57,923 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre: +0 PV (Neutre)
+ INFO 01:37:01,631 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Invisibilité
+ INFO 01:37:07,712 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte lance le sort Mucus Acide
+ INFO 01:37:08,577 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -40 PV  (Terre)
+ INFO 01:37:08,580 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: 20 Armure
+ INFO 01:37:10,110 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte lance le sort Mucus Acide
+ INFO 01:37:10,928 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -36 PV (Terre)
+ INFO 01:37:10,933 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: 18 Armure
+ INFO 01:37:25,252 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Balise de destruction
+ INFO 01:37:26,139 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Balise de Destruction breed : 3800 [-1759218596236500] isControlledByAI=true obstacleId : 14 join the fight at {Point3 : (-61, -25, 0)}
+ INFO 01:37:31,153 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche perçante
+ INFO 01:37:32,207 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -108 PV (Terre)
+ INFO 01:37:33,035 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -88 PV (Terre) (Parade !) (Premier rebond)
+ INFO 01:37:33,645 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -47 PV (Terre) (Balise de destruction)
+ INFO 01:37:33,651 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: Berserk (Niv. 1)
+ INFO 01:37:33,659 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -64 PV (Terre) (Balise de destruction)
+ INFO 01:37:33,662 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -52 PV (Terre) (Balise de destruction)
+ INFO 01:37:33,690 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte est hors-combat !
+ INFO 01:37:36,497 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche d'immolation
+ INFO 01:37:37,546 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -15 PV (Feu) (Balise de destruction)
+ INFO 01:37:37,551 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -16 PV (Feu) (Balise de destruction)
+ INFO 01:37:37,553 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -13 PV (Feu) (Balise de destruction)
+ INFO 01:37:37,555 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -37 PV (Feu)
+ INFO 01:37:37,557 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -25 PV (Feu)
+ INFO 01:38:01,673 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Disque luminescent (Critiques)
+ INFO 01:38:02,631 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -57 PV (Feu)
+ INFO 01:38:07,934 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Cœur de Lumière
+ INFO 01:38:09,478 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Cycle élémentaire
+ INFO 01:38:11,461 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Résonance
+ INFO 01:38:12,564 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette: -185 PV  (Lumière) (Feu)
+ INFO 01:38:12,571 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -138 PV (Lumière) (Feu)
+ INFO 01:38:13,081 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -138 PV (Lumière) (Feu)
+ INFO 01:38:14,111 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange est hors-combat !
+ INFO 01:38:18,313 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Disque luminescent
+ INFO 01:38:19,446 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette: -73 PV  (Feu)
+ INFO 01:38:26,678 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Averse
+ INFO 01:38:27,638 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette: -47 PV  (Eau)
+ INFO 01:38:30,325 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Feu-follet
+ INFO 01:38:33,712 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue lance le sort Mucus Visqueux
+ INFO 01:38:34,563 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune: -30 PV  (Eau)
+ INFO 01:38:35,244 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue lance le sort Mucus Visqueux
+ INFO 01:39:12,692 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison lance le sort Tonneau
+ INFO 01:39:13,445 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Tonneau breed : 3794 [-1759218596235697] isControlledByAI=true obstacleId : 6 join the fight at {Point3 : (-62, -20, 0)}
+ INFO 01:39:21,583 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison lance le sort Flasque Explosive
+ INFO 01:39:22,747 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette: -59 PV (Feu)
+ INFO 01:39:22,760 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange: -69 PV  (Feu)
+ INFO 01:39:24,313 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Orange est hors-combat !
+ INFO 01:39:34,119 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison lance le sort Téléportono
+ INFO 01:39:40,689 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: +4 PV (Neutre) (Tonneau sans Fond)
+ INFO 01:39:40,837 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue lance le sort Mucus Visqueux
+ INFO 01:39:41,832 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -20 PV (Eau)
+ INFO 01:39:42,572 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue lance le sort Mucus Visqueux (Critiques)
+ INFO 01:39:43,473 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -30 PV  (Eau)
+ INFO 01:39:44,353 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Cocon
+ INFO 01:39:45,668 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Crachat Muqueux
+ INFO 01:39:47,012 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune: -36 PV (Feu)
+ INFO 01:39:47,127 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Crachat Soyeux (Critiques)
+ INFO 01:39:48,781 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -56 PV (Air)
+ INFO 01:39:48,809 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Balise de Destruction: -64 PV (Air)
+ INFO 01:39:49,125 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Crachat Muqueux
+ INFO 01:39:49,867 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Balise de Destruction est hors-combat !
+ INFO 01:39:50,531 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -28 PV (Feu)
+ INFO 01:39:58,642 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Sang brûlant
+ INFO 01:39:59,422 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -54 PV (Neutre) (Retour de flamme)
+ INFO 01:39:59,473 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -86 PV (Feu)
+ INFO 01:39:59,494 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -108 PV (Feu)
+ INFO 01:40:00,537 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Mimic Sucré breed : 4196 [-1759218596235423] isControlledByAI=true obstacleId : 5 join the fight at {Point3 : (-64, -25, 0)}
+ INFO 01:40:01,461 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue est hors-combat !
+ INFO 01:40:14,174 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Sang pour sang
+ INFO 01:40:14,760 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -27 PV (Neutre) (Retour de flamme)
+ INFO 01:40:14,791 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Mimic Sucré: -64 PV (Feu)
+ INFO 01:40:23,809 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette lance le sort Morsure Larvesque
+ INFO 01:40:24,707 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -8 PV (Neutre)
+ INFO 01:40:25,127 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette lance le sort Mucus Aveuglant
+ INFO 01:40:26,123 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -22 PV (Air)
+ INFO 01:40:43,414 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Anima
+ INFO 01:40:44,327 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette: -49 PV (Air)
+ INFO 01:40:49,882 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Candela
+ INFO 01:40:51,036 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -26 PV (Feu) (Parade !)
+ INFO 01:40:51,040 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette: -54 PV (Feu)
+ INFO 01:40:53,079 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Violette est hors-combat !
+ INFO 01:40:57,792 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura lance le sort Ondée (Critiques)
+ INFO 01:40:58,882 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Mimic Sucré: -13 PV  (Eau)
+ INFO 01:41:22,117 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Piège de Téléportation
+ INFO 01:41:26,814 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Piège de Téléportation
+ INFO 01:41:31,690 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Double
+ INFO 01:41:33,447 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Double Sram breed : 3251 [-1759218596234575] isControlledByAI=true obstacleId : 1 join the fight at {Point3 : (-62, -28, 0)}
+ INFO 01:41:37,423 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Peur
+ INFO 01:41:39,883 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Double
+ INFO 01:41:43,812 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Double Sram lance le sort Contact Létal
+ INFO 01:41:48,352 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Premier Sang (Critiques)
+ INFO 01:41:48,811 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -49 PV  (Feu)
+ INFO 01:41:48,819 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -1 PV  (Feu) (Hémorragie)
+ INFO 01:41:52,520 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Saignée mortelle
+ INFO 01:41:53,619 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -54 PV  (Feu)
+ INFO 01:41:53,628 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -4 PV  (Feu) (Parade !) (Hémorragie)
+ INFO 01:41:53,646 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre: +0 PV (Neutre - Vol de vie) (Saignée mortelle)
+ INFO 01:42:03,994 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte lance le sort Mucus Acide (Critiques)
+ INFO 01:42:04,862 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -40 PV (Terre)
+ INFO 01:42:04,868 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: Berserk (Niv. 1)
+ INFO 01:42:04,874 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: 20 Armure
+ INFO 01:42:05,191 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte lance le sort Mucus Acide
+ INFO 01:42:06,047 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -26 PV (Terre) (Parade !)
+ INFO 01:42:06,049 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: 13 Armure
+ INFO 01:42:22,686 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Balise de destruction
+ INFO 01:42:23,390 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Balise de Destruction breed : 3800 [-1759218596234434] isControlledByAI=true obstacleId : 4 join the fight at {Point3 : (-61, -25, 0)}
+ INFO 01:42:27,152 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche perçante
+ INFO 01:42:28,298 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -80 PV  (Terre) (Balise de destruction)
+ INFO 01:42:28,958 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura est KO !
+ INFO 01:42:29,084 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -74 PV (Terre) (Balise de destruction)
+ INFO 01:42:29,089 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -78 PV (Terre) (Balise de destruction)
+ INFO 01:42:29,617 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -132 PV (Terre) (Parade !) (Premier rebond)
+ INFO 01:42:29,864 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte: -188 PV (Terre) (Second rebond)
+ INFO 01:42:31,252 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Verte est hors-combat !
+ INFO 01:42:35,361 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche tempête
+ INFO 01:42:36,163 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -1 PV  (Air)
+ INFO 01:42:36,170 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -32 PV (Air) (Parade !)
+ INFO 01:42:36,462 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura: -1 PV  (Air) (Balise de destruction)
+ INFO 01:42:36,464 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -20 PV (Air) (Balise de destruction)
+ INFO 01:42:40,091 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche lumineuse
+ INFO 01:42:40,864 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -35 PV (Lumière) (Feu)
+ INFO 01:42:50,373 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Faille
+ INFO 01:42:51,848 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Mimic Sucré: -16 PV (Terre)
+ INFO 01:42:51,876 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune: 15 Armure
+ INFO 01:42:54,417 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Disque luminescent
+ INFO 01:42:55,417 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Mimic Sucré: -20 PV (Feu)
+ INFO 01:43:00,007 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Papillons diurnes
+ INFO 01:43:01,533 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Mimic Sucré: -22 PV (Air)
+ INFO 01:43:03,393 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Mimic Sucré est hors-combat !
+ INFO 01:43:08,368 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue lance le sort Mucus Visqueux
+ INFO 01:43:09,354 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune: -26 PV (Eau)
+ INFO 01:43:29,334 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison lance le sort Chamrak
+ INFO 01:43:34,472 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison lance le sort Coup Laiteux (Critiques)
+ INFO 01:43:41,311 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison lance le sort Téléportono
+ INFO 01:43:51,574 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: +13 PV (Neutre) (Tonneau sans Fond)
+ INFO 01:43:52,026 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Cocon
+ INFO 01:43:52,427 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Aura est hors-combat !
+ INFO 01:43:53,321 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Crachat Soyeux
+ INFO 01:43:54,582 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Raison: -44 PV (Air)
+ INFO 01:43:54,589 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive lance le sort Tremblement Shineresque
+ INFO 01:43:56,096 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre: -140 PV (Air)
+ INFO 01:44:11,284 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Poing tatoué agrippant
+ INFO 01:44:12,346 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -38 PV (Terre) (Parade !)
+ INFO 01:44:12,355 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -27 PV (Neutre) (Retour de flamme)
+ INFO 01:44:13,545 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Sang pour sang
+ INFO 01:44:14,181 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -27 PV (Neutre) (Retour de flamme)
+ INFO 01:44:14,194 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -43 PV (Feu) (Parade !)
+ INFO 01:44:15,280 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot lance le sort Sang brûlant
+ INFO 01:44:15,999 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -54 PV (Neutre) (Retour de flamme)
+ INFO 01:44:16,008 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -72 PV (Feu)
+ INFO 01:44:18,365 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Réplique de Saignée mortelle (Critiques)
+ INFO 01:44:19,453 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -35 PV (Feu)
+ INFO 01:44:19,457 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -5 PV (Feu) (Hémorragie)
+ INFO 01:44:19,459 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre: +5 PV (Neutre - Vol de vie) (Saignée mortelle)
+ INFO 01:44:24,932 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Fourberie
+ INFO 01:44:27,013 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -46 PV (Air)
+ INFO 01:44:29,029 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue est hors-combat !
+ INFO 01:44:31,924 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Premier Sang
+ INFO 01:44:32,348 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -37 PV  (Feu)
+ INFO 01:44:32,352 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -4 PV  (Feu) (Parade !) (Hémorragie)
+ INFO 01:44:32,355 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -21 PV (Feu)
+ INFO 01:44:36,801 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Premier Sang
+ INFO 01:44:37,282 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -38 PV  (Feu)
+ INFO 01:44:37,285 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -5 PV  (Feu) (Hémorragie)
+ INFO 01:44:37,288 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -21 PV (Feu)
+ INFO 01:44:39,044 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Arnaque
+ INFO 01:44:39,494 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -94 PV  (Eau)
+ INFO 01:44:39,513 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -34 PV  (Eau) (Hémorragie)
+ INFO 01:44:40,078 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre: +135 PV (Neutre)
+ INFO 01:44:54,812 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Premier Sang
+ INFO 01:44:55,255 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -38 PV  (Feu)
+ INFO 01:44:55,263 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -9 PV  (Feu) (Parade !) (Hémorragie)
+ INFO 01:44:55,269 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Le-Caillot: -20 PV (Feu)
+ INFO 01:44:58,211 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre lance le sort Saignée mortelle
+ INFO 01:44:59,147 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -54 PV  (Feu)
+ INFO 01:44:59,151 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -17 PV  (Feu) (Parade !) (Hémorragie)
+ INFO 01:44:59,278 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] L'Ombre: +0 PV (Neutre - Vol de vie) (Saignée mortelle)
+ INFO 01:45:20,896 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Débalisage
+ INFO 01:45:22,811 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Balise de Destruction est hors-combat !
+ INFO 01:45:26,714 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Balise de contact
+ INFO 01:45:27,480 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=7 Balise de Contact breed : 3799 [-1759218596233212] isControlledByAI=true obstacleId : 3 join the fight at {Point3 : (-62, -26, 0)}
+ INFO 01:45:29,897 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche perçante
+ INFO 01:45:30,944 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -66 PV (Terre) (Parade !) (Balise de contact)
+ INFO 01:45:31,582 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -174 PV (Terre) (Premier rebond)
+ INFO 01:45:36,177 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Tir précis
+ INFO 01:45:40,477 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Flèche d'immolation
+ INFO 01:45:41,519 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -20 PV (Feu) (Balise de contact)
+ INFO 01:45:41,526 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -40 PV (Feu)
+ INFO 01:45:44,805 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Sentinelle lance le sort Débalisage
+ INFO 01:45:46,611 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Balise de Contact est hors-combat !
+ INFO 01:46:16,948 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Feu-follet
+ INFO 01:46:19,166 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Faille (Critiques)
+ INFO 01:46:20,677 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -22 PV (Terre)
+ INFO 01:46:20,748 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune: 19 Armure
+ INFO 01:46:22,943 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Disque luminescent
+ INFO 01:46:23,993 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -23 PV  (Feu) (Parade !)
+ INFO 01:46:26,744 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Cœur de Lumière
+ INFO 01:46:31,412 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] La-Rune lance le sort Flèche de lumière (Critiques)
+ INFO 01:46:32,765 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Lartifice l'Explosive: -562 PV  (Lumière) (Terre)
+ INFO 01:46:34,352 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Combat terminé, cliquez ici pour rouvrir l'écran de fin de combat. 

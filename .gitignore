@@ -29,3 +29,5 @@ Thumbs.db
 
 # Ignored files
 ignored/
+apps/desktop/public/replay.json
+__pycache__/

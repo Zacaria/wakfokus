@@ -23,8 +23,8 @@ use tokio::sync::broadcast;
 use wakfocus_audio::AudioEngine;
 use wakfocus_combat_meter::{
     discover_log_file, freshest_related_log_file, is_related_log_path, CharacterHistorySnapshot,
-    CharacterHistoryStore, CombatMeter, EncounterSnapshot, EncounterStatus, LogTailer, MetricKind,
-    PlayerStats,
+    CharacterHistoryStore, CombatMeter, EncounterSnapshot, EncounterStatus, FaceState, LogTailer,
+    MetricKind, PlayerStats,
 };
 use wakfocus_core::config::{
     ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, UserConfig,
@@ -405,6 +405,7 @@ struct StatusPayload {
 struct KikimeterStatePayload {
     config: KikimeterConfig,
     snapshot: EncounterSnapshot,
+    faces: BTreeMap<String, FaceState>,
     encounter_generation: u64,
     history: CharacterHistorySnapshot,
     active_character: Option<String>,
@@ -417,6 +418,7 @@ struct KikimeterStatePayload {
 #[derive(Serialize, Clone)]
 struct KikimeterLivePayload {
     snapshot: EncounterSnapshot,
+    faces: BTreeMap<String, FaceState>,
     encounter_generation: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     history: Option<CharacterHistorySnapshot>,
@@ -1107,6 +1109,7 @@ fn kikimeter_payload(config: &KikimeterConfig, runtime: &CombatRuntime) -> Kikim
     KikimeterStatePayload {
         config: config.clone(),
         snapshot: runtime.meter.snapshot(),
+        faces: runtime.meter.faces().clone(),
         encounter_generation: runtime.meter.encounter_generation(),
         history: runtime
             .history
@@ -1127,6 +1130,7 @@ fn kikimeter_payload(config: &KikimeterConfig, runtime: &CombatRuntime) -> Kikim
 fn kikimeter_live_payload(runtime: &CombatRuntime, include_history: bool) -> KikimeterLivePayload {
     KikimeterLivePayload {
         snapshot: runtime.meter.snapshot(),
+        faces: runtime.meter.faces().clone(),
         encounter_generation: runtime.meter.encounter_generation(),
         history: include_history.then(|| {
             runtime
@@ -4671,6 +4675,10 @@ mod kikimeter_window_tests {
         assert_eq!(with_history["encounter_generation"], 0);
         assert!(sparse.get("history").is_none());
         assert!(with_history.get("history").is_some());
+        assert!(
+            sparse["faces"].is_object(),
+            "live payload carries the heads' reactions"
+        );
         drop(runtime);
         std::fs::remove_dir_all(directory).unwrap();
     }

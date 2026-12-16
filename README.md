@@ -29,6 +29,8 @@ The Tauri process bootstraps the shared Rust runtime (`wakfocus-core` + platform
 
 Open Kikimeter from the main settings window. It discovers the local Wakfu log automatically on supported installations, or accepts an explicit log path from its options panel. The compact overlay exposes damage dealt, damage received, healing, and shields, with persistent opacity, scale, position, and click-through preferences. Click-through mode keeps a separate 30 × 30 move/recovery handle available.
 
+Each player's head reacts to the fight for about two seconds: a grin on a kill, sweat when hit, hearts when healed, a wink when healing someone, rage on Berserk, tears on KO. A KO or Berserk player keeps a looping sad or angry head until they act again or get healed. The reactions come from the same log lines as the metrics; the images are pre-rendered (`tools/kikimeter-faces/`). To watch a replayed fight, run `cargo run -p wakfocus-combat-meter --example face_replay -- crates/combat-meter/tests/fixtures/replayed-fight.log apps/desktop/public/replay.json 350` and open `?window=kikimeter&demo&replay=/replay.json` in `pnpm dev`.
+
 Combat logs and derived encounter metrics remain inside the desktop process: the watcher reads appended lines locally and only sends structured snapshots to the app's own Tauri webviews. Raw log lines are neither persisted by Kikimeter nor sent over the network.
 
 This is the verified **direct-metric slice**, not the advertised full Amaliassistant-parity release. Summon attribution, XP/progress, loot, and the remaining parity matrix stay behind the release gate in `openspec/changes/revitalize-wakfocus-companion/tasks.md`.

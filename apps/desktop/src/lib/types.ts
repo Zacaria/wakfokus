@@ -99,6 +99,15 @@ export interface KikimeterPlayer {
   suffered_kos: number;
 }
 
+export type KikimeterFaceReaction = "hit" | "heal_given" | "healed" | "berserk" | "kill" | "ko";
+
+export interface KikimeterFace {
+  reaction?: KikimeterFaceReaction | null;
+  reaction_seq: number;
+  knocked_out: boolean;
+  berserk: boolean;
+}
+
 export interface KikimeterSnapshot {
   status: KikimeterStatus;
   partial: boolean;
@@ -109,6 +118,7 @@ export interface KikimeterSnapshot {
 export interface KikimeterStatePayload {
   config: KikimeterConfig;
   snapshot: KikimeterSnapshot;
+  faces?: Record<string, KikimeterFace>;
   encounter_generation: number;
   history: KikimeterHistorySnapshot;
   active_character?: string | null;

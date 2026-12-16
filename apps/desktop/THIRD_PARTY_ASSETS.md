@@ -10,3 +10,5 @@ The class portraits and four metric icons under `public/assets/kikimeter/` were 
 These files are a distribution/release blocker until the project records permission, an applicable license, or WakFocus-owned replacements. They must not be advertised or shipped as cleared assets based on this note alone.
 
 `classes/bellaphone.png` is not from Stratfu: it was rendered on 2026-12-16 from Ankama's own game files (`animations/players/players.jar`, `Smiley_201.anm`, `2_AnimSourire` frame 0, hair tinted green), so it carries the same Ankama provenance question as the rest of the game art.
+
+`expressions/<class>/*.webp` (head reactions in combat) were rendered on 2026-12-16 from the same Ankama game files: `animations/players/players.jar` (`Smiley_<breed><sex>.anm`, `Smiley_Commun.anm` and their atlases), tinted and framed against each class portrait above with the hair/skin colours of `gui.jar` `icons/emoteIcons/Players/<breed><sex>.tga`. Generator: `tools/kikimeter-faces/` (it needs a local copy of the game files; nothing is read from the game at runtime). Same provenance status: Ankama art, no license recorded.

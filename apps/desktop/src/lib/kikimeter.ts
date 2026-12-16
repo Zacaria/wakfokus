@@ -2,6 +2,8 @@ import type {
   KikimeterCharacterHistory,
   KikimeterConfig,
   KikimeterEncounterHistory,
+  KikimeterFace,
+  KikimeterFaceReaction,
   KikimeterMetric,
   KikimeterPlayer,
   KikimeterSnapshot,
@@ -271,6 +273,59 @@ export function classAsset(breed?: number | null): string | null {
   if (!breed) return null;
   const slug = BREED_SLUGS[breed];
   return slug ? `/assets/kikimeter/classes/${slug}.png` : null;
+}
+
+/** How long a brief reaction plays before the head returns to its durable state. */
+export const FACE_REACTION_MS = 2000;
+
+export interface PlayingReaction {
+  seq: number;
+  reaction: KikimeterFaceReaction | null;
+  until: number;
+}
+
+/**
+ * Starts the reactions whose sequence changed since the previous payload.
+ * On the first payload (`known` is null) nothing plays: those events are past.
+ */
+export function trackFaceReactions(
+  known: Record<string, PlayingReaction> | null,
+  faces: Record<string, KikimeterFace> | undefined,
+  now: number,
+): Record<string, PlayingReaction> {
+  const next: Record<string, PlayingReaction> = {};
+  for (const [name, face] of Object.entries(faces ?? {})) {
+    const previous = known?.[name];
+    if (previous && previous.seq === face.reaction_seq) {
+      next[name] = previous;
+    } else {
+      const fresh = known !== null && face.reaction_seq > (previous?.seq ?? 0);
+      next[name] = {
+        seq: face.reaction_seq,
+        reaction: face.reaction ?? null,
+        until: fresh && face.reaction ? now + FACE_REACTION_MS : 0,
+      };
+    }
+  }
+  return next;
+}
+
+/** Image for a player's head: brief reaction, then KO or Berserk loop, then the class icon. */
+export function faceAsset(
+  breed: number | null | undefined,
+  face: KikimeterFace | undefined,
+  playing: PlayingReaction | undefined,
+  now: number,
+): string | null {
+  const rest = classAsset(breed);
+  if (!rest || !breed) return rest;
+  const base = `/assets/kikimeter/expressions/${BREED_SLUGS[breed]}`;
+  if (playing?.reaction && playing.until > now) {
+    return `${base}/${playing.reaction}.webp?r=${playing.seq}`;
+  }
+  if (face?.knocked_out) return `${base}/ko_idle.webp`;
+  if (face?.berserk) return `${base}/berserk_idle.webp`;
+  return rest;
 }
 
 export function normalizeKikimeterConfig(

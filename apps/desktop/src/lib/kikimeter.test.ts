@@ -4,8 +4,11 @@ import test from "node:test";
 import {
   applyAuthoritativeMutation,
   classAsset,
+  FACE_REACTION_MS,
+  faceAsset,
   fightHistoryPosition,
   keyboardNudge,
+  KIKIMETER_CLASSES,
   KIKIMETER_METRICS,
   metricValue,
   maximumMetricValues,
@@ -17,6 +20,7 @@ import {
   rankPlayers,
   rebaseFightCursor,
   shouldReturnToLive,
+  trackFaceReactions,
 } from "./kikimeter.ts";
 
 const players = [
@@ -169,4 +173,34 @@ test("uses French metric labels throughout the desktop UI", () => {
     "Soins",
     "Armure donnée",
   ]);
+});
+test("every class with a portrait ships each head expression", async () => {
+  const { existsSync } = await import("node:fs");
+  const expressions = ["hit", "kill", "ko", "ko_idle", "healed", "heal_given", "berserk", "berserk_idle"];
+  for (const { id } of KIKIMETER_CLASSES) {
+    const rest = classAsset(id);
+    assert.ok(rest);
+    for (const expression of expressions) {
+      const path = rest.replace("/classes/", "/expressions/").replace(/\.png$/, `/${expression}.webp`);
+      assert.ok(existsSync(new URL(`../../public${path}`, import.meta.url)), path);
+    }
+  }
+});
+
+test("a new reaction plays for two seconds, then the head rests on its durable state", () => {
+  const first = trackFaceReactions(null, { Nim: { reaction: "kill", reaction_seq: 3, knocked_out: false, berserk: false } }, 0);
+  assert.equal(faceAsset(8, undefined, first.Nim, 0), "/assets/kikimeter/classes/iop.png", "past reactions do not replay on open");
+
+  const face = { reaction: "ko" as const, reaction_seq: 4, knocked_out: true, berserk: false };
+  const playing = trackFaceReactions(first, { Nim: face }, 1000);
+  assert.equal(faceAsset(8, face, playing.Nim, 1000), "/assets/kikimeter/expressions/iop/ko.webp?r=4");
+  assert.equal(faceAsset(8, face, playing.Nim, 1000 + FACE_REACTION_MS), "/assets/kikimeter/expressions/iop/ko_idle.webp");
+
+  const unchanged = trackFaceReactions(playing, { Nim: face }, 1500);
+  assert.equal(unchanged.Nim, playing.Nim, "the same payload does not restart the reaction");
+
+  const berserk = { reaction: "hit" as const, reaction_seq: 5, knocked_out: false, berserk: true };
+  assert.equal(faceAsset(8, berserk, undefined, 0), "/assets/kikimeter/expressions/iop/berserk_idle.webp");
+  assert.equal(faceAsset(8, undefined, undefined, 0), "/assets/kikimeter/classes/iop.png");
+  assert.equal(faceAsset(99, face, playing.Nim, 1000), null);
 });
