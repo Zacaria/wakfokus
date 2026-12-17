@@ -1,10 +1,4 @@
-"""Build Kikimeter expression assets: rest PNG + animated WebP per class and expression.
-
-build.py <out dir> [--board board.png] [--only breed,...]
-Each frame is placed with one transform per class: the rest frame's alpha bounding
-box is mapped onto the bounding box of the current class icon, so the rest image
-and every expression share the icon's framing.
-"""
+"""Generate three-row, per-sex Kikimeter head sheets from the local game files."""
 import argparse
 import json
 import os
@@ -12,38 +6,34 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import numpy as np  # noqa: E402
-from PIL import Image  # noqa: E402
-import smiley  # noqa: E402
+import numpy as np
+from PIL import Image, ImageDraw
+import smiley
 
 ROOT = Path(__file__).resolve().parent
-GAME = Path(os.environ.get("KIKI_FACES_GAME_DIR", "."))
-ICONS = Path(__file__).resolve().parents[2] / "apps/desktop/public/assets/kikimeter/classes"
+REPO = ROOT.parents[1]
+ASSETS = REPO / 'apps/desktop/public/assets/kikimeter'
+ICONS = ASSETS / 'classes'
+MANIFEST = REPO / 'apps/desktop/src/lib/kikimeter-heads.json'
+GAME = Path(os.environ.get('KIKI_FACES_GAME_DIR', '.'))
 SIZE = 64
-FPS = 25  # Wakfu animations play at 25 fps; 50 frames = 2 s.
-STEP = 2  # keep every other frame (12.5 fps) to halve the size
-# expression id -> game animation
+STEP = 2
+FPS = 25
+REST = '2_AnimSourire'
 EXPRESSIONS = {
-    "kill": "2_AnimGrosSourire",
-    "hit": "2_AnimSueur",
-    "healed": "2_AnimAmoureux",
-    "heal_given": "2_AnimClinOeil",
-    "berserk": "2_AnimEnrager",
-    "berserk_idle": "2_AnimColere",
-    "ko": "2_AnimPleure",
-    "ko_idle": "2_AnimTriste",
+    'kill': '2_AnimGrosSourire', 'hit': '2_AnimSueur',
+    'healed': '2_AnimAmoureux', 'heal_given': '2_AnimClinOeil',
+    'berserk': '2_AnimEnrager', 'berserk_idle': '2_AnimColere',
+    'ko': '2_AnimPleure', 'ko_idle': '2_AnimTriste',
 }
-REST = "2_AnimSourire"
 
 
 def bbox(im):
-    a = np.asarray(im)[..., 3]
-    ys, xs = np.nonzero(a > 40)
+    ys, xs = np.nonzero(np.asarray(im)[..., 3] > 40)
     return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
 
 def placer(rest, icon):
-    """Return a function that maps a render frame into the icon's 64x64 framing."""
     rx0, ry0, rx1, ry1 = bbox(rest)
     ix0, iy0, ix1, iy1 = bbox(icon)
     s = min((ix1 - ix0) / (rx1 - rx0), (iy1 - iy0) / (ry1 - ry0))
@@ -52,53 +42,177 @@ def placer(rest, icon):
 
     def place(frame):
         w, h = frame.size
-        big = frame.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
-        canvas = Image.new("RGBA", (SIZE, SIZE))
+        big = frame.resize((max(1, round(w * s)), max(1, round(h * s))), Image.Resampling.LANCZOS)
+        canvas = Image.new('RGBA', (SIZE, SIZE))
         canvas.paste(big, (round(cx - rcx * s), round(cy - rcy * s)), big)
         return canvas
-
     return place
+
+
+def render(code, anim, eyes, step=STEP):
+    kw = dict(eyes=eyes, step=step)
+    normal = smiley.frames(code, anim, **kw)
+    hair = smiley.frames(code, anim, hair=(0, 0, 0), **kw)
+    skin = smiley.frames(code, anim, skin=(0, 0, 0), **kw)
+    return list(zip(normal, hair, skin))
+
+
+def masks(triple):
+    normal, hair, skin = (np.asarray(x).astype(np.int16) for x in triple)
+    # Detect even faint/antialiased contributions, choosing the strongest part
+    # where a pixel includes both; non-tinted foreground occludes these naturally.
+    dh = np.abs(normal[..., :3] - hair[..., :3]).sum(axis=2)
+    ds = np.abs(normal[..., :3] - skin[..., :3]).sum(axis=2)
+    visible = normal[..., 3] > 0
+    return (dh > 2) & (dh >= ds) & visible, (ds > 2) & (ds > dh) & visible
+
+
+def luminance(rgb):
+    return rgb[..., 0] * .2126 + rgb[..., 1] * .7152 + rgb[..., 2] * .0722
+
+
+def refs(triple):
+    rgb = np.asarray(triple[0])[..., :3].astype(float)
+    lum = luminance(rgb)
+    return [max(1., float(np.percentile(lum[m], 95))) if m.any() else 255. for m in masks(triple)]
+
+
+def colours(triple, tinted, references):
+    rgb = np.asarray(triple[0])[..., :3].astype(float)
+    tinted = np.asarray(tinted)[..., :3].astype(float)
+    lum = luminance(rgb)
+    result = []
+    for mask, ref in zip(masks(triple), references):
+        select = mask & (lum > 1)
+        if not select.any():
+            result.append(None)
+            continue
+        shade = np.clip(lum[select] / ref, 0, 1)
+        c = np.clip(np.median(tinted[select] / shade[:, None], axis=0), 0, 255).round().astype(int)
+        result.append('#%02x%02x%02x' % tuple(c))
+    return result
+
+
+def layers(triple, references, place):
+    rgba = np.asarray(triple[0]).copy()
+    lum = luminance(rgba[..., :3].astype(float))
+    ms = masks(triple)
+    base = rgba.copy()
+    base[..., 3][ms[0] | ms[1]] = 0
+    rows = [place(Image.fromarray(base))]
+    for mask, ref in zip(ms, references):
+        shade = np.clip(lum / ref * 255, 0, 255).round().astype(np.uint8)
+        out = np.zeros_like(rgba)
+        out[..., :3] = shade[..., None]
+        out[..., 3] = np.where(mask, rgba[..., 3], 0)
+        rows.append(place(Image.fromarray(out)))
+    return rows
+
+
+def composite(rows, hair, skin):
+    out = rows[0].copy()
+    for layer, colour in zip(rows[1:], (hair, skin)):
+        if colour is None:
+            continue
+        a = np.array(layer)
+        c = np.array([int(colour[i:i+2], 16) for i in (1, 3, 5)])
+        a[..., :3] = np.round(a[..., :3].astype(float) * c / 255).astype(np.uint8)
+        out.alpha_composite(Image.fromarray(a))
+    return out
+
+
+def make_board(rows, path):
+    width = max(len(row[1]) for row in rows) * 128 + 180
+    board = Image.new('RGB', (width, len(rows) * 128 + 30), (54, 56, 62))
+    draw = ImageDraw.Draw(board)
+    for r, (label, images) in enumerate(rows):
+        y = 30 + r * 128
+        draw.text ( (4, y + 50), label, fill='white')
+        for c, im in enumerate(images):
+            board.paste(im.resize((128, 128), Image.Resampling.NEAREST), (180 + c * 128, y), im.resize((128, 128), Image.Resampling.NEAREST))
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    board.save(path)
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("out")
-    p.add_argument("--board")
-    p.add_argument("--only")
+    p.add_argument('out', nargs='?', default=str(ASSETS))
+    p.add_argument('--board')
+    p.add_argument('--tint-board')
+    p.add_argument('--only')
+    p.add_argument('--manifest', default=str(MANIFEST))
     a = p.parse_args()
-    tints = json.loads((ROOT / "tints.json").read_text())
-    out = Path(a.out)
-    (out / "classes").mkdir(parents=True, exist_ok=True)
-    only = {s for s in a.only.split(",")} if a.only else None
-    board_rows = []
-    for breed, t in tints.items():
-        if only and breed not in only:
+    tints = json.loads((ROOT / 'tints.json').read_text())
+    only = set(a.only.split(',')) if a.only else set(tints)
+    manifest, board, tint_board = {}, [], []
+    for breed in sorted(tints, key=int):
+        if breed not in only:
             continue
-        code, slug = t["code"], t["slug"]
-        kw = {"hair": t["hair"], "skin": t["skin"], "eyes": t.get("eyes")}
-        icon = Image.open(ICONS / f"{slug}.png").convert("RGBA")
-        rest = smiley.frames(code, REST, **kw)[0]
-        place = placer(rest, icon)
-        rest_img = place(rest)
-        rest_img.save(out / "classes" / f"{slug}.png", optimize=True)
-        edir = out / "expressions" / slug
-        edir.mkdir(parents=True, exist_ok=True)
-        row = [icon, rest_img]
-        for eid, anim in EXPRESSIONS.items():
-            frames = [place(f) for f in smiley.frames(code, anim, step=STEP, **kw)]
-            frames[0].save(edir / f"{eid}.webp", save_all=True, append_images=frames[1:],
-                           duration=round(1000 * STEP / FPS), loop=0, quality=80, method=6, lossless=False)
-            row.append(frames[len(frames) // 3])
-        board_rows.append(row)
-        print(breed, slug, sum(f.stat().st_size for f in edir.iterdir()) + (out / "classes" / f"{slug}.png").stat().st_size)
+        t = tints[breed]
+        slug, default = t['slug'], t['code'][-1]
+        codes = {}
+        for sex in ('0', '1'):
+            code = breed + sex
+            if not (GAME / 'sm' / f'Smiley_{code}.anm').exists():
+                print(f'MISSING {code}; using {breed + str(1-int(sex))}', flush=True)
+                code = breed + str(1-int(sex))
+            if not (GAME / 'sm' / f'Smiley_{code}.anm').exists():
+                raise FileNotFoundError(f'No sex available for {breed}')
+            codes[sex] = code
+        icon = Image.open(ICONS / f'{slug}.png').convert('RGBA')
+        old = smiley.frames(codes[default], REST, hair=t['hair'], skin=t['skin'], eyes=t.get('eyes'))[0]
+        place = placer(old, icon)
+        defrest = render(codes[default], REST, t.get('eyes'))[0]
+        default_colours = colours(defrest, old, refs(defrest))
+        # A bald default sex can have a haired counterpart. Preserve that
+        # counterpart's original hair rather than hiding its shading layer.
+        if default_colours[0] is None:
+            other = codes[str(1 - int(default))]
+            other_rest = render(other, REST, t.get('eyes'))[0]
+            default_colours[0] = colours(other_rest, other_rest[0], refs(other_rest))[0]
+        # Classes with no skin part still require a usable manifest colour.
+        default_colours[1] = default_colours[1] or '#ffffff'
+        entry = {'slug': slug, 'default_sex': 'male' if default == '0' else 'female',
+                 'hair': default_colours[0], 'skin': default_colours[1], 'frames': {}}
+        for sex, name, short in [('0', 'male', 'm'), ('1', 'female', 'f')]:
+            code = codes[sex]
+            rest = render(code, REST, t.get('eyes'))[0]
+            reference = refs(rest)
+            counts, previews, tinted = {}, [], []
+            for eid, anim in [('rest', REST), *EXPRESSIONS.items()]:
+                frames = [rest] if eid == 'rest' else render(code, anim, t.get('eyes'))
+                counts[eid] = len(frames)
+                sheet = Image.new('RGBA', (SIZE * len(frames), SIZE * 3))
+                for i, frame in enumerate(frames):
+                    rows = layers(frame, reference, place)
+                    for row, image in enumerate(rows):
+                        sheet.paste(image, (i * SIZE, row * SIZE))
+                    if i == len(frames) // 2:
+                        previews.append(composite(rows, *default_colours))
+                        tinted.append(composite(rows, '#3a7bd5', '#8d5524'))
+                dest = Path(a.out) / 'heads' / slug / short / f'{eid}.webp'
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                sheet.save(dest, 'WEBP', lossless=True, method=6, exact=True)
+            entry['frames'][name] = counts
+            # Compare both sexes to their own old-style tinted rest.
+            old_sex = smiley.frames(code, REST, hair=t['hair'], skin=t['skin'], eyes=t.get('eyes'))[0]
+            board.append((f'{breed} {slug} {name}', [icon, place(old_sex), *previews]))
+            if breed in ('8', '9', '20'):
+                tint_board.append((f'{breed} {slug} {name}', tinted))
+            print(breed, slug, name, counts, flush=True)
+        manifest[breed] = entry
+    manifest_path = Path(a.manifest)
+    if a.only and manifest_path.exists():
+        previous = json.loads(manifest_path.read_text())
+        previous.update(manifest)
+        manifest = {k: previous[k] for k in sorted(previous, key=int)}
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
     if a.board:
-        cols = len(board_rows[0])
-        b = Image.new("RGBA", (cols * SIZE * 2, len(board_rows) * SIZE * 2), (54, 56, 62, 255))
-        for r, row in enumerate(board_rows):
-            for c, im in enumerate(row):
-                b.alpha_composite(im.resize((SIZE * 2, SIZE * 2), Image.LANCZOS), (c * SIZE * 2, r * SIZE * 2))
-        b.save(a.board)
+        make_board(board, a.board)
+    if a.tint_board:
+        make_board(tint_board, a.tint_board)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
