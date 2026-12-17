@@ -23,6 +23,13 @@ fn first_encounter_id() -> u64 {
 
 type HistoryResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sex {
+    Male,
+    Female,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CharacterHistory {
     pub name: String,
@@ -30,6 +37,12 @@ pub struct CharacterHistory {
     pub detected_breed: Option<u8>,
     #[serde(default)]
     pub class_override: Option<u8>,
+    #[serde(default)]
+    pub sex: Option<Sex>,
+    #[serde(default)]
+    pub hair_color: Option<String>,
+    #[serde(default)]
+    pub skin_color: Option<String>,
     #[serde(default)]
     pub player_id: Option<i64>,
     #[serde(default)]
@@ -270,10 +283,36 @@ impl CharacterHistoryStore {
     }
 
     pub fn set_class_override(&mut self, name: &str, breed: Option<u8>) -> HistoryResult<bool> {
-        if breed.is_some_and(|value| !(1..=18).contains(&value)) {
+        if breed.is_some_and(|value| !(1..=20).contains(&value) || value == 17) {
             return Ok(false);
         }
         self.update_character(name, |character| character.class_override = breed)
+    }
+
+    pub fn set_appearance(
+        &mut self,
+        name: &str,
+        sex: Option<Sex>,
+        hair: Option<String>,
+        skin: Option<String>,
+    ) -> HistoryResult<bool> {
+        let valid = |color: &str| {
+            let bytes = color.as_bytes();
+            bytes.len() == 7
+                && bytes[0] == b'#'
+                && bytes[1..]
+                    .iter()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        };
+        if hair.as_deref().is_some_and(|c| !valid(c)) || skin.as_deref().is_some_and(|c| !valid(c))
+        {
+            return Ok(false);
+        }
+        self.update_character(name, |character| {
+            character.sex = sex;
+            character.hair_color = hair;
+            character.skin_color = skin;
+        })
     }
 
     pub fn reset_character(&mut self, name: &str) -> HistoryResult<bool> {

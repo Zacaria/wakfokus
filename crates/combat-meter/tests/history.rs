@@ -2,7 +2,7 @@ use std::fs;
 
 use tempfile::TempDir;
 use wakfocus_combat_meter::{
-    CharacterHistoryStore, EncounterSnapshot, EncounterStatus, PlayerStats,
+    CharacterHistoryStore, EncounterSnapshot, EncounterStatus, PlayerStats, Sex,
 };
 
 fn completed_player(damage: u64, kos: u64) -> EncounterSnapshot {
@@ -58,12 +58,23 @@ fn lifetime_history_persists_complete_fights_and_character_controls() {
         })
         .unwrap();
     assert!(history.set_class_override("Nim-Aster", Some(9)).unwrap());
+    assert!(history
+        .set_appearance(
+            "Nim-Aster",
+            Some(Sex::Female),
+            Some("#3a7bd5".into()),
+            Some("#8d5524".into())
+        )
+        .unwrap());
 
     let reopened = CharacterHistoryStore::open(&path).unwrap();
     let character = &reopened.snapshot().characters[0];
     assert_eq!(character.name, "Nim-Aster");
     assert_eq!(character.detected_breed, Some(8));
     assert_eq!(character.class_override, Some(9));
+    assert_eq!(character.sex, Some(Sex::Female));
+    assert_eq!(character.hair_color.as_deref(), Some("#3a7bd5"));
+    assert_eq!(character.skin_color.as_deref(), Some("#8d5524"));
     assert_eq!(character.damage_dealt, 200);
     assert_eq!(character.fights, 2);
     assert_eq!(character.eliminations, 4);
@@ -77,6 +88,9 @@ fn lifetime_history_persists_complete_fights_and_character_controls() {
     assert_eq!(reset.eliminations, 0);
     assert_eq!(reset.suffered_kos, 0);
     assert_eq!(reset.class_override, Some(9));
+    assert_eq!(reset.sex, Some(Sex::Female));
+    assert_eq!(reset.hair_color.as_deref(), Some("#3a7bd5"));
+    assert_eq!(reset.skin_color.as_deref(), Some("#8d5524"));
 
     assert!(reopened.delete_character("Nim-Aster").unwrap());
     assert!(CharacterHistoryStore::open(&path)
@@ -84,6 +98,44 @@ fn lifetime_history_persists_complete_fights_and_character_controls() {
         .snapshot()
         .characters
         .is_empty());
+}
+
+#[test]
+fn invalid_appearance_and_unknown_character_do_not_change_history() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("history.json");
+    let mut store = CharacterHistoryStore::open(&path).unwrap();
+    store
+        .record_completed_encounter(&completed_player(1, 0))
+        .unwrap();
+    let before = store.snapshot();
+    for value in ["#ABCDEF", "#12345", "#12345g", "123456", "#１２３４５６"] {
+        assert!(!store
+            .set_appearance("Nim-Aster", Some(Sex::Male), Some(value.into()), None)
+            .unwrap());
+        assert_eq!(store.snapshot(), before);
+        assert!(!store
+            .set_appearance("Nim-Aster", None, None, Some(value.into()))
+            .unwrap());
+        assert_eq!(store.snapshot(), before);
+    }
+    assert!(!store.set_appearance("Unknown", None, None, None).unwrap());
+    assert_eq!(store.snapshot(), before);
+}
+
+#[test]
+fn class_override_accepts_all_real_breeds_only() {
+    let directory = TempDir::new().unwrap();
+    let mut store = CharacterHistoryStore::open(directory.path().join("history.json")).unwrap();
+    store
+        .record_completed_encounter(&completed_player(1, 0))
+        .unwrap();
+    for breed in [19, 20] {
+        assert!(store.set_class_override("Nim-Aster", Some(breed)).unwrap());
+    }
+    for breed in [0, 17, 21] {
+        assert!(!store.set_class_override("Nim-Aster", Some(breed)).unwrap());
+    }
 }
 
 #[test]

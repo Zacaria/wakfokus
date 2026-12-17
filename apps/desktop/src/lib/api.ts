@@ -130,6 +130,18 @@ export function setKikimeterCharacterClass(name: string, breed: number | null) {
   return invoke<KikimeterStatePayload>("set_kikimeter_character_class", { name, breed });
 }
 
+export function setKikimeterCharacterAppearance(
+  name: string,
+  appearance: { sex: "male" | "female" | null; hair_color: string | null; skin_color: string | null },
+) {
+  return invoke<KikimeterStatePayload>("set_kikimeter_character_appearance", {
+    name,
+    sex: appearance.sex,
+    hairColor: appearance.hair_color,
+    skinColor: appearance.skin_color,
+  });
+}
+
 export function resetKikimeterCharacter(name: string) {
   return invoke<KikimeterStatePayload>("reset_kikimeter_character", { name });
 }

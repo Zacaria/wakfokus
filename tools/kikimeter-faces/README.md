@@ -12,3 +12,10 @@ from Wakfu's own smiley animations (provenance: `apps/desktop/THIRD_PARTY_ASSETS
    framed on the class portrait; copy `<out>/expressions` into the app.
 
 Needs `wakfu_mod.py` (`.anm` reader; set `WAKFU_MOD_DIR` to its folder), Pillow with WebP and numpy.
+
+## Appearance work in progress
+
+The planned per-character appearance stores optional sex and lowercase `#rrggbb`
+colour overrides alongside the class override. Existing history files default these
+fields to unset; resetting statistics preserves them. The current generator and
+runtime above still use pre-tinted expressions until layered sheets are implemented.

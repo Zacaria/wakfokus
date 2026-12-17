@@ -132,6 +132,9 @@ export interface KikimeterCharacterHistory {
   name: string;
   detected_breed?: number | null;
   class_override?: number | null;
+  sex?: 'male' | 'female' | null;
+  hair_color?: string | null;
+  skin_color?: string | null;
   player_id?: number | null;
   damage_dealt: number;
   damage_received: number;

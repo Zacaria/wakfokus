@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 mod history;
 
 pub use history::{
-    CharacterHistory, CharacterHistorySnapshot, CharacterHistoryStore, EncounterHistory,
+    CharacterHistory, CharacterHistorySnapshot, CharacterHistoryStore, EncounterHistory, Sex,
 };
 
 const MAX_PLAYERS: usize = 64;

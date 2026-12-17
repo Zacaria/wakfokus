@@ -644,6 +644,7 @@ fn main() {
             reset_kikimeter,
             clear_kikimeter_fight_history,
             set_kikimeter_character_class,
+            set_kikimeter_character_appearance,
             reset_kikimeter_character,
             delete_kikimeter_character,
             nudge_kikimeter,
@@ -2769,6 +2770,36 @@ fn set_kikimeter_character_class(
         .map_err(|error| error.to_string())?;
     if !updated {
         return Err("Personnage Kikimeter introuvable ou classe invalide".to_string());
+    }
+    drop(runtime);
+    Ok(broadcast_kikimeter(&app_handle, &state))
+}
+
+#[tauri::command]
+fn set_kikimeter_character_appearance(
+    name: String,
+    sex: Option<String>,
+    hair_color: Option<String>,
+    skin_color: Option<String>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<KikimeterStatePayload, String> {
+    let sex = match sex.as_deref() {
+        None => None,
+        Some("male") => Some(wakfocus_combat_meter::Sex::Male),
+        Some("female") => Some(wakfocus_combat_meter::Sex::Female),
+        _ => return Err("Sexe invalide".to_string()),
+    };
+    let mut runtime = state.combat.write();
+    let history = runtime
+        .history
+        .as_mut()
+        .ok_or_else(|| "Kikimeter history is unavailable".to_string())?;
+    let updated = history
+        .set_appearance(&name, sex, hair_color, skin_color)
+        .map_err(|error| error.to_string())?;
+    if !updated {
+        return Err("Personnage Kikimeter introuvable ou couleur invalide".to_string());
     }
     drop(runtime);
     Ok(broadcast_kikimeter(&app_handle, &state))
