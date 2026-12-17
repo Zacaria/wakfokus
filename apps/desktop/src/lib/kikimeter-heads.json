@@ -2,8 +2,8 @@
   "1": {
     "slug": "feca",
     "default_sex": "female",
-    "hair": "#60b393",
-    "skin": "#c3b48d",
+    "hair": "#5db39b",
+    "skin": "#c4b48f",
     "frames": {
       "male": {
         "rest": 1,
@@ -32,8 +32,8 @@
   "2": {
     "slug": "osamodas",
     "default_sex": "male",
-    "hair": "#cfcdc2",
-    "skin": "#417385",
+    "hair": "#d2ccbc",
+    "skin": "#427385",
     "frames": {
       "male": {
         "rest": 1,
@@ -62,8 +62,8 @@
   "3": {
     "slug": "enutrof",
     "default_sex": "male",
-    "hair": "#fdfbf5",
-    "skin": "#ecc990",
+    "hair": "#fffbf5",
+    "skin": "#efc990",
     "frames": {
       "male": {
         "rest": 1,
@@ -92,8 +92,8 @@
   "4": {
     "slug": "sram",
     "default_sex": "female",
-    "hair": "#cfc9c3",
-    "skin": "#d5c5a0",
+    "hair": "#cec9bd",
+    "skin": "#d5c5a2",
     "frames": {
       "male": {
         "rest": 1,
@@ -123,7 +123,7 @@
     "slug": "xelor",
     "default_sex": "male",
     "hair": null,
-    "skin": "#bfb899",
+    "skin": "#bfb89c",
     "frames": {
       "male": {
         "rest": 1,
@@ -152,8 +152,8 @@
   "6": {
     "slug": "ecaflip",
     "default_sex": "male",
-    "hair": "#543623",
-    "skin": "#865937",
+    "hair": "#543622",
+    "skin": "#875937",
     "frames": {
       "male": {
         "rest": 1,
@@ -182,8 +182,8 @@
   "7": {
     "slug": "eniripsa",
     "default_sex": "female",
-    "hair": "#e2d3a6",
-    "skin": "#dfab73",
+    "hair": "#e5d3a1",
+    "skin": "#e1ab74",
     "frames": {
       "male": {
         "rest": 1,
@@ -212,8 +212,8 @@
   "8": {
     "slug": "iop",
     "default_sex": "male",
-    "hair": "#f78f0b",
-    "skin": "#edc39a",
+    "hair": "#fa8f0a",
+    "skin": "#edc29e",
     "frames": {
       "male": {
         "rest": 1,
@@ -242,8 +242,8 @@
   "9": {
     "slug": "cra",
     "default_sex": "female",
-    "hair": "#f1e6a5",
-    "skin": "#f3cd87",
+    "hair": "#f4e6a4",
+    "skin": "#f4cd87",
     "frames": {
       "male": {
         "rest": 1,
@@ -272,8 +272,8 @@
   "10": {
     "slug": "sadida",
     "default_sex": "female",
-    "hair": "#bdc113",
-    "skin": "#b46424",
+    "hair": "#bfc113",
+    "skin": "#b46425",
     "frames": {
       "male": {
         "rest": 1,
@@ -302,8 +302,8 @@
   "11": {
     "slug": "sacrieur",
     "default_sex": "female",
-    "hair": "#e4862f",
-    "skin": "#f9c273",
+    "hair": "#e1862c",
+    "skin": "#fac273",
     "frames": {
       "male": {
         "rest": 1,
@@ -333,7 +333,7 @@
     "slug": "pandawa",
     "default_sex": "male",
     "hair": null,
-    "skin": "#c3c2b8",
+    "skin": "#c4c2b3",
     "frames": {
       "male": {
         "rest": 1,
@@ -362,8 +362,8 @@
   "13": {
     "slug": "roublard",
     "default_sex": "male",
-    "hair": "#e3e2db",
-    "skin": "#c18a54",
+    "hair": "#e5e2d3",
+    "skin": "#c28a55",
     "frames": {
       "male": {
         "rest": 1,
@@ -392,7 +392,7 @@
   "14": {
     "slug": "zobal",
     "default_sex": "male",
-    "hair": "#c22127",
+    "hair": "#c42127",
     "skin": "#ffffff",
     "frames": {
       "male": {
@@ -422,8 +422,8 @@
   "15": {
     "slug": "ouginak",
     "default_sex": "male",
-    "hair": "#a68643",
-    "skin": "#79643b",
+    "hair": "#a98641",
+    "skin": "#78643d",
     "frames": {
       "male": {
         "rest": 1,
@@ -452,8 +452,8 @@
   "16": {
     "slug": "steamer",
     "default_sex": "male",
-    "hair": "#dcce9a",
-    "skin": "#dfa145",
+    "hair": "#dace9f",
+    "skin": "#dfa043",
     "frames": {
       "male": {
         "rest": 1,
@@ -482,8 +482,8 @@
   "18": {
     "slug": "eliotrope",
     "default_sex": "male",
-    "hair": "#a0c0ca",
-    "skin": "#f9f1ec",
+    "hair": "#9cc1c9",
+    "skin": "#f9f3f4",
     "frames": {
       "male": {
         "rest": 1,
@@ -512,8 +512,8 @@
   "19": {
     "slug": "huppermage",
     "default_sex": "female",
-    "hair": "#f8efd4",
-    "skin": "#ddbf86",
+    "hair": "#fdefcd",
+    "skin": "#ddbf88",
     "frames": {
       "male": {
         "rest": 1,
@@ -542,8 +542,8 @@
   "20": {
     "slug": "bellaphone",
     "default_sex": "female",
-    "hair": "#3ee592",
-    "skin": "#c9c2a0",
+    "hair": "#3fe592",
+    "skin": "#cac2a2",
     "frames": {
       "male": {
         "rest": 1,

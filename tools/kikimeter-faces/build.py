@@ -74,7 +74,15 @@ def luminance(rgb):
 def refs(triple):
     rgb = np.asarray(triple[0])[..., :3].astype(float)
     lum = luminance(rgb)
-    return [max(1., float(np.percentile(lum[m], 95))) if m.any() else 255. for m in masks(triple)]
+    result = []
+    for mask in masks(triple):
+        if not mask.any():
+            result.append((255., np.ones(3)))
+            continue
+        mean = rgb[mask].mean(axis=0)
+        chroma = np.maximum(mean / max(1., float(luminance(mean))), 0.01)
+        result.append((max(1., float(np.percentile(lum[mask], 95))), chroma))
+    return result
 
 
 def colours(triple, tinted, references):
@@ -82,28 +90,35 @@ def colours(triple, tinted, references):
     tinted = np.asarray(tinted)[..., :3].astype(float)
     lum = luminance(rgb)
     result = []
-    for mask, ref in zip(masks(triple), references):
-        select = mask & (lum > 1)
+    for mask, (ref, chroma) in zip(masks(triple), references):
+        select = mask & (lum > 1) & (rgb.min(axis=2) > 1)
         if not select.any():
             result.append(None)
             continue
-        shade = np.clip(lum[select] / ref, 0, 1)
-        c = np.clip(np.median(tinted[select] / shade[:, None], axis=0), 0, 255).round().astype(int)
+        shade = np.clip(rgb[select] / (ref * chroma), 1 / 255, 1)
+        c = np.clip(np.median(tinted[select] / shade, axis=0), 0, 255).round().astype(int)
         result.append('#%02x%02x%02x' % tuple(c))
     return result
 
 
-def layers(triple, references, place):
+def layers(triple, references, place, effect_tinted=None):
     rgba = np.asarray(triple[0]).copy()
-    lum = luminance(rgba[..., :3].astype(float))
-    ms = masks(triple)
+    ms = list(masks(triple))
     base = rgba.copy()
+    if effect_tinted is not None:
+        _, chroma = references[1]
+        relative = rgba[..., :3].astype(float) / chroma
+        # Strong red effects cannot get brighter than a dark user-selected red
+        # channel under multiplication. Keep those pixels in their game tint.
+        effect = ms[1] & (relative[..., 0] > relative[..., 1] * 1.25) & (relative[..., 0] > 30)
+        base[effect] = np.asarray(effect_tinted)[effect]
+        ms[1] &= ~effect
     base[..., 3][ms[0] | ms[1]] = 0
     rows = [place(Image.fromarray(base))]
-    for mask, ref in zip(ms, references):
-        shade = np.clip(lum / ref * 255, 0, 255).round().astype(np.uint8)
+    for mask, (ref, chroma) in zip(ms, references):
+        shade = np.clip(rgba[..., :3].astype(float) / (ref * chroma) * 255, 0, 255).round().astype(np.uint8)
         out = np.zeros_like(rgba)
-        out[..., :3] = shade[..., None]
+        out[..., :3] = shade
         out[..., 3] = np.where(mask, rgba[..., 3], 0)
         rows.append(place(Image.fromarray(out)))
     return rows
@@ -181,13 +196,17 @@ def main():
             counts, previews, tinted = {}, [], []
             for eid, anim in [('rest', REST), *EXPRESSIONS.items()]:
                 frames = [rest] if eid == 'rest' else render(code, anim, t.get('eyes'))
+                effects = (smiley.frames(code, anim, hair=t['hair'], skin=t['skin'], eyes=t.get('eyes'), step=STEP)
+                           if eid == 'healed' else [None] * len(frames))
                 counts[eid] = len(frames)
                 sheet = Image.new('RGBA', (SIZE * len(frames), SIZE * 3))
                 for i, frame in enumerate(frames):
-                    rows = layers(frame, reference, place)
+                    rows = layers(frame, reference, place, effects[i])
                     for row, image in enumerate(rows):
                         sheet.paste(image, (i * SIZE, row * SIZE))
-                    if i == len(frames) // 2:
+                    # The blush is transient (frame 4), not at the temporal midpoint.
+                    preview_index = min(4, len(frames) - 1) if eid == 'healed' else len(frames) // 2
+                    if i == preview_index:
                         previews.append(composite(rows, *default_colours))
                         tinted.append(composite(rows, '#3a7bd5', '#8d5524'))
                 dest = Path(a.out) / 'heads' / slug / short / f'{eid}.webp'
