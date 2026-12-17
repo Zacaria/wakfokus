@@ -25,6 +25,10 @@ against game emote icons; it additionally needs those icons from `gui.jar`.
 
 ## Format and colour contract
 
+The Statistics appearance dialog sets sex, hair and skin per character; null
+values use the class defaults. The overlay and Statistics portraits use these
+same choices, including during fight reactions.
+
 Each lossless static WebP is a horizontal strip of 64×64 frames with three rows:
 base, hair shading, skin shading. Row 0 has eyes tinted and recolourable pixels
 removed; rows 1 and 2 are RGB relative-chroma shading with alpha. Each channel
@@ -35,7 +39,8 @@ blush visible even when the chosen skin's red channel is dark, but those pixels
 do not follow the custom skin colour. Render base first, then hair, then skin. Multiply
 each shading pixel's RGB by the chosen colour per channel:
 `displayed = S × C` (with both RGB vectors normalised to 0..1), leaving alpha
-unchanged, e.g. via an SVG `feColorMatrix`. Backgrounds, eyes and other parts
+unchanged. The runtime composes the tinted rows on a canvas with normal alpha
+compositing before displaying the resulting strip. Backgrounds, eyes and other parts
 stay in the base. The manifest contains default colours, default sex and counts
 per sex and expression. If the default sex has no visible hair, the other
 sex's untinted rest hair supplies the default when present; if neither has hair,

@@ -1,3 +1,4 @@
+import manifest from "./kikimeter-heads.json" with { type: "json" };
 import type {
   KikimeterCharacterHistory,
   KikimeterConfig,
@@ -310,22 +311,28 @@ export function trackFaceReactions(
   return next;
 }
 
-/** Image for a player's head: brief reaction, then KO or Berserk loop, then the class icon. */
-export function faceAsset(
-  breed: number | null | undefined,
-  face: KikimeterFace | undefined,
-  playing: PlayingReaction | undefined,
-  now: number,
-): string | null {
-  const rest = classAsset(breed);
-  if (!rest || !breed) return rest;
-  const base = `/assets/kikimeter/expressions/${BREED_SLUGS[breed]}`;
-  if (playing?.reaction && playing.until > now) {
-    return `${base}/${playing.reaction}.webp?r=${playing.seq}`;
-  }
-  if (face?.knocked_out) return `${base}/ko_idle.webp`;
-  if (face?.berserk) return `${base}/berserk_idle.webp`;
-  return rest;
+export type HeadSex = "male" | "female";
+export type HeadExpression = KikimeterFaceReaction | "rest" | "ko_idle" | "berserk_idle";
+type HeadSpec = { slug: string; default_sex: HeadSex; hair: string | null; skin: string; frames: Record<HeadSex, Record<HeadExpression, number>> };
+export const HEAD_MANIFEST = manifest as unknown as Record<number, HeadSpec>;
+export function resolveAppearance(breed: number | null | undefined, character?: Pick<KikimeterCharacterHistory, "sex" | "hair_color" | "skin_color"> | null) {
+  const spec = breed ? HEAD_MANIFEST[breed] : undefined;
+  if (!spec) return null;
+  return { sex: character?.sex ?? spec.default_sex, hair: character?.hair_color ?? spec.hair, skin: character?.skin_color ?? spec.skin };
+}
+export function headSheet(breed: number | null | undefined, sex: HeadSex, expression: HeadExpression): string | null {
+  const spec = breed ? HEAD_MANIFEST[breed] : undefined;
+  return spec ? `/assets/kikimeter/heads/${spec.slug}/${sex === "male" ? "m" : "f"}/${expression}.webp` : null;
+}
+export function headFrames(breed: number | null | undefined, sex: HeadSex, expression: HeadExpression): number {
+  return (breed && HEAD_MANIFEST[breed]?.frames[sex][expression]) || 1;
+}
+export function headExpression(face: KikimeterFace | undefined, playing: PlayingReaction | undefined, now: number, viewingHistory = false): HeadExpression {
+  if (viewingHistory) return "rest";
+  if (playing?.reaction && playing.until > now) return playing.reaction;
+  if (face?.knocked_out) return "ko_idle";
+  if (face?.berserk) return "berserk_idle";
+  return "rest";
 }
 
 export function normalizeKikimeterConfig(

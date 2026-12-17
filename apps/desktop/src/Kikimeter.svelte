@@ -1,4 +1,5 @@
 <script lang="ts">
+  import KikiHead from "./KikiHead.svelte";
   import { onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import {
@@ -9,7 +10,7 @@
   import {
     applyAuthoritativeMutation,
     classAsset,
-    faceAsset,
+    headExpression,
     fightHistoryPosition,
     keyboardNudge,
     KIKIMETER_METRICS,
@@ -69,7 +70,7 @@
     },
     history: {
       version: 2,
-      characters: [],
+      characters: [{ name: "Nim-Aster", detected_breed: 8, sex: "female", hair_color: "#3a7bd5", skin_color: "#8d5524", damage_dealt: 0, damage_received: 0, healing: 0, shields: 0, fights: 0, eliminations: 0, suffered_kos: 0 }],
       encounters: [
         {
           id: 1,
@@ -108,17 +109,6 @@
     const next = Math.min(...Object.values(reactions).map((r) => r.until).filter((until) => until > now));
     clearTimeout(faceTimer);
     if (Number.isFinite(next)) faceTimer = setTimeout(() => (now = Date.now()), next - now + 20);
-  }
-
-  function headAsset(
-    name: string,
-    breed: number | null | undefined,
-    faces: KikimeterStatePayload["faces"],
-    playing: Record<string, PlayingReaction> | null,
-    at: number,
-  ) {
-    if (viewingHistory) return classAsset(breed);
-    return faceAsset(breed, faces?.[name], playing?.[name], at);
   }
 
   // `?demo&replay=<url>` plays a recorded timeline of live payloads (dev clips).
@@ -276,17 +266,8 @@
     );
   }
 
-  function effectiveBreed(name: string, detectedBreed?: number | null) {
-    const history = state.history.characters.find(
-      (character) => normalizedName(character.name) === normalizedName(name),
-    );
-    return history?.class_override ?? detectedBreed;
-  }
-
-  function imageFailed(event: Event) {
-    (event.currentTarget as HTMLImageElement).hidden = true;
-    const fallback = (event.currentTarget as HTMLElement).nextElementSibling;
-    if (fallback instanceof HTMLElement) fallback.hidden = false;
+  function characterFor(name: string, characters: KikimeterStatePayload["history"]["characters"]) {
+    return characters.find(character => normalizedName(character.name) === normalizedName(name));
   }
 </script>
 
@@ -357,12 +338,12 @@
       {#if rankedPlayers.length}
         <div class="player-list">
           {#each rankedPlayers.slice(0, 6) as player (player.player_id ?? player.name)}
-            {@const portrait = headAsset(player.name, effectiveBreed(player.name, player.breed), state.faces, reactions, now)}
+            {@const character = characterFor(player.name, state.history.characters)}
+            {@const breed = character?.class_override ?? player.breed}
             {@const active = isActiveCharacter(player.name)}
             <div class="player-row" class:is-active={active} aria-current={active ? "true" : undefined}>
-              {#if portrait}
-                <img class="class-face" src={portrait} alt="" on:error={imageFailed} />
-                <span class="class-fallback" hidden aria-hidden="true">{player.name.slice(0, 1)}</span>
+              {#if classAsset(breed)}
+                <KikiHead className="class-face" size={30} {breed} sex={character?.sex} hair={character?.hair_color} skin={character?.skin_color} expression={headExpression(state.faces?.[player.name], reactions?.[player.name], now, viewingHistory)} playKey={reactions?.[player.name]?.seq ?? 0} />
               {:else}
                 <span class="class-fallback" aria-hidden="true">{player.name.slice(0, 1)}</span>
               {/if}
@@ -424,12 +405,10 @@
   .player-row { position: relative; min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
   .player-row.is-active::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: -2px; width: 2px; border-radius: 999px; background: var(--turn-accent); box-shadow: 0 0 5px rgba(82,201,239,.78); }
   .player-row.is-active::after { content: ""; position: absolute; top: 50%; left: 0; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--turn-accent); filter: drop-shadow(0 0 3px rgba(82,201,239,.72)); transform: translateY(-50%); }
-  .player-row.is-active .class-face, .player-row.is-active .class-fallback { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--turn-accent), 0 0 6px rgba(82,201,239,.72); }
+  .player-row.is-active :global(.class-face), .player-row.is-active .class-fallback { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--turn-accent), 0 0 6px rgba(82,201,239,.72); }
   .player-row.is-active .metric-grid { border-radius: 5px; box-shadow: 0 0 0 1px rgba(164,236,255,.9), 0 0 6px rgba(82,201,239,.58); }
-  .class-face, .class-fallback { width: 30px; height: 30px; flex: 0 0 30px; }
-  .class-face { object-fit: contain; }
+  :global(.class-face), .class-fallback { width: 30px; height: 30px; flex: 0 0 30px; }
   .class-fallback { display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.14); color: white; font-weight: 700; font-size: 12px; }
-  .class-fallback[hidden] { display: none; }
   .player-name { width: 86px; min-width: 0; overflow: hidden; color: white; font-size: 12px; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
   .metric-grid { min-width: 0; flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 7px; padding: 1px; }
   .metric-item { min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 2px; }

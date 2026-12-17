@@ -5,7 +5,11 @@ import {
   applyAuthoritativeMutation,
   classAsset,
   FACE_REACTION_MS,
-  faceAsset,
+  headExpression,
+  resolveAppearance,
+  headSheet,
+  headFrames,
+  HEAD_MANIFEST,
   fightHistoryPosition,
   keyboardNudge,
   KIKIMETER_CLASSES,
@@ -174,33 +178,34 @@ test("uses French metric labels throughout the desktop UI", () => {
     "Armure donnée",
   ]);
 });
-test("every class with a portrait ships each head expression", async () => {
+test("every class ships both sexes and every expression", async () => {
   const { existsSync } = await import("node:fs");
-  const expressions = ["hit", "kill", "ko", "ko_idle", "healed", "heal_given", "berserk", "berserk_idle"];
-  for (const { id } of KIKIMETER_CLASSES) {
-    const rest = classAsset(id);
-    assert.ok(rest);
-    for (const expression of expressions) {
-      const path = rest.replace("/classes/", "/expressions/").replace(/\.png$/, `/${expression}.webp`);
-      assert.ok(existsSync(new URL(`../../public${path}`, import.meta.url)), path);
-    }
+  const expressions = ["rest", "hit", "kill", "ko", "ko_idle", "healed", "heal_given", "berserk", "berserk_idle"] as const;
+  assert.deepEqual(Object.keys(HEAD_MANIFEST).map(Number).sort((a,b) => a-b), KIKIMETER_CLASSES.map(c => c.id).sort((a,b) => a-b));
+  for (const { id } of KIKIMETER_CLASSES) for (const sex of ["male", "female"] as const) for (const expr of expressions) {
+    const path = headSheet(id, sex, expr);
+    assert.ok(path && existsSync(new URL(`../../public${path}`, import.meta.url)), String(path));
+    assert.ok(headFrames(id, sex, expr) > 0);
   }
 });
 
-test("a new reaction plays for two seconds, then the head rests on its durable state", () => {
-  const first = trackFaceReactions(null, { Nim: { reaction: "kill", reaction_seq: 3, knocked_out: false, berserk: false } }, 0);
-  assert.equal(faceAsset(8, undefined, first.Nim, 0), "/assets/kikimeter/classes/iop.png", "past reactions do not replay on open");
+test("appearance defaults and overrides", () => {
+  const defaults = resolveAppearance(8, null)!;
+  assert.equal(defaults.sex, HEAD_MANIFEST[8].default_sex);
+  assert.deepEqual(resolveAppearance(8, { sex: "female", hair_color: "#3a7bd5", skin_color: "#8d5524" }), { sex: "female", hair: "#3a7bd5", skin: "#8d5524" });
+  assert.equal(resolveAppearance(999, null), null);
+  assert.equal(headSheet(8, "female", "rest"), "/assets/kikimeter/heads/iop/f/rest.webp");
+  assert.equal(headSheet(999, "male", "rest"), null);
+});
 
+test("reactions expire into durable state and history always rests", () => {
+  const first = trackFaceReactions(null, { Nim: { reaction: "kill", reaction_seq: 3, knocked_out: false, berserk: false } }, 0);
+  assert.equal(headExpression(undefined, first.Nim, 0), "rest");
   const face = { reaction: "ko" as const, reaction_seq: 4, knocked_out: true, berserk: false };
   const playing = trackFaceReactions(first, { Nim: face }, 1000);
-  assert.equal(faceAsset(8, face, playing.Nim, 1000), "/assets/kikimeter/expressions/iop/ko.webp?r=4");
-  assert.equal(faceAsset(8, face, playing.Nim, 1000 + FACE_REACTION_MS), "/assets/kikimeter/expressions/iop/ko_idle.webp");
-
-  const unchanged = trackFaceReactions(playing, { Nim: face }, 1500);
-  assert.equal(unchanged.Nim, playing.Nim, "the same payload does not restart the reaction");
-
-  const berserk = { reaction: "hit" as const, reaction_seq: 5, knocked_out: false, berserk: true };
-  assert.equal(faceAsset(8, berserk, undefined, 0), "/assets/kikimeter/expressions/iop/berserk_idle.webp");
-  assert.equal(faceAsset(8, undefined, undefined, 0), "/assets/kikimeter/classes/iop.png");
-  assert.equal(faceAsset(99, face, playing.Nim, 1000), null);
+  assert.equal(headExpression(face, playing.Nim, 1000), "ko");
+  assert.equal(headExpression(face, playing.Nim, 1000 + FACE_REACTION_MS), "ko_idle");
+  assert.equal(headExpression(face, playing.Nim, 1000, true), "rest");
+  assert.equal(trackFaceReactions(playing, { Nim: face }, 1500).Nim, playing.Nim);
+  assert.equal(headExpression({ ...face, knocked_out: false, berserk: true }, undefined, 0), "berserk_idle");
 });

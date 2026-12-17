@@ -1,4 +1,5 @@
 <script lang="ts">
+  import KikiHead from "./KikiHead.svelte";
   import { onMount, tick } from "svelte";
   import { open as openDialog } from "@tauri-apps/api/dialog";
   import { open as openExternal } from "@tauri-apps/api/shell";
@@ -68,6 +69,7 @@
     setKikimeterVisible,
     setKikimeterAlwaysOnTop,
     setKikimeterCharacterClass,
+    setKikimeterCharacterAppearance,
     setKikimeterClickThrough,
     setKikimeterLogPath,
     setKikimeterMetric,
@@ -84,6 +86,8 @@
   } from "$lib/api";
   import {
     classAsset,
+    resolveAppearance,
+    HEAD_MANIFEST,
     KIKIMETER_CLASSES,
     KIKIMETER_COMPARISON_METRICS,
     KIKIMETER_METRICS,
@@ -144,6 +148,16 @@
   let kikimeterOpacity = 42;
   let kikimeterScale = 100;
   let classPickerCharacter: string | null = null;
+  let appearanceDraft: { sex: "male" | "female" | null; hair_color: string | null; skin_color: string | null } = { sex: null, hair_color: null, skin_color: null };
+  let appearanceQueue: Promise<void> = Promise.resolve();
+  $: pickerCharacter = $kikimeter?.history.characters.find(character => character.name === classPickerCharacter);
+  $: pickerBreed = pickerCharacter?.class_override ?? pickerCharacter?.detected_breed ?? null;
+  $: pickerAppearance = resolveAppearance(pickerBreed, appearanceDraft);
+  $: colourRows = [
+    { field: "hair_color" as const, label: "Cheveux", value: pickerAppearance?.hair },
+    { field: "skin_color" as const, label: "Peau", value: pickerAppearance?.skin },
+  ];
+
   let classPickerDialog: HTMLButtonElement | null = null;
   let classPickerTrigger: HTMLButtonElement | null = null;
   let statisticsQuery = "";
@@ -546,6 +560,8 @@
 
   async function openClassPicker(name: string, event: MouseEvent) {
     classPickerCharacter = name;
+    const character = $kikimeter?.history.characters.find(c => c.name === name);
+    appearanceDraft = { sex: character?.sex ?? null, hair_color: character?.hair_color ?? null, skin_color: character?.skin_color ?? null };
     classPickerTrigger = event.currentTarget as HTMLButtonElement;
     await tick();
     classPickerDialog?.focus();
@@ -571,8 +587,18 @@
   function chooseKikimeterClass(breed: number | null) {
     const name = classPickerCharacter;
     if (!name) return;
-    closeClassPicker();
-    void handleKikimeterAction(() => setKikimeterCharacterClass(name, breed));
+    appearanceQueue = appearanceQueue.then(() => handleKikimeterAction(() => setKikimeterCharacterClass(name, breed)));
+  }
+
+  function saveAppearance() {
+    const name = classPickerCharacter;
+    if (!name) return;
+    const appearance = { ...appearanceDraft };
+    appearanceQueue = appearanceQueue.then(() => handleKikimeterAction(() => setKikimeterCharacterAppearance(name, appearance)));
+  }
+  function updateAppearance(field: "sex" | "hair_color" | "skin_color", value: string | null, save = true) {
+    appearanceDraft = { ...appearanceDraft, [field]: value };
+    if (save) saveAppearance();
   }
 
   async function handleResetKikimeterCharacter(name: string) {
@@ -610,19 +636,9 @@
     );
   }
 
-  function kikimeterPortrait(character: {
-    class_override?: number | null;
-    detected_breed?: number | null;
-  }) {
-    return classAsset(character.class_override ?? character.detected_breed);
-  }
-
-  function kikimeterFightPortrait(player: KikimeterPlayer) {
+  function fightCharacter(player: KikimeterPlayer) {
     const normalized = player.name.trim().toLocaleLowerCase("fr-FR");
-    const character = statisticsCharacters.find(
-      (candidate) => candidate.name.trim().toLocaleLowerCase("fr-FR") === normalized,
-    );
-    return classAsset(character?.class_override ?? player.breed);
+    return statisticsCharacters.find(candidate => candidate.name.trim().toLocaleLowerCase("fr-FR") === normalized);
   }
 
   function encounterDate(encounter: KikimeterEncounterHistory) {
@@ -1160,7 +1176,7 @@
 
                 <div class="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                   {#each filteredStatisticsCharacters as character (character.name)}
-                    {@const portrait = kikimeterPortrait(character)}
+                    {@const breed = character.class_override ?? character.detected_breed}
                     {@const selected = selectedStatisticsCharacters.includes(character.name)}
                     <article class={`group rounded-xl border p-1.5 transition ${selected ? "border-primary/45 bg-primary/10" : "border-transparent hover:border-border/40 hover:bg-white/[0.035]"}`}>
                       <button
@@ -1174,8 +1190,8 @@
                       >
                         <span class={`grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border/50 text-transparent"}`} aria-hidden="true">✓</span>
                         <span class="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/40 bg-white/5">
-                          {#if portrait}
-                            <img class="h-9 w-9 object-contain" src={portrait} alt="" />
+                          {#if classAsset(breed)}
+                            <KikiHead {breed} sex={character.sex} hair={character.hair_color} skin={character.skin_color} size={36} />
                           {:else}
                             <span class="text-xs font-semibold">{character.name.slice(0, 1)}</span>
                           {/if}
@@ -1206,8 +1222,8 @@
                         <button
                           type="button"
                           class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                          aria-label={`Choisir la classe de ${character.name}`}
-                          title="Choisir la classe"
+                          aria-label={`Choisir l’apparence de ${character.name}`}
+                          title="Choisir l’apparence"
                           on:click={(event) => void openClassPicker(character.name, event)}
                         ><UiIcon name="spark" className="h-3.5 w-3.5" /></button>
                         <button
@@ -1291,12 +1307,12 @@
                     </div>
                     <div class="space-y-6">
                       {#each comparedStatisticsCharacters as character (character.name)}
-                        {@const portrait = kikimeterPortrait(character)}
+                        {@const breed = character.class_override ?? character.detected_breed}
                         <div>
                           <div class="mb-2 flex items-center gap-2 text-xs">
                             <div class="flex min-w-0 items-center gap-2">
-                              {#if portrait}
-                                <img class="h-7 w-7 shrink-0 object-contain" src={portrait} alt="" />
+                              {#if classAsset(breed)}
+                                <KikiHead {breed} sex={character.sex} hair={character.hair_color} skin={character.skin_color} size={28} />
                               {:else}
                                 <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 font-semibold">{character.name.slice(0, 1)}</span>
                               {/if}
@@ -1440,11 +1456,12 @@
 
                       <div class="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
                         {#each selectedStatisticsEncounterPlayers as player (player.name)}
-                          {@const portrait = kikimeterFightPortrait(player)}
+                          {@const character = fightCharacter(player)}
+                          {@const breed = character?.class_override ?? player.breed}
                           <article class="rounded-xl border border-border/30 bg-black/20 p-3">
                             <div class="mb-3 flex min-w-0 items-center gap-2">
-                              {#if portrait}
-                                <img class="h-9 w-9 shrink-0 object-contain" src={portrait} alt="" />
+                              {#if classAsset(breed)}
+                                <KikiHead {breed} sex={character?.sex} hair={character?.hair_color} skin={character?.skin_color} size={36} />
                               {:else}
                                 <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-sm font-semibold">{player.name.slice(0, 1)}</span>
                               {/if}
@@ -1502,15 +1519,15 @@
                 on:click={handleClassPickerBackdrop}
               >
                 <div
-                  class="w-full max-w-xl rounded-2xl border border-border/60 bg-background p-4 shadow-2xl"
+                  class="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-border/60 bg-background p-4 shadow-2xl"
                   role="dialog"
                   aria-modal="true"
                   aria-labelledby="class-picker-title"
                 >
                   <div class="mb-4 flex items-center justify-between gap-3">
                     <div>
-                      <h3 id="class-picker-title" class="text-base font-semibold">Classe de {classPickerCharacter}</h3>
-                      <p class="text-xs text-muted-foreground">Sélectionnez un visage ou revenez à la détection automatique.</p>
+                      <h3 id="class-picker-title" class="text-base font-semibold">Apparence de {classPickerCharacter}</h3>
+                      <p class="text-xs text-muted-foreground">Classe, sexe et couleurs du personnage.</p>
                     </div>
                     <button
                       bind:this={classPickerDialog}
@@ -1548,6 +1565,31 @@
                       </button>
                     {/each}
                   </div>
+                  {#if pickerAppearance}
+                    <div class="mt-4 flex items-center gap-4">
+                      <KikiHead breed={pickerBreed} sex={appearanceDraft.sex} hair={appearanceDraft.hair_color} skin={appearanceDraft.skin_color} size={72} />
+                      <div class="space-y-2">
+                        <p class="text-sm font-medium">Sexe</p>
+                        <div class="flex flex-wrap gap-2">
+                          {#each [{ value: null, label: "Auto" }, { value: "male", label: "♂ Masculin" }, { value: "female", label: "♀ Féminin" }] as option}
+                            <button type="button" class="rounded-lg border border-border/50 px-3 py-1 text-xs aria-pressed:bg-primary/30" aria-pressed={appearanceDraft.sex === option.value} on:click={() => updateAppearance("sex", option.value)}>{option.label}</button>
+                          {/each}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mt-4 space-y-3">
+                      {#each colourRows as colour}
+                        {#if colour.field !== "hair_color" || (pickerBreed && HEAD_MANIFEST[pickerBreed].hair !== null)}
+                          <div class="flex items-center gap-3 text-sm">
+                            <label class="flex items-center gap-3">{colour.label}<input type="color" value={colour.value ?? "#ffffff"} on:input={(event) => updateAppearance(colour.field, inputValue(event), false)} on:change={() => saveAppearance()} /></label>
+                            {#if appearanceDraft[colour.field]}
+                              <button type="button" class="text-xs underline" on:click={() => updateAppearance(colour.field, null)}>Couleur de la classe</button>
+                            {/if}
+                          </div>
+                        {/if}
+                      {/each}
+                    </div>
+                  {/if}
                 </div>
               </div>
             {/if}

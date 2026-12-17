@@ -4,6 +4,7 @@ import test from "node:test";
 
 const appSource = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
 const overlaySource = readFileSync(new URL("../Kikimeter.svelte", import.meta.url), "utf8");
+const headSource = readFileSync(new URL("../KikiHead.svelte", import.meta.url), "utf8");
 const kikimeterSource = readFileSync(new URL("./kikimeter.ts", import.meta.url), "utf8");
 const switchSource = readFileSync(new URL("./components/ui/switch/Switch.svelte", import.meta.url), "utf8");
 const checkboxSource = readFileSync(new URL("./components/ui/checkbox/Checkbox.svelte", import.meta.url), "utf8");
@@ -62,8 +63,13 @@ test("active Kikimeter row uses a restrained Wakfu-blue turn rail around the por
   assert.match(overlaySource, /--turn-accent: #52c9ef/);
   assert.match(overlaySource, /\.player-row\.is-active::before/);
   assert.match(overlaySource, /\.player-row\.is-active::after/);
-  assert.match(overlaySource, /\.player-row\.is-active \.class-face/);
+  assert.match(overlaySource, /\.player-row\.is-active :global\(\.class-face\)/);
   assert.match(overlaySource, /\.player-row\.is-active \.metric-grid[^{]*\{[^}]*box-shadow:/s);
+});
+
+test("head animation is scoped through Svelte CSS rather than an unscoped inline keyframe", () => {
+  assert.match(headSource, /\.strip\.animated\s*\{\s*animation:\s*kiki-strip/);
+  assert.match(headSource, /class:animated=\{displayed\.frames > 1\}/);
 });
 
 test("frontend exposes durable character-history commands", () => {
