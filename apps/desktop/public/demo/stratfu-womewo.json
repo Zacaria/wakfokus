@@ -1,0 +1,54 @@
+{
+  "catalog": {
+    "checkedAt": null,
+    "fetchedAt": null,
+    "generatedAt": "2026-11-20T16:44:13.559Z",
+    "message": "",
+    "status": "seed",
+    "version": "2026.09.27.01"
+  },
+  "dungeonSlug": "womewo",
+  "manual": false,
+  "monsters": [
+    {
+      "breed": 4386,
+      "level": null,
+      "name": "Igow le Souffwe-Douleuw"
+    },
+    {
+      "breed": 2607,
+      "level": null,
+      "name": "Gwand Pa Zwombbit Bandé"
+    },
+    {
+      "breed": 2608,
+      "level": null,
+      "name": "Wo Zwombbit"
+    },
+    {
+      "breed": 2604,
+      "level": null,
+      "name": "Wabbit Tados"
+    },
+    {
+      "breed": 2606,
+      "level": null,
+      "name": "Ti Wabbit Tados"
+    },
+    {
+      "breed": 3799,
+      "level": null,
+      "name": "Balise de Contact"
+    },
+    {
+      "breed": 3800,
+      "level": null,
+      "name": "Balise de Destruction"
+    },
+    {
+      "breed": 3791,
+      "level": null,
+      "name": "Cadran"
+    }
+  ]
+}

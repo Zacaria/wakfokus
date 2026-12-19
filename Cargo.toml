@@ -2,6 +2,7 @@
 members = [
     "crates/core",
     "crates/combat-meter",
+    "crates/dungeons",
     "crates/platform-win",
     "crates/platform-mac",
     "crates/audio",

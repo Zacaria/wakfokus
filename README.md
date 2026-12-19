@@ -35,6 +35,10 @@ Combat logs and derived encounter metrics remain inside the desktop process: the
 
 This is the verified **direct-metric slice**, not the advertised full Amaliassistant-parity release. Summon attribution, XP/progress, loot, and the remaining parity matrix stay behind the release gate in `openspec/changes/revitalize-wakfocus-companion/tasks.md`.
 
+## Monstres et Donjon
+
+The planned Monstres overlay will show monsters detected in the current fight; Donjon will show the matching dungeon strategy and allow manual selection. « Actualiser » will check for catalog updates; the bundled catalog works offline and a failed refresh keeps the last valid copy. Desktop integration is not yet complete. Asset and data provenance: [`apps/desktop/THIRD_PARTY_ASSETS.md`](apps/desktop/THIRD_PARTY_ASSETS.md).
+
 ## Development notes
 
 - The Tauri app ships independent `main`, `notify`, `kikimeter`, and `kikimeter-handle` windows. They talk to the same local runtime over Tauri commands/events.
