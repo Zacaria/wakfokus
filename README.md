@@ -37,7 +37,7 @@ This is the verified **direct-metric slice**, not the advertised full Amaliassis
 
 ## Monstres et Donjon
 
-The « Monstres et donjon » button in the Kikimeter header expands or collapses a panel below the player statistics. Its Monstres tab shows AI fighters during combat; Donjon shows the detected dungeon or a manually selected one. Detection shares the Kikimeter log watcher and therefore requires Kikimeter's log monitoring. « Actualiser » and a background startup check fetch the catalog from stratfu.fr; the bundled catalog works offline and a failed refresh keeps the last valid copy. Combat logs stay local. Asset and data provenance: [`apps/desktop/THIRD_PARTY_ASSETS.md`](apps/desktop/THIRD_PARTY_ASSETS.md).
+The « Monstres et donjon » button in the Kikimeter header expands or collapses a panel below the player statistics. Its Monstres tab shows AI fighters during combat; Donjon shows the detected dungeon or a manually selected one. The panel fits its contents up to screen height; drag its bottom grip or use the arrow keys to set a remembered height, and double-click to return to automatic sizing. Resistance, PA, PM and attack elements use pictograms. The existing bundled strategy portrait is shown when available. Detection shares the Kikimeter log watcher and therefore requires Kikimeter's log monitoring. « Actualiser » and a background startup check fetch the catalog from stratfu.fr; the bundled catalog works offline and a failed refresh keeps the last valid copy. Combat logs stay local. Asset and data provenance: [`apps/desktop/THIRD_PARTY_ASSETS.md`](apps/desktop/THIRD_PARTY_ASSETS.md).
 
 ## Development notes
 

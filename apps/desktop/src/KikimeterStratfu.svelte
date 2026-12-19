@@ -3,6 +3,39 @@
   import { demo, subscribe, loadCatalog, loadMonsters, selectDungeon, refreshCatalog } from './lib/stratfu-client';
   import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, damageAtLevel, stripMarkup, elementKeys, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
 
+  export let scale = 100;
+  let panel: HTMLElement;
+  let autoMax = 600;
+  let savedHeight: number | null = null;
+  let drag: { y: number; height: number } | null = null;
+  const heightKey = 'wakfocus.kikimeter.panelHeight';
+  function measure() {
+    if (!panel) return;
+    const overlay = panel.closest('.meter-overlay');
+    const factor = Math.max(.01, scale / 100);
+    const top = overlay ? (panel.getBoundingClientRect().top - overlay.getBoundingClientRect().top) / factor : 0;
+    autoMax = Math.max(120, window.screen.availHeight / factor - top - 24);
+  }
+  $: if (scale) measure();
+  function bound(height: number) { return Math.min(autoMax, Math.max(120, height)); }
+  function save() { try { if (savedHeight !== null) localStorage.setItem(heightKey, String(savedHeight)); } catch {} }
+  function startResize(event: PointerEvent) {
+    if (event.button !== 0) return;
+    event.stopPropagation(); event.preventDefault();
+    drag = {y: event.clientY, height: panel.getBoundingClientRect().height / Math.max(.01, scale / 100)};
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+  function moveResize(event: PointerEvent) {
+    event.stopPropagation();
+    if (drag) savedHeight = bound(drag.height + (event.clientY - drag.y) / Math.max(.01, scale / 100));
+  }
+  function endResize(event: PointerEvent) { event.stopPropagation(); if (drag) { drag = null; save(); } }
+  function keyboardResize(event: KeyboardEvent) {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault(); event.stopPropagation();
+    savedHeight = bound((savedHeight ?? panel.getBoundingClientRect().height / Math.max(.01, scale / 100)) + (event.key === 'ArrowUp' ? -20 : 20)); save();
+  }
+  function resetHeight(event: MouseEvent) { event.stopPropagation(); savedHeight = null; try { localStorage.removeItem(heightKey); } catch {} }
   let state: StratfuState = emptyState;
   let catalog: Catalog = {generatedAt:'', dungeons:[]};
   let monsters: Record<string, Monster> = {};
@@ -11,7 +44,8 @@
   let stasis = 3;
   let curve: Curve = 'salles';
   let picker = false, search = '', error = '', busy = false;
-  const labels = [['fire','F','#f0754f'],['water','E','#4fb3f0'],['earth','T','#c59a5b'],['air','A','#5fd39a']];
+  const labels = [['fire','Feu'],['water','Eau'],['earth','Terre'],['air','Air']];
+  const iconKeys: Record<string,string> = {...elementKeys, Stasis:'stasis', Neutre:'physical'};
   const format = (n: number) => n.toLocaleString('fr-FR');
   $: grouped = Object.values(state.monsters.reduce<Record<string, {breed:number; name:string; level:number|null; count:number}>>((all, mob) => {
     const existing = all[mob.breed];
@@ -40,6 +74,11 @@
     finally { busy = false; }
   }
   onMount(() => {
+    try { const value = Number(localStorage.getItem(heightKey)); if (Number.isFinite(value) && value >= 120) savedHeight = value; } catch {}
+    measure();
+    window.addEventListener('resize', measure);
+    const observer = new ResizeObserver(measure);
+    const overlay = panel.closest('.meter-overlay'); if (overlay) observer.observe(overlay);
     let unlisten: (() => void) | undefined; let disposed = false; let catalogVersion = ''; let fetchedAt: string | null | undefined; let request = 0;
     const reload = () => { const id = ++request; void loadMonsters().then(data => { if (!disposed && id === request) monsters = data.monsters; }).catch(() => { if (!disposed && id === request) error = 'Données des monstres indisponibles'; }); };
     reload();
@@ -52,11 +91,12 @@
       catalogVersion = version;
       const next = value.monsterData?.fetchedAt; if (next !== fetchedAt) { fetchedAt = next; reload(); }
     }).then(fn => { if (disposed) fn(); else unlisten = fn; }).catch(() => { if (!disposed) error = 'État du combat indisponible'; });
-    return () => { disposed = true; unlisten?.(); };
+    return () => { disposed = true; unlisten?.(); observer.disconnect(); window.removeEventListener('resize', measure); };
   });
 </script>
 
-<section class="panel" aria-label="Monstres et donjon">
+<div class="panel-shell">
+<section class="panel" bind:this={panel} style:max-height={`${autoMax}px`} style:height={savedHeight === null ? 'auto' : `${bound(savedHeight)}px`} aria-label="Monstres et donjon">
   <div class="tabs">
     <button class:active={tab === 'monsters'} on:click={() => tab = 'monsters'}>Monstres</button>
     <button class:active={tab === 'dungeon'} on:click={() => tab = 'dungeon'}>Donjon</button>
@@ -71,9 +111,9 @@
       <article class="entry">
         <div class="row">{#if portrait(info?.name || mob.name)}<img class="portrait" src={portrait(info?.name || mob.name)} alt="" on:error={hideImage} />{/if}<div><strong class="name">{info?.name || mob.name} {#if mob.count > 1}×{mob.count}{/if}</strong><div class="muted">Niv. {mob.level ?? (info ? `${info.level[0]}–${info.level[1]}` : 'inconnu')}</div></div><div class="spacer"></div>{#if info}<strong class="hp">{format(hpAtLevel(info.hp, level, info.level[0], Number(stasis), curve))} PV</strong>{/if}</div>
         {#if info}
-          <div class="resistances">{#each labels as [key, label, color]}{@const score = scaleLevel(info.resistances[key] || [0,0], level, info.level[0])}{@const pct = resistancePercent(score)}<div class="resistance" style={`--color:${color}`}><span class="fill" style={`width:${Math.max(0, Math.min(100,pct))}%`}></span><span class="res-value">{label} {format(score)} · {pct} %</span></div>{/each}</div>
-          <p class="muted">{info.pa + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)} PA · {info.pm + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)} PM{#if info.armor > 0} · {format(info.armor)} armure{/if}</p>
-          {#each info.spells as spell}<div class="spell"><span>{spell.name}</span> <span class="muted">· {spell.pa} PA · {spell.range[0]}–{spell.range[1]} PO</span> {#each spell.damage as damage}{@const key = elementKeys[damage.element] || ''}{@const mastery = key ? info.mastery[key] || 0 : Math.max(0, ...Object.values(info.mastery))}<span class="pill {key}">{damage.element} {format(damageAtLevel(damage, level, mastery, Number(stasis), curve))}</span>{/each}{#if spell.effects.length}<p class="muted">{stripMarkup(spell.effects.join(' · '))}</p>{/if}</div>{/each}
+          <div class="resistances">{#each labels as [key, label]}{@const score = scaleLevel(info.resistances[key] || [0,0], level, info.level[0])}{@const pct = resistancePercent(score)}<span class="res-chip"><img src={`/assets/kikimeter/panel/res-${key}.png`} width="16" height="16" alt={`Résistance ${label}`} /><strong>{pct} %</strong> <small>({format(score)})</small></span>{/each}</div>
+          <p class="muted stats"><img src="/assets/kikimeter/panel/pa.png" width="16" height="16" alt="PA" title="PA" /> {info.pa + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)} <img src="/assets/kikimeter/panel/pm.png" width="16" height="16" alt="PM" title="PM" /> {info.pm + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)}{#if info.armor > 0} · {format(info.armor)} armure{/if}</p>
+          {#each info.spells as spell}<div class="spell"><span>{spell.name}</span> <span class="muted">· <img class="picto" src="/assets/kikimeter/panel/pa.png" width="14" height="14" alt="PA" title="PA" /> {spell.pa} · {spell.range[0]}–{spell.range[1]} PO</span> {#each spell.damage as damage}{@const key = elementKeys[damage.element] || ''}{@const icon = iconKeys[damage.element]}{@const mastery = key ? info.mastery[key] || 0 : Math.max(0, ...Object.values(info.mastery))}<span class="pill {key}">{#if icon}<img src={`/assets/kikimeter/panel/element-${icon}.png`} width="14" height="14" alt={damage.element} />{:else}{damage.element}{/if} {format(damageAtLevel(damage, level, mastery, Number(stasis), curve))}</span>{/each}{#if spell.effects.length}<p class="muted">{stripMarkup(spell.effects.join(' · '))}</p>{/if}</div>{/each}
         {:else}<p class="muted">Fiche absente de Stratfu</p>{/if}
       </article>
     {/each}
@@ -87,15 +127,21 @@
   {/if}
   <footer><div class="row"><span>Stratégies Stratfu du {dateFr(generated)} · vérifiées à {timeFr(state.catalog.checkedAt)}</span><div class="spacer"></div><button class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></div><div>{status}</div><div>Données Stratf'Overlay (stratfu.fr) · {dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}</div></footer>
 </section>
+<!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
+<div class="resize-grip" role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
+</div>
 
 <style>
-  .panel { border-top: 1px solid rgba(255,255,255,.08); max-height: 380px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.4; }
+  .panel { border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.4; }
+  .resize-grip { height:8px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; }
+  .resize-grip span { width:24px; height:3px; border-radius:3px; background:rgba(255,255,255,.4); }
+  .resize-grip:focus-visible { outline:2px solid #52c9ef; }
   .tabs,.row { display:flex; align-items:center; gap:5px; }
   button,select,input { font:inherit; color:inherit; } button { cursor:pointer; }
   .tabs button { background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.62); font-size:9px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
   .tabs button.active { color:white; border-bottom-color:#52c9ef; } .tabs label { font-size:10px; white-space:nowrap; } select,input { background:rgba(255,255,255,.075); border:0; border-radius:4px; padding:4px; font-size:10px; } select option { background:#25262a; } input { width:100%; margin-top:5px; }
   .spacer { flex:1; } .entry { padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); } .portrait { width:30px; height:30px; border-radius:50%; object-fit:cover; } .name { color:white; font-size:12px; } .hp { color:white; font-size:12px; font-variant-numeric:tabular-nums; } .muted,footer { color:rgba(245,247,249,.62); font-size:10px; }
-  p { margin:4px 0; } .resistances { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; margin-top:5px; } .resistance { height:14px; position:relative; overflow:hidden; border-radius:4px; background:color-mix(in srgb,var(--color) 17%,rgba(255,255,255,.075)); } .fill { position:absolute; inset:0 auto 0 0; background:var(--color); } .res-value { position:absolute; right:3px; white-space:nowrap; color:white; font-size:10px; text-shadow:0 1px 2px black; font-variant-numeric:tabular-nums; }
+  p { margin:4px 0; } .resistances { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; } .res-chip { display:inline-flex; align-items:center; gap:2px; padding:2px 3px; border-radius:4px; background:rgba(255,255,255,.07); white-space:nowrap; font-variant-numeric:tabular-nums; } .res-chip small { color:rgba(245,247,249,.6); font-size:9px; } .res-chip img, .pill img, .picto, .stats img { display:inline-block; vertical-align:middle; image-rendering:auto; } .stats img:not(:first-child) { margin-left:6px; }
   .spell { margin-top:3px; } .pill { font-size:10px; border-radius:4px; padding:1px 3px; background:rgba(255,255,255,.1); } .pill.fire { background:#f0754f44; } .pill.water { background:#4fb3f044; } .pill.earth { background:#c59a5b44; } .pill.air { background:#5fd39a44; }
   .text-button { border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.72); font-size:10px; padding:4px 6px; } .text-button:hover { background:rgba(255,255,255,.09); } .choices { max-height:150px; overflow:auto; display:flex; flex-direction:column; align-items:stretch; } .choices button { text-align:left; } .warning { border-left:2px solid #d6a441; padding-left:6px; } summary { color:#8ee3fa; cursor:pointer; } footer { padding:8px 2px; font-size:9px; }
 </style>

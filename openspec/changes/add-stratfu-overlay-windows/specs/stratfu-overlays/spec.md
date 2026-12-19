@@ -9,6 +9,15 @@ The desktop application SHALL provide a collapsible panel in the Kikimeter, foll
 - **THEN** the panel expands or collapses below the player statistics
 - **AND** the window height follows its content
 
+#### Scenario: Monster pictograms
+- **WHEN** a monster sheet is shown
+- **THEN** resistances, PA, PM and known attack elements are represented by pictograms with their values
+
+#### Scenario: Panel height
+- **WHEN** the panel expands
+- **THEN** it fits its content up to the available screen height and scrolls only beyond that limit
+- **AND** its bottom grip supports a remembered pointer or keyboard height and double-click restores automatic sizing
+
 #### Scenario: Panel tabs
 - **WHEN** the panel is expanded
 - **THEN** Monstres and Donjon tabs are available

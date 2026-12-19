@@ -349,7 +349,7 @@
           <span class:warn={Boolean(selectedArchivedEncounter?.partial) || state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
         {/if}
         <button class="next-window" type="button" aria-label="Monstres et donjon" title="Monstres et donjon" aria-expanded={expanded} on:click={toggleStratfu}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path class:rotated={expanded} class="panel-chevron" d="m9 10 3 3 3-3"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 9.6 4.6 4.4l4.8 2.3"/><path d="M17.4 9.6l2-5.2-4.8 2.3"/><path d="M9.4 6.7l1.2-2 1.4 1.5 1.4-1.5 1.2 2"/><path d="M6.6 9.6C6 11 6 12.4 6.6 13.8"/><path d="M17.4 9.6c.6 1.4.6 2.8 0 4.2"/><ellipse cx="12" cy="16.6" rx="3.4" ry="2.6"/><path d="M8.7 18.2c-2 .3-3.3-.8-3.5-3.2"/><path d="M15.3 18.2c2 .3 3.3-.8 3.5-3.2"/><circle class="boar-dot" cx="9.6" cy="10.8" r="1"/><circle class="boar-dot" cx="14.4" cy="10.8" r="1"/><circle class="boar-dot" cx="10.9" cy="16.6" r=".75"/><circle class="boar-dot" cx="13.1" cy="16.6" r=".75"/></svg>
         </button>
         <button class="next-window" type="button" aria-label="Fenêtre Wakfu suivante" title="Fenêtre Wakfu suivante" on:click={() => void focusNextWindow().catch((error) => (localError = String(error)))}>
           <svg class="window-cycle-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -402,7 +402,7 @@
         </div>
       {/if}
     </section>
-    {#if expanded}<KikimeterStratfu />{/if}
+    {#if expanded}<KikimeterStratfu scale={state.config.scale} />{/if}
   </section>
 </div>
 
@@ -430,8 +430,8 @@
   .history-marker span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .toolbar-tail { display: flex; align-items: center; gap: 1px; }
   .next-window svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .panel-chevron { transform-origin: 12px 12px; transition: transform 160ms ease; }
-  .panel-chevron.rotated { transform: rotate(180deg); }
+  .boar-dot { fill: currentColor; stroke: none; }
+  .next-window[aria-expanded="true"] { color: #52c9ef; background: rgba(82,201,239,.1); }
   .ranked { padding: 0; }
   .player-list { display: grid; }
   .player-row { position: relative; min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }

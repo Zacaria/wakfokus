@@ -1936,7 +1936,7 @@ fn set_kikimeter_content_height(
     if !height.is_finite() {
         return Err("Hauteur invalide".into());
     }
-    *state.kikimeter_content_height.lock() = height.clamp(260.0, 900.0);
+    *state.kikimeter_content_height.lock() = height.clamp(260.0, 2400.0);
     sync_kikimeter_window(&app_handle, &state.config.snapshot().kikimeter);
     position_kikimeter_handle(&app_handle);
     Ok(())
@@ -1947,7 +1947,7 @@ fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
     let state = app.state::<AppState>();
     let visible = kikimeter_should_be_visible(config.visible, state.runtime.is_wakfu_foreground());
     if let Some(window) = app.get_window("kikimeter") {
-        let height = (*state.kikimeter_content_height.lock()).clamp(260.0, 900.0);
+        let height = (*state.kikimeter_content_height.lock()).clamp(260.0, 2400.0);
         let current = window.outer_position().ok();
         let desired = config
             .position

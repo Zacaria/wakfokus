@@ -34,6 +34,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Panel pictograms
+
+The 12 icons in `public/assets/kikimeter/panel/` are © Ankama, from [wakassets](https://github.com/Vertylo/wakassets) commit `9159bb11d31c08c987059328f4a50cef7c1f1af7` (`elements/` and `characteristics/`); that repository permits non-commercial community projects. Ankama retains rights to its artwork.
+
 ## Kikimeter
 
 The class portraits and four metric icons under `public/assets/kikimeter/` were retrieved from [Stratfu](https://stratfu.fr/) for the approved local runtime integration.
