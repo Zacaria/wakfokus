@@ -1,0 +1,6 @@
+CREATION DU COMBAT
+[_FL_] fightId=1 Alpha breed : 8 [101] isControlledByAI=false
+INFO 12:00:00,000 - [Information (combat)] Alpha: Invoque un(e) créature du Gobgob
+INFO 12:00:01,000 - [_FL_] fightId=1 Compagnon breed : 8 [201] isControlledByAI=true
+[Information (combat)] Compagnon lance le sort Impact
+[Information (combat)] Cible: -50 PV (Air)

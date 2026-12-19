@@ -30,6 +30,17 @@ static PLAYER_JOIN: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid player join regex")
 });
+static SUMMON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\[Information \(combat\)\]\s+(.+?):\s+invoque\s+(?:un\(e\)|une?|des?)\s+(.+?)\s*$",
+    )
+    .expect("valid summon regex")
+});
+static ELEMENTAL_MASTERY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\[Information \(combat\)\]\s+(.+?):\s+[0-9][0-9 ]*\s+ma[iî]trise\s+[ée]l[ée]mentaire\s*$").expect("valid mastery regex")
+});
+static EFFECT_QUALIFIER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\(([^()]*)\)").expect("valid effect qualifier regex"));
 static SPELL_CAST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?)\s+lance\s+le\s+sort\s+(.+)")
         .expect("valid spell cast regex")
@@ -43,12 +54,15 @@ static OUT_OF_COMBAT: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid out-of-combat regex")
 });
 static DAMAGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+-([0-9][0-9 ]*)\s+PV")
+    Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+\+?-([0-9][0-9 ]*)\s+PV")
         .expect("valid damage regex")
 });
 static HEALING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+\+([0-9][0-9 ]*)\s+PV")
         .expect("valid healing regex")
+});
+static REGENERATION_POTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)potion de r[ée]g[ée]n[ée]ration").expect("valid potion regex")
 });
 static SHIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+([0-9][0-9 ]*)\s+Armure")
@@ -153,6 +167,8 @@ pub struct CombatMeter {
     encounter_generation: u64,
     players: BTreeMap<String, PlayerStats>,
     current_caster: Option<String>,
+    summon_owners: BTreeMap<String, String>,
+    pending_summoner: Option<(String, u32)>,
     recent_damage_sources: BTreeMap<String, String>,
     ignored_lines: u64,
     completed: VecDeque<EncounterSnapshot>,
@@ -241,6 +257,8 @@ impl CombatMeter {
                 .get(4)
                 .is_some_and(|value| value.as_str() == "true")
             {
+                let name = normalize_entity(&captures[1]);
+                self.pair_pending_summon(&name);
                 return;
             }
             let name = normalize_entity(&captures[1]);
@@ -268,6 +286,23 @@ impl CombatMeter {
             if let Some(player) = self.players.get(&name) {
                 self.observed_players.push_back(player.clone());
             }
+            return;
+        }
+
+        if let Some(captures) = SUMMON.captures(&line) {
+            self.ensure_encounter();
+            let owner = self.summon_owner(&normalize_entity(&captures[1]));
+            let summon = normalize_entity(&captures[2]);
+            if summon.eq_ignore_ascii_case("créature du Gobgob") {
+                self.pending_summoner = self.line_ms.map(|stamp| (owner, stamp));
+            } else if owner != summon && self.summon_owners.len() < 512 {
+                self.summon_owners.insert(summon, owner);
+            }
+            return;
+        }
+
+        if let Some(captures) = ELEMENTAL_MASTERY.captures(&line) {
+            self.pair_pending_summon(&normalize_entity(&captures[1]));
             return;
         }
 
@@ -317,7 +352,9 @@ impl CombatMeter {
                 self.ignored_lines += 1;
                 return;
             };
-            let caster = self.current_caster.clone();
+            let caster = self
+                .effect_summon(&line[captures.get(0).unwrap().end()..])
+                .or_else(|| self.current_caster.clone());
             if caster.as_ref() == Some(&target) {
                 self.recent_damage_sources.remove(&target);
                 return;
@@ -327,6 +364,7 @@ impl CombatMeter {
             }
             self.react(&target, FaceReaction::Hit);
             if let Some(caster) = caster {
+                let caster = self.summon_owner(&caster);
                 self.recent_damage_sources
                     .insert(target.clone(), caster.clone());
                 if let Some(player) = self.players.get_mut(&caster) {
@@ -339,13 +377,20 @@ impl CombatMeter {
         }
 
         if let Some(captures) = HEALING.captures(&line) {
+            if REGENERATION_POTION.is_match(&line[captures.get(0).unwrap().end()..]) {
+                return;
+            }
             self.ensure_encounter();
             let target = normalize_entity(&captures[1]);
             let Some(amount) = parse_amount(&captures[2]) else {
                 self.ignored_lines += 1;
                 return;
             };
-            let owner = self.current_caster.clone().unwrap_or(target.clone());
+            let owner = self
+                .effect_summon(&line[captures.get(0).unwrap().end()..])
+                .or_else(|| self.current_caster.clone())
+                .map(|caster| self.summon_owner(&caster))
+                .unwrap_or(target.clone());
             if let Some(player) = self.players.get_mut(&owner) {
                 player.healing = player.healing.saturating_add(amount);
             }
@@ -366,7 +411,11 @@ impl CombatMeter {
                 self.ignored_lines += 1;
                 return;
             };
-            if let Some(caster) = self.current_caster.clone() {
+            if let Some(caster) = self
+                .effect_summon(&line[captures.get(0).unwrap().end()..])
+                .or_else(|| self.current_caster.clone())
+                .map(|caster| self.summon_owner(&caster))
+            {
                 if let Some(player) = self.players.get_mut(&caster) {
                     player.shields = player.shields.saturating_add(amount);
                 }
@@ -416,7 +465,41 @@ impl CombatMeter {
         self.completed.clear();
     }
 
+    fn effect_summon(&self, detail: &str) -> Option<String> {
+        EFFECT_QUALIFIER.captures_iter(detail).find_map(|capture| {
+            let name = normalize_entity(&capture[1]);
+            self.summon_owners.contains_key(&name).then_some(name)
+        })
+    }
+
+    fn pair_pending_summon(&mut self, summon: &str) {
+        let Some((owner, stamp)) = self.pending_summoner.clone() else {
+            return;
+        };
+        let Some(now) = self.line_ms else { return };
+        let elapsed = (now + MILLIS_PER_DAY - stamp) % MILLIS_PER_DAY;
+        if elapsed >= 3000 {
+            self.pending_summoner = None;
+        } else if owner != summon && self.summon_owners.len() < 512 {
+            self.summon_owners.insert(summon.to_string(), owner);
+            self.pending_summoner = None;
+        }
+    }
+
+    fn summon_owner(&self, name: &str) -> String {
+        let mut owner = name;
+        for _ in 0..5 {
+            match self.summon_owners.get(owner) {
+                Some(next) => owner = next,
+                None => break,
+            }
+        }
+        owner.to_string()
+    }
+
     fn clear_current(&mut self) {
+        self.summon_owners.clear();
+        self.pending_summoner = None;
         self.status = EncounterStatus::Waiting;
         self.partial = false;
         self.discard_finalization = false;
@@ -498,6 +581,8 @@ impl CombatMeter {
 
     fn ensure_encounter(&mut self) {
         if self.status == EncounterStatus::Ended {
+            self.summon_owners.clear();
+            self.pending_summoner = None;
             self.players.clear();
             self.faces.clear();
             self.current_caster = None;

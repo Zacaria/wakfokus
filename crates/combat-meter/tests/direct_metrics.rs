@@ -19,6 +19,76 @@ fn replay_fixture(name: &str) -> CombatMeter {
 }
 
 #[test]
+fn gobgob_mastery_pairs_renamed_creature() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Alpha breed : 8 [101] isControlledByAI=false",
+        "INFO 12:00:00,000 - [Information (combat)] Alpha: Invoque un(e) créature du Gobgob",
+        "INFO 12:00:01,000 - [Information (combat)] Compagnon: 200 Maîtrise Élémentaire",
+        "[Information (combat)] Compagnon lance le sort Impact",
+        "[Information (combat)] Cible: -50 PV (Air)",
+    ] {
+        meter.process_line(line);
+    }
+    assert_eq!(meter.snapshot().players[0].damage_dealt, 50);
+}
+
+#[test]
+fn delayed_summon_effect_credits_its_owner_instead_of_last_caster() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Alpha breed : 8 [101] isControlledByAI=false",
+        "[_FL_] fightId=1 Beta breed : 7 [102] isControlledByAI=false",
+        "[Information (combat)] Alpha: Invoque un(e) Balise de Destruction",
+        "[Information (combat)] Beta lance le sort Attaque",
+        "[Information (combat)] Cible: -50 PV (Feu) (Balise de Destruction)",
+    ] {
+        meter.process_line(line);
+    }
+    let players = meter.snapshot().players;
+    assert_eq!(players[0].damage_dealt, 50);
+    assert_eq!(players[1].damage_dealt, 0);
+}
+
+#[test]
+fn gobgob_is_paired_with_next_ai_fighter() {
+    assert_eq!(
+        replay_fixture("gobgob-combat.log").snapshot().players[0].damage_dealt,
+        50
+    );
+}
+
+#[test]
+fn summon_damage_heal_and_armor_credit_the_owner() {
+    let snapshot = replay_fixture("summon-combat.log").snapshot();
+    let alpha = snapshot.players.iter().find(|p| p.name == "Alpha").unwrap();
+    let beta = snapshot.players.iter().find(|p| p.name == "Beta").unwrap();
+    assert_eq!(
+        (alpha.damage_dealt, alpha.healing, alpha.shields),
+        (120, 35, 40)
+    );
+    assert_eq!(beta.damage_received, 120);
+}
+
+#[test]
+fn regeneration_potion_is_not_healing() {
+    let meter = replay_fixture("regeneration-potion.log");
+    assert_eq!(meter.snapshot().players[0].healing, 20);
+}
+
+#[test]
+fn negative_heal_is_life_lost() {
+    let snapshot = replay_fixture("negative-heal.log").snapshot();
+    let alpha = snapshot.players.iter().find(|p| p.name == "Alpha").unwrap();
+    let beta = snapshot.players.iter().find(|p| p.name == "Beta").unwrap();
+    assert_eq!(alpha.damage_dealt, 1234);
+    assert_eq!(beta.damage_received, 1234);
+    assert_eq!(alpha.healing, 0);
+}
+
+#[test]
 fn aggregates_direct_metrics_and_encounter_lifecycle() {
     let meter = replay_fixture("direct-combat.log");
     let snapshot = meter.snapshot();
