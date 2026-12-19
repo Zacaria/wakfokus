@@ -1,0 +1,17 @@
+## Why
+
+Players need monster information and dungeon strategies alongside Wakfu without a second log watcher.
+
+## What Changes
+
+- Add Monstres and Donjon desktop overlay windows, with automatic detection and a manual dungeon picker.
+- Reimplement Stratf'Overlay's detection and scaling logic against the committed data, and refresh the strategy catalog in the background with an offline fallback.
+- Provide fixture-driven replay and tests for detection, catalog refresh and stat scaling.
+- Document data provenance in the README and existing third-party asset notice.
+
+## Impact
+
+- Affected specs: a new `stratfu-overlays` capability.
+- Affected code: desktop Rust and Svelte, new `wakfocus-dungeons` crate, existing combat-meter log watcher.
+- Network: catalog and version downloads from stratfu.fr; combat logs stay local.
+- The existing Kikimeter behavior must remain unchanged.
