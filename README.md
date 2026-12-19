@@ -33,7 +33,7 @@ Each player's head uses the sex and hair/skin colours selected in that character
 
 Combat logs and derived encounter metrics remain inside the desktop process: the watcher reads appended lines locally and only sends structured snapshots to the app's own Tauri webviews. Raw log lines are neither persisted by Kikimeter nor sent over the network.
 
-This is the verified **direct-metric slice**, not the advertised full Amaliassistant-parity release. Summon attribution, XP/progress, loot, and the remaining parity matrix stay behind the release gate in `openspec/changes/revitalize-wakfocus-companion/tasks.md`.
+This is the verified **direct-metric slice**, not the advertised full Amaliassistant-parity release. Summons announced in the log (« invoque ») are credited to their owner; XP/progress, loot, and the remaining parity matrix stay behind the release gate in `openspec/changes/revitalize-wakfocus-companion/tasks.md`.
 
 ## Monstres et Donjon
 
@@ -56,7 +56,7 @@ cd apps/desktop
 pnpm tauri build
 ```
 
-The build artefacts land under `target/release/bundle/` (MSI, NSIS, `.app`, DMG). Follow Apple's notarisation/codesign process on the generated `.app` if you plan to distribute outside of the local machine. The bundled Stratfu-derived Kikimeter images remain distribution-blocked until their reuse terms are confirmed; see `apps/desktop/THIRD_PARTY_ASSETS.md`.
+The build artefacts land under `target/release/bundle/` (MSI, NSIS, `.app`, DMG). Follow Apple's notarisation/codesign process on the generated `.app` if you plan to distribute outside of the local machine. Stratfu-derived images and data are reused with the author's agreement; provenance and the MIT notice are in `apps/desktop/THIRD_PARTY_ASSETS.md`.
 
 ### Deployment checklist
 
