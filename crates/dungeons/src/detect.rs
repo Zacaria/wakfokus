@@ -50,6 +50,9 @@ impl DungeonDetector {
             phase: None,
         }
     }
+    pub fn set_catalog(&mut self, catalog: &Catalog) {
+        self.catalog = catalog.clone();
+    }
     pub fn reset(&mut self) {
         self.fighters.clear();
         self.phase = None;

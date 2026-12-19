@@ -4694,6 +4694,7 @@ dependencies = [
  "wakfocus-audio",
  "wakfocus-combat-meter",
  "wakfocus-core",
+ "wakfocus-dungeons",
  "wakfocus-platform-mac",
  "wakfocus-platform-win",
 ]

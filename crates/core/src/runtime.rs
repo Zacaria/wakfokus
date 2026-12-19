@@ -430,7 +430,7 @@ fn classify_foreground_identity(identity: Option<&str>) -> ForegroundIdentity {
     let identity = identity.to_ascii_uppercase();
     if matches!(
         identity.as_str(),
-        "WAKFOCUS OVERLAY" | "WAKFOCUS KIKIMETER" | "WAKFOCUS KIKIMETER HANDLE"
+        "WAKFOCUS OVERLAY" | "WAKFOCUS KIKIMETER" | "WAKFOCUS KIKIMETER HANDLE" | "WAKFOCUS MONSTRES" | "WAKFOCUS DONJON"
     ) {
         ForegroundIdentity::CompanionOverlay
     } else if matches!(identity.as_str(), "WAKFU" | "WAKFUCLIENT") || identity.ends_with(" - WAKFU")
@@ -1046,6 +1046,9 @@ mod performance_tests {
 
     #[test]
     fn companion_overlay_identity_preserves_the_previous_foreground_state() {
+        for name in ["WakFocus Monstres", "WakFocus Donjon"] {
+            assert_eq!(classify_foreground_identity(Some(name)), ForegroundIdentity::CompanionOverlay);
+        }
         assert_eq!(
             classify_foreground_identity(Some("WakFocus Kikimeter")),
             ForegroundIdentity::CompanionOverlay

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod stratfu;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::path::PathBuf;
@@ -63,6 +65,7 @@ struct AppState {
     last_focused: Arc<RwLock<Option<WindowHandle>>>,
     combat: Arc<RwLock<CombatRuntime>>,
     combat_watcher: Arc<Mutex<Option<KikimeterWatcher>>>,
+    stratfu: Arc<Mutex<stratfu::StratfuState>>,
 }
 
 fn request_kikimeter_watch_refresh(refreshes: &SyncSender<()>) -> bool {
@@ -253,6 +256,7 @@ impl Drop for KikimeterWatcher {
 
 struct CombatRuntime {
     meter: CombatMeter,
+    stratfu_recovery: Option<Vec<String>>,
     tailer: Option<LogTailer>,
     log_path: Option<PathBuf>,
     error: Option<String>,
@@ -283,6 +287,7 @@ impl CombatRuntime {
         };
         Self {
             meter: CombatMeter::default(),
+            stratfu_recovery: None,
             tailer: None,
             log_path: None,
             error: None,
@@ -491,6 +496,9 @@ fn main() {
     let history_path = config.paths().base_dir.join("kikimeter-history.json");
     let combat = Arc::new(RwLock::new(CombatRuntime::new(history_path)));
     let combat_watcher = Arc::new(Mutex::new(None));
+    let stratfu = Arc::new(Mutex::new(stratfu::StratfuState::new(
+        &config.paths().base_dir.join("stratfu"),
+    )));
     let config_for_window_events = Arc::clone(&config);
     let windows_initialized = Arc::new(AtomicBool::new(false));
     let windows_initialized_for_events = Arc::clone(&windows_initialized);
@@ -506,6 +514,7 @@ fn main() {
             last_focused: Arc::clone(&last_focused),
             combat: Arc::clone(&combat),
             combat_watcher: Arc::clone(&combat_watcher),
+            stratfu: Arc::clone(&stratfu),
         })
         .on_window_event(move |event| {
             if !windows_initialized_for_events.load(Ordering::Acquire) {
@@ -547,7 +556,7 @@ fn main() {
             start_runtime_tasks(handle.clone());
             let state = handle.state::<AppState>();
             let snapshot = state.config.snapshot();
-            for label in ["kikimeter", "kikimeter-handle"] {
+            for label in ["kikimeter", "kikimeter-handle", "monsters", "dungeon"] {
                 if let Some(window) = handle.get_window(label) {
                     if let Err(error) = configure_overlay_space_behavior(&window) {
                         tracing::warn!(%error, %label, "failed to configure overlay workspace behavior");
@@ -558,6 +567,9 @@ fn main() {
             sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
             sync_kikimeter_window(&handle, &snapshot.kikimeter);
             configure_kikimeter_watcher(&handle);
+            sync_stratfu_windows(&handle);
+            let refresh_handle = handle.clone();
+            thread::spawn(move || { refresh_stratfu(&refresh_handle); });
             windows_initialized_for_setup.store(true, Ordering::Release);
 
             // Trace loaded URLs for debugging blank windows / devserver leaks.
@@ -633,6 +645,12 @@ fn main() {
             open_permission_settings,
             set_aux_window_visible,
             get_kikimeter_state,
+            get_stratfu_state,
+            get_dungeon_catalog,
+            refresh_dungeon_catalog,
+            select_dungeon,
+            set_stratfu_window_visible,
+            open_dungeon_picker,
             set_kikimeter_visible,
             set_kikimeter_log_path,
             set_kikimeter_opacity,
@@ -733,6 +751,7 @@ fn start_runtime_tasks(handle: AppHandle) {
             let state = foreground_handle.state::<AppState>();
             let config = state.config.snapshot().kikimeter;
             sync_kikimeter_window(&foreground_handle, &config);
+            sync_stratfu_windows(&foreground_handle);
         }
     });
 }
@@ -1304,6 +1323,7 @@ fn install_kikimeter_log_source(
     runtime.active_character = None;
     runtime.log_path = Some(log_path.to_path_buf());
     runtime.tailer = Some(tailer);
+    runtime.stratfu_recovery = Some(recovered_lines.clone());
     apply_kikimeter_recovery(runtime, recovered_lines);
     runtime.error = None;
     Ok(())
@@ -1354,6 +1374,16 @@ fn handle_kikimeter_log_event(
         return;
     }
 
+    let before_stratfu = {
+        let state = app.state::<AppState>();
+        let stratfu = state.stratfu.lock();
+        (
+            serde_json::to_value(stratfu.payload()).ok(),
+            stratfu.monsters_available(),
+            stratfu.dungeon_available(),
+        )
+    };
+    let mut stratfu_changed = false;
     let (live_payload, main_payload) = match event {
         Ok(event) if kikimeter_event_matches(&event, configured_path) => {
             let mut runtime = combat.write();
@@ -1391,6 +1421,18 @@ fn handle_kikimeter_log_event(
                     {
                         return;
                     }
+                    if let Some(lines) = runtime.stratfu_recovery.take() {
+                        app.state::<AppState>().stratfu.lock().recover(&lines);
+                        stratfu_changed = true;
+                    }
+                    if !batch.lines.is_empty() {
+                        let state = app.state::<AppState>();
+                        let mut stratfu = state.stratfu.lock();
+                        for line in &batch.lines {
+                            stratfu.process_line(line);
+                        }
+                        stratfu_changed = true;
+                    }
                     for line in batch.lines {
                         runtime.meter.process_line(&line);
                     }
@@ -1408,6 +1450,10 @@ fn handle_kikimeter_log_event(
                         Err(error) => {
                             runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
                         }
+                    }
+                    if let Some(lines) = runtime.stratfu_recovery.take() {
+                        app.state::<AppState>().stratfu.lock().recover(&lines);
+                        stratfu_changed = true;
                     }
                     sync_active_identity_with_meter(&mut runtime);
                 }
@@ -1441,6 +1487,20 @@ fn handle_kikimeter_log_event(
         }
     };
 
+    if stratfu_changed {
+        let after = {
+            let state = app.state::<AppState>();
+            let stratfu = state.stratfu.lock();
+            (
+                serde_json::to_value(stratfu.payload()).ok(),
+                stratfu.monsters_available(),
+                stratfu.dungeon_available(),
+            )
+        };
+        if before_stratfu != after {
+            broadcast_stratfu(app);
+        }
+    }
     if meter_config.visible {
         let _ = app.emit_to("kikimeter", "kikimeter_snapshot", &live_payload);
     }
@@ -1739,6 +1799,11 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
         configure_kikimeter_runtime_source(&mut runtime, &configured_path)
     };
 
+    let recovery = state.combat.write().stratfu_recovery.take();
+    if let Some(lines) = recovery {
+        state.stratfu.lock().recover(&lines);
+        broadcast_stratfu(app);
+    }
     let event_app = app.clone();
     let event_config = Arc::clone(&state.config);
     let event_combat = Arc::clone(&state.combat);
@@ -1782,6 +1847,113 @@ fn configure_overlay_space_behavior(window: &tauri::Window) -> Result<(), String
 #[cfg(not(target_os = "macos"))]
 fn configure_overlay_space_behavior(_window: &tauri::Window) -> Result<(), String> {
     Ok(())
+}
+
+fn sync_stratfu_windows(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let config = state.config.snapshot().stratfu;
+    let foreground = state.runtime.is_wakfu_foreground();
+    let (monsters, dungeon) = {
+        let stratfu = state.stratfu.lock();
+        (stratfu.monsters_available(), stratfu.dungeon_available())
+    };
+    for (label, visible) in [
+        ("monsters", config.monsters_visible && monsters),
+        ("dungeon", config.dungeon_visible && dungeon),
+    ] {
+        if let Some(window) = app.get_window(label) {
+            if visible && foreground {
+                let _ = window.show();
+            } else {
+                let _ = window.hide();
+            }
+        }
+    }
+}
+
+fn broadcast_stratfu(app: &AppHandle) -> stratfu::Payload {
+    let payload = app.state::<AppState>().stratfu.lock().payload();
+    for label in ["monsters", "dungeon"] {
+        let _ = app.emit_to(label, "stratfu-state", &payload);
+    }
+    sync_stratfu_windows(app);
+    payload
+}
+
+fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
+    use wakfocus_dungeons::catalog::{fetch, CATALOG_URL, VERSION_URL};
+    let version = fetch(VERSION_URL);
+    let catalog = if version.is_ok() {
+        fetch(CATALOG_URL)
+    } else {
+        Err("version indisponible".into())
+    };
+    app.state::<AppState>()
+        .stratfu
+        .lock()
+        .refresh(version, catalog);
+    broadcast_stratfu(app)
+}
+
+#[tauri::command]
+fn get_stratfu_state(state: State<'_, AppState>) -> stratfu::Payload {
+    state.stratfu.lock().payload()
+}
+
+#[tauri::command]
+fn get_dungeon_catalog(state: State<'_, AppState>) -> String {
+    state.stratfu.lock().catalog.raw.clone()
+}
+
+#[tauri::command]
+async fn refresh_dungeon_catalog(app_handle: AppHandle) -> Result<stratfu::Payload, String> {
+    tauri::async_runtime::spawn_blocking(move || refresh_stratfu(&app_handle))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn select_dungeon(
+    slug: Option<String>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<stratfu::Payload, String> {
+    {
+        let mut stratfu = state.stratfu.lock();
+        if let Some(ref slug) = slug {
+            if !stratfu.catalog.dungeons.iter().any(|d| &d.slug == slug) {
+                return Err("Donjon inconnu".into());
+            }
+        }
+        stratfu.manual = slug;
+        stratfu.picker_open = false;
+    }
+    Ok(broadcast_stratfu(&app_handle))
+}
+
+#[tauri::command]
+fn set_stratfu_window_visible(
+    window: String,
+    visible: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    let monsters = match window.as_str() {
+        "monsters" => true,
+        "dungeon" => false,
+        _ => return Err("Fenêtre inconnue".into()),
+    };
+    state.config.set_stratfu_visible(monsters, visible);
+    sync_stratfu_windows(&app_handle);
+    Ok(state.config.snapshot())
+}
+
+#[tauri::command]
+fn open_dungeon_picker(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.set_stratfu_visible(false, true);
+    state.stratfu.lock().picker_open = true;
+    sync_stratfu_windows(&app_handle);
+    state.config.snapshot()
 }
 
 fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {

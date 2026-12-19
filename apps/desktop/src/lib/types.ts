@@ -72,6 +72,7 @@ export interface UserConfig {
   active_profile?: string | null;
   overlay?: OverlayConfig;
   kikimeter: KikimeterConfig;
+  stratfu: { monsters_visible: boolean; dungeon_visible: boolean };
   ui_defaults_version?: number;
 }
 

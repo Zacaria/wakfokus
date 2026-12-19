@@ -70,6 +70,34 @@
         "url": "/index.html?window=kikimeter"
       },
       {
+        "label": "monsters",
+        "title": "WakFocus Monstres",
+        "width": 400,
+        "height": 700,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "alwaysOnTop": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "url": "/index.html?mode=monsters"
+      },
+      {
+        "label": "dungeon",
+        "title": "WakFocus Donjon",
+        "width": 400,
+        "height": 700,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "alwaysOnTop": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "url": "/index.html?mode=dungeon"
+      },
+      {
         "label": "kikimeter-handle",
         "title": "WakFocus Kikimeter Handle",
         "width": 30,

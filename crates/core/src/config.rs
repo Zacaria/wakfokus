@@ -35,6 +35,8 @@ pub struct UserConfig {
     #[serde(default)]
     pub kikimeter: KikimeterConfig,
     #[serde(default)]
+    pub stratfu: StratfuConfig,
+    #[serde(default)]
     pub ui_defaults_version: u32,
 }
 
@@ -53,7 +55,24 @@ impl Default for UserConfig {
             active_profile: None,
             overlay: OverlayConfig::default(),
             kikimeter: KikimeterConfig::default(),
+            stratfu: StratfuConfig::default(),
             ui_defaults_version: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StratfuConfig {
+    pub monsters_visible: bool,
+    pub dungeon_visible: bool,
+}
+
+impl Default for StratfuConfig {
+    fn default() -> Self {
+        Self {
+            monsters_visible: true,
+            dungeon_visible: true,
         }
     }
 }
@@ -405,6 +424,16 @@ impl ConfigStore {
             cfg.aux_window.position = position;
             cfg.aux_window.position
         })
+    }
+
+    pub fn set_stratfu_visible(&self, monsters: bool, visible: bool) {
+        self.update(|cfg| {
+            if monsters {
+                cfg.stratfu.monsters_visible = visible;
+            } else {
+                cfg.stratfu.dungeon_visible = visible;
+            }
+        });
     }
 
     pub fn set_kikimeter_visible(&self, visible: bool) -> bool {
@@ -900,7 +929,8 @@ fn normalize_profiles(config: &mut UserConfig) {
     config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
     config.detection.ocr_sample_interval_ms =
         clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
-    config.detection.ocr_confirmations = clamp_ocr_confirmations(config.detection.ocr_confirmations);
+    config.detection.ocr_confirmations =
+        clamp_ocr_confirmations(config.detection.ocr_confirmations);
     config.detection.scan_interval_ms = clamp_scan_interval_ms(config.detection.scan_interval_ms);
     if config.detection_profiles.is_empty() {
         config.detection_profiles.push(DetectionProfile {
@@ -914,11 +944,7 @@ fn normalize_profiles(config: &mut UserConfig) {
             .clone_from(&config.detection_profiles.first().map(|p| p.name.clone()));
     }
     if let Some(active) = &config.active_profile {
-        if !config
-            .detection_profiles
-            .iter()
-            .any(|p| p.name == *active)
-        {
+        if !config.detection_profiles.iter().any(|p| p.name == *active) {
             if let Some(first) = config.detection_profiles.first() {
                 config.active_profile = Some(first.name.clone());
             }
@@ -945,7 +971,8 @@ fn sync_active_profile_data(config: &mut UserConfig) {
     config.detection.pass_template_size = clamp_template_size(config.detection.pass_template_size);
     config.detection.ocr_sample_interval_ms =
         clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
-    config.detection.ocr_confirmations = clamp_ocr_confirmations(config.detection.ocr_confirmations);
+    config.detection.ocr_confirmations =
+        clamp_ocr_confirmations(config.detection.ocr_confirmations);
     config.detection.scan_interval_ms = clamp_scan_interval_ms(config.detection.scan_interval_ms);
     if let Some(active) = &config.active_profile {
         if let Some(profile) = config
@@ -966,7 +993,9 @@ fn upsert_profile(config: &mut UserConfig, name: String, detection: DetectionCon
     {
         profile.detection = detection;
     } else {
-        config.detection_profiles.push(DetectionProfile { name, detection });
+        config
+            .detection_profiles
+            .push(DetectionProfile { name, detection });
     }
 }
 
@@ -1005,10 +1034,7 @@ impl PassTemplate {
         Self::from_frame_with_size(frame, default_pattern_size())
     }
 
-    pub fn from_frame_with_size(
-        frame: &crate::platform::FrameBuffer,
-        target: u32,
-    ) -> Option<Self> {
+    pub fn from_frame_with_size(frame: &crate::platform::FrameBuffer, target: u32) -> Option<Self> {
         const TARGET_MAX: u32 = 256;
         const TARGET_MIN: u32 = 12;
         if frame.width == 0 || frame.height == 0 {
@@ -1308,20 +1334,20 @@ mod tests {
     }
 
     #[test]
-fn pass_template_from_frame_downsamples() {
-    let frame = crate::platform::FrameBuffer {
-        width: 2,
-        height: 2,
-        pixels: vec![
+    fn pass_template_from_frame_downsamples() {
+        let frame = crate::platform::FrameBuffer {
+            width: 2,
+            height: 2,
+            pixels: vec![
                 0, 0, 0, 255, // black
                 255, 255, 255, 255, // white
                 30, 60, 90, 255, // mixed
-            10, 20, 30, 255, // darker
-        ],
-    };
-    let template = PassTemplate::from_frame_with_size(&frame, 64).expect("template");
-    assert!(template.width >= 12 && template.width <= 64);
-    assert_eq!(template.width, template.height);
-    assert!(!template.data.is_empty());
-}
+                10, 20, 30, 255, // darker
+            ],
+        };
+        let template = PassTemplate::from_frame_with_size(&frame, 64).expect("template");
+        assert!(template.width >= 12 && template.width <= 64);
+        assert_eq!(template.width, template.height);
+        assert!(!template.data.is_empty());
+    }
 }

@@ -37,11 +37,11 @@ This is the verified **direct-metric slice**, not the advertised full Amaliassis
 
 ## Monstres et Donjon
 
-The planned Monstres overlay will show monsters detected in the current fight; Donjon will show the matching dungeon strategy and allow manual selection. « Actualiser » will check for catalog updates; the bundled catalog works offline and a failed refresh keeps the last valid copy. Desktop integration is not yet complete. Asset and data provenance: [`apps/desktop/THIRD_PARTY_ASSETS.md`](apps/desktop/THIRD_PARTY_ASSETS.md).
+Monstres shows AI fighters during combat; Donjon shows the detected dungeon or a manually selected one. Both follow Wakfu foreground visibility and can be disabled in the Kikimeter settings; « Choisir un donjon » opens the picker when returning to Wakfu. Detection shares the Kikimeter log watcher and therefore requires Kikimeter's log monitoring. « Actualiser » and a background startup check fetch the catalog from stratfu.fr; the bundled catalog works offline and a failed refresh keeps the last valid copy. Combat logs stay local. Asset and data provenance: [`apps/desktop/THIRD_PARTY_ASSETS.md`](apps/desktop/THIRD_PARTY_ASSETS.md).
 
 ## Development notes
 
-- The Tauri app ships independent `main`, `notify`, `kikimeter`, and `kikimeter-handle` windows. They talk to the same local runtime over Tauri commands/events.
+- The Tauri app ships independent `main`, `notify`, `kikimeter`, `kikimeter-handle`, `monsters`, and `dungeon` windows. They talk to the same local runtime over Tauri commands/events.
 - Install Node.js 18+ and pnpm (`corepack enable pnpm`) before running UI commands. Rust 1.78+ is required for the backend crates.
 - All user-facing toggles persist to `~/.wakfocus/config.json` (or the macOS Application Support path) and migrate the legacy `.properties` file on first launch.
 - The legacy Java artifacts are **not** part of the build; keep them untouched unless you need to refresh reference screenshots/specs.

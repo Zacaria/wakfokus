@@ -22,6 +22,7 @@ wakfocus-platform-win = { path = "../../../crates/platform-win" }
 wakfocus-platform-mac = { path = "../../../crates/platform-mac" }
 wakfocus-audio = { path = "../../../crates/audio" }
 wakfocus-combat-meter = { path = "../../../crates/combat-meter" }
+wakfocus-dungeons = { path = "../../../crates/dungeons" }
 tauri = { version = "1.5", features = ["custom-protocol", "macos-private-api", "dialog-open", "shell-open", "window-all", "devtools"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

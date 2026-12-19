@@ -82,6 +82,14 @@ export function setAuxVisible(visible: boolean) {
   return invoke<void>("set_aux_window_visible", { visible });
 }
 
+export function setStratfuWindowVisible(window: 'monsters' | 'dungeon', visible: boolean) {
+  return invoke<UserConfig>('set_stratfu_window_visible', { window, visible });
+}
+
+export function openDungeonPicker() {
+  return invoke<UserConfig>('open_dungeon_picker');
+}
+
 export function getKikimeterState() {
   return invoke<KikimeterStatePayload>("get_kikimeter_state");
 }

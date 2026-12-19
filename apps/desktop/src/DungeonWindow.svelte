@@ -32,7 +32,7 @@
     let unlisten: (() => void) | undefined; let disposed = false; let catalogVersion = '';
     void subscribe(value => {
       state = value;
-      const version = `${value.catalog.version}:${value.catalog.generatedAt}`;
+      const version = `${value.catalog.version}:${value.catalog.generatedAt}:${value.catalog.checkedAt}`;
       if (catalogVersion && version !== catalogVersion) void loadCatalog().then(value => catalog = value).catch(() => {});
       catalogVersion = version;
     }).then(fn => { if (disposed) fn(); else unlisten = fn; }).catch(() => error = 'État du donjon indisponible');
