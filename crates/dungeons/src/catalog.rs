@@ -127,13 +127,28 @@ impl CatalogStore {
                 meta.fetched_at = Some(now);
             }
             fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+            let catalog_path = self.dir.join("dungeon-catalog.json");
+            let previous_file = fs::read(&catalog_path).ok();
             if changed {
-                atomic(&self.dir.join("dungeon-catalog.json"), &new.raw)?;
+                atomic(&catalog_path, &new.raw)?;
             }
-            atomic(
+            if let Err(error) = atomic(
                 &self.dir.join("catalog-meta.json"),
                 &serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?,
-            )?;
+            ) {
+                if changed {
+                    let rollback = match previous_file {
+                        Some(bytes) => fs::write(&catalog_path, bytes),
+                        None => fs::remove_file(&catalog_path),
+                    };
+                    if let Err(rollback_error) = rollback {
+                        return Err(format!(
+                            "{error}; catalog rollback failed: {rollback_error}"
+                        ));
+                    }
+                }
+                return Err(error);
+            }
             self.meta = meta;
             Ok(if changed {
                 Refresh::Updated {
