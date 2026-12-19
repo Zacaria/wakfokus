@@ -8,6 +8,42 @@ const CHUNK1: &str = "https://stratfu.fr/data/monster_sheets/chunk-1.json";
 const CHUNK2: &str = "https://stratfu.fr/data/monster_sheets/chunk-2.json";
 
 #[test]
+fn indexed_monster_outside_dungeons_has_a_sheet() {
+    let hp = r#"{"donjons":{"/dungeon/":[[42,"Test",1]]}}"#;
+    let index =
+        r#"{"monsters":[{"id":42,"file":"chunk-1.json"},{"id":4079,"file":"chunk-2.json"}]}"#;
+    let sheet = |id| {
+        format!(
+            r#"{{"id":{id},"name":"Test","level":{{"min":1,"max":2}},"stats":{{"hp":{{"base":10}}}}}}"#
+        )
+    };
+    let fetch = |url: &str| {
+        Ok(format!(
+            r#"{{"monsters":[{}]}}"#,
+            sheet(if url == CHUNK1 { 42 } else { 4079 })
+        ))
+    };
+    let data: serde_json::Value =
+        serde_json::from_str(&wakfocus_dungeons::monsters::build(hp, index, &fetch).unwrap())
+            .unwrap();
+    assert!(data["monsters"]["4079"].is_object());
+    assert_eq!(data["dungeons"]["dungeon"], serde_json::json!([42]));
+}
+
+#[test]
+fn sheet_without_name_uses_index_name() {
+    let hp = r#"{"donjons":{}}"#;
+    let index = r#"{"monsters":[{"id":5324,"name":"Monstre","file":"chunk-1.json"}]}"#;
+    let chunk =
+        r#"{"monsters":[{"id":5324,"level":{"min":1,"max":2},"stats":{"hp":{"base":10}}}]}"#;
+    let data: serde_json::Value = serde_json::from_str(
+        &wakfocus_dungeons::monsters::build(hp, index, &|_| Ok(chunk.into())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data["monsters"]["5324"]["name"], "Monstre");
+}
+
+#[test]
 fn refresh_caches_sources_and_keeps_last_good_data_on_failure() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = MonsterStore::new(dir.path());

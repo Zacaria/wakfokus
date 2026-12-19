@@ -1,11 +1,15 @@
 <script lang="ts">
   import KikiHead from "./KikiHead.svelte";
+  import KikimeterStratfu from "./KikimeterStratfu.svelte";
   import { onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import {
     focusNextWindow,
     getKikimeterState,
     nudgeKikimeter,
+    loadInitialState,
+    setStratfuExpanded,
+    setKikimeterContentHeight,
   } from "$lib/api";
   import {
     applyAuthoritativeMutation,
@@ -97,6 +101,16 @@
 
   let state = demoMode ? demoState : emptyState;
   let localError = "";
+  let expanded = demoMode && new URLSearchParams(window.location.search).has("stratfu");
+  let meterElement: HTMLElement;
+  let expandedTouched = false;
+  async function toggleStratfu() {
+    expandedTouched = true;
+    const next = !expanded;
+    if (demoMode) { expanded = next; return; }
+    try { expanded = (await setStratfuExpanded(next)).stratfu.expanded; }
+    catch (error) { localError = String(error); }
+  }
   let formatter = new Intl.NumberFormat("en-US");
   let historyCursor: number | null = null;
   let reactions: Record<string, PlayingReaction> | null = null;
@@ -151,6 +165,13 @@
 
   onMount(() => {
     const replay = new URLSearchParams(window.location.search).get("replay");
+    let frame = 0;
+    const observer = !demoMode ? new ResizeObserver(entries => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { void setKikimeterContentHeight(Math.ceil(entries[0].contentRect.height + 12)).catch(error => localError = String(error)); });
+    }) : null;
+    observer?.observe(meterElement);
+    if (!demoMode) void loadInitialState().then(value => { if (!expandedTouched) expanded = value.config.stratfu.expanded; }).catch(error => localError = String(error));
     if (demoMode && replay) void playReplay(replay);
     if (demoMode) return;
     const unlisten: UnlistenFn[] = [];
@@ -192,6 +213,8 @@
       }
     })();
     return () => {
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
       clearTimeout(faceTimer);
       unlisten.forEach((stop) => stop());
     };
@@ -273,10 +296,13 @@
 
 <div
   class="kikimeter-root"
+  role="presentation"
+  on:contextmenu|preventDefault
   style={`--overlay-scale:${state.config.scale / 100};--overlay-opacity:${state.config.opacity / 100}`}
 >
   <section
     class="meter-overlay"
+    bind:this={meterElement}
     class:is-paused={state.snapshot.status === "paused"}
     class:is-history={viewingHistory}
     data-sort-metric={selectedMetric}
@@ -322,6 +348,9 @@
         {#if viewingHistory || state.error || localError || state.snapshot.partial || (state.snapshot.status !== "active" && state.snapshot.status !== "waiting")}
           <span class:warn={Boolean(selectedArchivedEncounter?.partial) || state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
         {/if}
+        <button class="next-window" type="button" aria-label="Monstres et donjon" title="Monstres et donjon" aria-expanded={expanded} on:click={toggleStratfu}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path class:rotated={expanded} class="panel-chevron" d="m9 10 3 3 3-3"/></svg>
+        </button>
         <button class="next-window" type="button" aria-label="Fenêtre Wakfu suivante" title="Fenêtre Wakfu suivante" on:click={() => void focusNextWindow().catch((error) => (localError = String(error)))}>
           <svg class="window-cycle-icon" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3.5" y="4.5" width="11" height="9" rx="1.4"/>
@@ -373,6 +402,7 @@
         </div>
       {/if}
     </section>
+    {#if expanded}<KikimeterStratfu />{/if}
   </section>
 </div>
 
@@ -400,6 +430,8 @@
   .history-marker span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .toolbar-tail { display: flex; align-items: center; gap: 1px; }
   .next-window svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .panel-chevron { transform-origin: 12px 12px; transition: transform 160ms ease; }
+  .panel-chevron.rotated { transform: rotate(180deg); }
   .ranked { padding: 0; }
   .player-list { display: grid; }
   .player-row { position: relative; min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }

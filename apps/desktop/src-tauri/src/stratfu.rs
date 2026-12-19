@@ -15,7 +15,6 @@ pub struct StratfuState {
     detected_slug: Option<String>,
     pub manual: Option<String>,
     pub fighting: bool,
-    pub picker_open: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -62,14 +61,17 @@ impl StratfuState {
             detected_slug: None,
             manual: None,
             fighting: false,
-            picker_open: false,
         }
     }
     pub fn payload(&self) -> Payload {
         Payload {
             dungeon_slug: self.manual.clone().or_else(|| self.detected_slug.clone()),
             manual: self.manual.is_some(),
-            monsters: self.detector.monsters(),
+            monsters: if self.fighting {
+                self.detector.monsters()
+            } else {
+                Vec::new()
+            },
             monster_data: MonsterPayload {
                 generated_at: self.monster_data.generated_at.clone(),
                 fetched_at: self.monster_store.meta.fetched_at.clone(),
@@ -101,12 +103,6 @@ impl StratfuState {
         self.detector.set_monsters(&self.monster_data);
         self.detected_slug = self.detector.slug();
         self.monster_store = store;
-    }
-    pub fn dungeon_available(&self) -> bool {
-        self.picker_open || self.manual.is_some() || self.detected_slug.is_some()
-    }
-    pub fn monsters_available(&self) -> bool {
-        self.fighting && !self.detector.monsters().is_empty()
     }
     pub fn recover(&mut self, lines: &[String]) {
         self.detector.reset();
@@ -178,14 +174,9 @@ mod tests {
             serde_json::to_value(state.payload()).unwrap()["dungeonSlug"],
             "nogord"
         );
-        state.manual = None;
-        state.process_line("CREATION DU COMBAT");
-        assert!(!state.monsters_available());
-        state.process_line("fightId=1 Womewo breed : 2604 [-1] isControlledByAI=true");
-        assert!(state.monsters_available());
-        state.process_line("[FIGHT] End fight");
-        assert!(!state.monsters_available());
-        state.process_line("CREATION DU COMBAT");
-        assert!(!state.monsters_available());
+        assert_eq!(
+            serde_json::to_value(state.payload()).unwrap()["manual"],
+            true
+        );
     }
 }

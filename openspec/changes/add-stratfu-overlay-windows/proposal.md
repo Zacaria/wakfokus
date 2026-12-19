@@ -4,7 +4,8 @@ Players need monster information and dungeon strategies alongside Wakfu without 
 
 ## What Changes
 
-- Add Monstres and Donjon desktop overlay windows, with automatic detection and a manual dungeon picker.
+- Integrate Monstres and Donjon as a collapsible Kikimeter panel, with automatic detection and a manual dungeon picker; remove the separate windows.
+- Include every monster in the Stratfu index, and resize the Kikimeter window to its content.
 - Reimplement Stratf'Overlay's detection and scaling logic against the committed data, and refresh the strategy catalog in the background with an offline fallback.
 - Provide fixture-driven replay and tests for detection, catalog refresh and stat scaling.
 - Document data provenance in the README and existing third-party asset notice.

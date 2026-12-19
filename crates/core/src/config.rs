@@ -61,20 +61,11 @@ impl Default for UserConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StratfuConfig {
-    pub monsters_visible: bool,
-    pub dungeon_visible: bool,
-}
-
-impl Default for StratfuConfig {
-    fn default() -> Self {
-        Self {
-            monsters_visible: true,
-            dungeon_visible: true,
-        }
-    }
+    #[serde(default)]
+    pub expanded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -426,14 +417,8 @@ impl ConfigStore {
         })
     }
 
-    pub fn set_stratfu_visible(&self, monsters: bool, visible: bool) {
-        self.update(|cfg| {
-            if monsters {
-                cfg.stratfu.monsters_visible = visible;
-            } else {
-                cfg.stratfu.dungeon_visible = visible;
-            }
-        });
+    pub fn set_stratfu_expanded(&self, expanded: bool) {
+        self.update(|cfg| cfg.stratfu.expanded = expanded);
     }
 
     pub fn set_kikimeter_visible(&self, visible: bool) -> bool {
@@ -1145,6 +1130,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn old_stratfu_config_loads_collapsed() {
+        let mut raw = serde_json::to_value(UserConfig::default()).unwrap();
+        raw["stratfu"] = json!({"monsters_visible":true,"dungeon_visible":false});
+        let decoded: UserConfig = serde_json::from_value(raw).unwrap();
+        let saved = serde_json::to_value(decoded).unwrap();
+        assert_eq!(saved["stratfu"]["expanded"], false);
+    }
 
     #[test]
     fn detection_defaults_when_missing() {

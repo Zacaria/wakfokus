@@ -66,8 +66,6 @@
     setShowNameOcr,
     setShowOcrDebug,
     getKikimeterState,
-    setStratfuWindowVisible,
-    openDungeonPicker,
     setKikimeterVisible,
     setKikimeterAlwaysOnTop,
     setKikimeterCharacterClass,
@@ -959,11 +957,6 @@
                 </div>
               </div>
 
-              <div class="flex flex-wrap gap-4" aria-label="Fenêtres Stratfu">
-                <div class="flex items-center gap-2">Fenêtre Monstres <Switch checked={$config?.stratfu.monsters_visible ?? true} ariaLabel="Fenêtre Monstres" on:change={async (event) => { try { config.set(await setStratfuWindowVisible('monsters', event.detail)); } catch (error) { toast({ title: String(error), variant: 'error' }); } }} /></div>
-                <div class="flex items-center gap-2">Fenêtre Donjon <Switch checked={$config?.stratfu.dungeon_visible ?? true} ariaLabel="Fenêtre Donjon" on:change={async (event) => { try { config.set(await setStratfuWindowVisible('dungeon', event.detail)); } catch (error) { toast({ title: String(error), variant: 'error' }); } }} /></div>
-                <button type="button" on:click={() => void openDungeonPicker().then(value => config.set(value)).catch(error => toast({ title: String(error), variant: 'error' }))}>Choisir un donjon</button>
-              </div>
               <div class="grid gap-4 md:grid-cols-2">
                 <div class="space-y-2">
                   <p class="text-sm font-medium">Trier les personnages par</p>

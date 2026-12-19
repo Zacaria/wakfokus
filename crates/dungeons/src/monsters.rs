@@ -101,18 +101,19 @@ fn plan(hp_raw: &str, index_raw: &str) -> Result<Plan, String> {
                 return Err("invalid id".into());
             }
             ids.insert(id);
-            wanted.insert(id);
         }
         dungeons.insert(page.trim_matches('/').into(), json!(ids));
     }
     let mut files = BTreeSet::new();
     for item in array(&index, "monsters")? {
         let id = field(item, "id")?.as_u64().ok_or("invalid index id")?;
-        if wanted.contains(&id) {
-            let file = field(item, "file")?.as_str().ok_or("invalid chunk file")?;
-            chunk_url(file)?;
-            files.insert(file.to_owned());
+        if id > u32::MAX as u64 {
+            return Err("invalid index id".into());
         }
+        wanted.insert(id);
+        let file = field(item, "file")?.as_str().ok_or("invalid chunk file")?;
+        chunk_url(file)?;
+        files.insert(file.to_owned());
     }
     Ok(Plan {
         hp,
@@ -122,7 +123,7 @@ fn plan(hp_raw: &str, index_raw: &str) -> Result<Plan, String> {
         files,
     })
 }
-/// Chunk files holding dungeon monsters, i.e. the only ones `build` downloads.
+/// All chunk files referenced by the monster index.
 pub fn chunk_files(hp_raw: &str, index_raw: &str) -> Result<Vec<String>, String> {
     Ok(plan(hp_raw, index_raw)?.files.into_iter().collect())
 }
@@ -138,6 +139,10 @@ pub fn build(
         dungeons,
         files,
     } = plan(hp_raw, index_raw)?;
+    let names: HashMap<u64, Value> = array(&index, "monsters")?
+        .iter()
+        .filter_map(|item| Some((item.get("id")?.as_u64()?, item.get("name")?.clone())))
+        .collect();
     let mut monsters = serde_json::Map::new();
     for file in files {
         let raw = fetch(&chunk_url(&file)?)?;
@@ -145,12 +150,20 @@ pub fn build(
         for sheet in array(&chunk, "monsters")? {
             let id = field(sheet, "id")?.as_u64().ok_or("invalid sheet id")?;
             if wanted.contains(&id) {
-                monsters.insert(id.to_string(), compact(sheet)?);
+                let mut sheet = sheet.clone();
+                if sheet.get("name").is_none() {
+                    let name = names.get(&id).cloned().unwrap_or_else(|| json!(""));
+                    sheet
+                        .as_object_mut()
+                        .ok_or("invalid sheet")?
+                        .insert("name".into(), name);
+                }
+                monsters.insert(id.to_string(), compact(&sheet)?);
             }
         }
     }
-    if monsters.is_empty() {
-        return Err("no monsters".into());
+    if monsters.len() != wanted.len() || monsters.is_empty() {
+        return Err("incomplete monster sheets".into());
     }
     let generated = hp
         .get("generatedAt")
@@ -235,7 +248,8 @@ impl MonsterStore {
         let result = (|| -> Result<Refresh, String> {
             let hp = fetch(HP_URL)?;
             let index = fetch(INDEX_URL)?;
-            let mut source = format!("{hp}\n{index}");
+            // Invalidate pre-panel caches that only retained dungeon monsters.
+            let mut source = format!("all-indexed-monsters-v2\n{hp}\n{index}");
             for file in chunk_files(&hp, &index)? {
                 source.push('\n');
                 source.push_str(&stamp(&chunk_url(&file)?)?);

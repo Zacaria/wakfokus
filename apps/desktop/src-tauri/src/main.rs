@@ -66,6 +66,9 @@ struct AppState {
     combat: Arc<RwLock<CombatRuntime>>,
     combat_watcher: Arc<Mutex<Option<KikimeterWatcher>>>,
     stratfu: Arc<Mutex<stratfu::StratfuState>>,
+    kikimeter_content_height: Mutex<f64>,
+    kikimeter_programmatic_position: Mutex<Option<PhysicalPosition<i32>>>,
+    kikimeter_unsaved_anchor: Mutex<Option<PhysicalPosition<i32>>>,
 }
 
 fn request_kikimeter_watch_refresh(refreshes: &SyncSender<()>) -> bool {
@@ -515,6 +518,9 @@ fn main() {
             combat: Arc::clone(&combat),
             combat_watcher: Arc::clone(&combat_watcher),
             stratfu: Arc::clone(&stratfu),
+            kikimeter_content_height: Mutex::new(260.0),
+            kikimeter_programmatic_position: Mutex::new(None),
+            kikimeter_unsaved_anchor: Mutex::new(None),
         })
         .on_window_event(move |event| {
             if !windows_initialized_for_events.load(Ordering::Acquire) {
@@ -530,10 +536,17 @@ fn main() {
             } else if event.window().label() == "kikimeter" {
                 match event.event() {
                     WindowEvent::Moved(position) => {
-                        config_for_window_events.set_kikimeter_position(Some(WindowPosition {
-                            x: position.x,
-                            y: position.y,
-                        }));
+                        let app = event.window().app_handle();
+                        let state = app.state::<AppState>();
+                        let mut programmatic = state.kikimeter_programmatic_position.lock();
+                        if programmatic.as_ref() == Some(position) {
+                            *programmatic = None;
+                        } else {
+                            *programmatic = None;
+                            *state.kikimeter_unsaved_anchor.lock() = None;
+                            config_for_window_events.set_kikimeter_position(Some(WindowPosition { x: position.x, y: position.y }));
+                        }
+                        drop(programmatic);
                         if config_for_window_events.snapshot().kikimeter.click_through {
                             position_kikimeter_handle(&event.window().app_handle());
                         }
@@ -556,7 +569,7 @@ fn main() {
             start_runtime_tasks(handle.clone());
             let state = handle.state::<AppState>();
             let snapshot = state.config.snapshot();
-            for label in ["kikimeter", "kikimeter-handle", "monsters", "dungeon"] {
+            for label in ["kikimeter", "kikimeter-handle"] {
                 if let Some(window) = handle.get_window(label) {
                     if let Err(error) = configure_overlay_space_behavior(&window) {
                         tracing::warn!(%error, %label, "failed to configure overlay workspace behavior");
@@ -567,7 +580,6 @@ fn main() {
             sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
             sync_kikimeter_window(&handle, &snapshot.kikimeter);
             configure_kikimeter_watcher(&handle);
-            sync_stratfu_windows(&handle);
             let refresh_handle = handle.clone();
             thread::spawn(move || { refresh_stratfu(&refresh_handle); });
             windows_initialized_for_setup.store(true, Ordering::Release);
@@ -650,8 +662,8 @@ fn main() {
             get_monster_sheets,
             refresh_dungeon_catalog,
             select_dungeon,
-            set_stratfu_window_visible,
-            open_dungeon_picker,
+            set_stratfu_expanded,
+            set_kikimeter_content_height,
             set_kikimeter_visible,
             set_kikimeter_log_path,
             set_kikimeter_opacity,
@@ -752,7 +764,6 @@ fn start_runtime_tasks(handle: AppHandle) {
             let state = foreground_handle.state::<AppState>();
             let config = state.config.snapshot().kikimeter;
             sync_kikimeter_window(&foreground_handle, &config);
-            sync_stratfu_windows(&foreground_handle);
         }
     });
 }
@@ -1378,11 +1389,7 @@ fn handle_kikimeter_log_event(
     let before_stratfu = {
         let state = app.state::<AppState>();
         let stratfu = state.stratfu.lock();
-        (
-            serde_json::to_value(stratfu.payload()).ok(),
-            stratfu.monsters_available(),
-            stratfu.dungeon_available(),
-        )
+        serde_json::to_value(stratfu.payload()).ok()
     };
     let mut stratfu_changed = false;
     let (live_payload, main_payload) = match event {
@@ -1492,11 +1499,7 @@ fn handle_kikimeter_log_event(
         let after = {
             let state = app.state::<AppState>();
             let stratfu = state.stratfu.lock();
-            (
-                serde_json::to_value(stratfu.payload()).ok(),
-                stratfu.monsters_available(),
-                stratfu.dungeon_available(),
-            )
+            serde_json::to_value(stratfu.payload()).ok()
         };
         if before_stratfu != after {
             broadcast_stratfu(app);
@@ -1850,34 +1853,9 @@ fn configure_overlay_space_behavior(_window: &tauri::Window) -> Result<(), Strin
     Ok(())
 }
 
-fn sync_stratfu_windows(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let config = state.config.snapshot().stratfu;
-    let foreground = state.runtime.is_wakfu_foreground();
-    let (monsters, dungeon) = {
-        let stratfu = state.stratfu.lock();
-        (stratfu.monsters_available(), stratfu.dungeon_available())
-    };
-    for (label, visible) in [
-        ("monsters", config.monsters_visible && monsters),
-        ("dungeon", config.dungeon_visible && dungeon),
-    ] {
-        if let Some(window) = app.get_window(label) {
-            if visible && foreground {
-                let _ = window.show();
-            } else {
-                let _ = window.hide();
-            }
-        }
-    }
-}
-
 fn broadcast_stratfu(app: &AppHandle) -> stratfu::Payload {
     let payload = app.state::<AppState>().stratfu.lock().payload();
-    for label in ["monsters", "dungeon"] {
-        let _ = app.emit_to(label, "stratfu-state", &payload);
-    }
-    sync_stratfu_windows(app);
+    let _ = app.emit_to("kikimeter", "stratfu-state", &payload);
     payload
 }
 
@@ -1939,34 +1917,29 @@ fn select_dungeon(
             }
         }
         stratfu.manual = slug;
-        stratfu.picker_open = false;
     }
     Ok(broadcast_stratfu(&app_handle))
 }
 
 #[tauri::command]
-fn set_stratfu_window_visible(
-    window: String,
-    visible: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    let monsters = match window.as_str() {
-        "monsters" => true,
-        "dungeon" => false,
-        _ => return Err("Fenêtre inconnue".into()),
-    };
-    state.config.set_stratfu_visible(monsters, visible);
-    sync_stratfu_windows(&app_handle);
-    Ok(state.config.snapshot())
+fn set_stratfu_expanded(expanded: bool, state: State<'_, AppState>) -> UserConfig {
+    state.config.set_stratfu_expanded(expanded);
+    state.config.snapshot()
 }
 
 #[tauri::command]
-fn open_dungeon_picker(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
-    state.config.set_stratfu_visible(false, true);
-    state.stratfu.lock().picker_open = true;
-    sync_stratfu_windows(&app_handle);
-    state.config.snapshot()
+fn set_kikimeter_content_height(
+    height: f64,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    if !height.is_finite() {
+        return Err("Hauteur invalide".into());
+    }
+    *state.kikimeter_content_height.lock() = height.clamp(260.0, 900.0);
+    sync_kikimeter_window(&app_handle, &state.config.snapshot().kikimeter);
+    position_kikimeter_handle(&app_handle);
+    Ok(())
 }
 
 fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
@@ -1974,20 +1947,31 @@ fn sync_kikimeter_window(app: &AppHandle, config: &KikimeterConfig) {
     let state = app.state::<AppState>();
     let visible = kikimeter_should_be_visible(config.visible, state.runtime.is_wakfu_foreground());
     if let Some(window) = app.get_window("kikimeter") {
-        let _ = window.set_size(LogicalSize::new(420.0 * scale, 260.0 * scale));
-        if let Some(position) = config.position {
-            let desired = PhysicalPosition::new(position.x, position.y);
-            let recovered = recover_kikimeter_position(
-                desired,
-                window.outer_size().unwrap_or_default(),
-                &monitor_bounds(&window),
+        let height = (*state.kikimeter_content_height.lock()).clamp(260.0, 900.0);
+        let current = window.outer_position().ok();
+        let desired = config
+            .position
+            .map(|p| PhysicalPosition::new(p.x, p.y))
+            .or_else(|| {
+                let mut anchor = state.kikimeter_unsaved_anchor.lock();
+                if anchor.is_none() {
+                    *anchor = current;
+                }
+                *anchor
+            });
+        let _ = window.set_size(LogicalSize::new(420.0 * scale, height * scale));
+        if let Some(desired) = desired {
+            let dpi = window.scale_factor().unwrap_or(1.0);
+            let size = PhysicalSize::new(
+                (420.0 * scale * dpi).round() as u32,
+                (height * scale * dpi).round() as u32,
             );
-            let _ = window.set_position(recovered);
-            if recovered != desired {
-                state.config.set_kikimeter_position(Some(WindowPosition {
-                    x: recovered.x,
-                    y: recovered.y,
-                }));
+            let recovered = recover_kikimeter_position(desired, size, &monitor_bounds(&window));
+            if current != Some(recovered) {
+                *state.kikimeter_programmatic_position.lock() = Some(recovered);
+                if window.set_position(recovered).is_err() {
+                    *state.kikimeter_programmatic_position.lock() = None;
+                }
             }
         }
         let _ = window.set_always_on_top(config.always_on_top);

@@ -2,7 +2,20 @@
 
 ### Requirement: Dungeon and monster overlays
 
-The desktop application SHALL provide Monstres and Donjon overlays that follow the existing Wakfu foreground visibility behavior without changing Kikimeter behavior.
+The desktop application SHALL provide a collapsible panel in the Kikimeter, following its visual style and foreground visibility without changing existing combat metrics or controls.
+
+#### Scenario: Expand and collapse
+- **WHEN** the player activates the Kikimeter header panel button
+- **THEN** the panel expands or collapses below the player statistics
+- **AND** the window height follows its content
+
+#### Scenario: Panel tabs
+- **WHEN** the panel is expanded
+- **THEN** Monstres and Donjon tabs are available
+
+#### Scenario: Indexed monster
+- **WHEN** a monster appears in Stratfu's index
+- **THEN** its sheet is available regardless of dungeon membership.
 
 #### Scenario: Fight detected
 - **WHEN** the existing combat log watcher receives AI fighter and phase messages
@@ -10,7 +23,7 @@ The desktop application SHALL provide Monstres and Donjon overlays that follow t
 
 #### Scenario: Manual selection
 - **WHEN** a player selects a dungeon or returns to automatic detection
-- **THEN** the Donjon overlay displays the selected or detected strategies respectively
+- **THEN** the Donjon tab displays the selected or detected strategies respectively
 
 ### Requirement: Offline strategy catalog
 
@@ -26,8 +39,8 @@ The application SHALL use an embedded catalog when no valid local catalog exists
 
 ### Requirement: Reproducible replay
 
-The overlays SHALL provide demo and replay modes backed by a fixture generated using the real combat parser and detector.
+The panel SHALL provide demo and replay modes backed by a fixture generated using the real combat parser and detector.
 
 #### Scenario: Womewo fixture
 - **WHEN** the Womewo fixture is replayed
-- **THEN** the detector selects Womewo despite unrelated fighters and the replay can be loaded in both overlays
+- **THEN** the detector selects Womewo despite unrelated fighters and the replay can be loaded in the Kikimeter panel

@@ -6,3 +6,10 @@
 - [x] 1.4 Add the French Svelte overlays, tested stat scaling, manual selection, and replay mode.
 - [x] 1.5 Generate the Womewo replay from the real parser and detector.
 - [x] 1.6 Run the requested Rust and frontend checks; report any platform dependency blocker.
+
+## 2. Kikimeter panel
+- [ ] 2.1 Update documentation for the panel.
+- [ ] 2.2 Include all indexed monster sheets and refresh the bundled seed.
+- [ ] 2.3 Preserve old configuration compatibility and implement panel state and sizing.
+- [ ] 2.4 Replace the separate windows with the Kikimeter panel.
+- [ ] 2.5 Run requested checks and report platform limitations.
