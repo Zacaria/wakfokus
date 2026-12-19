@@ -44,6 +44,30 @@ fn sheet_without_name_uses_index_name() {
 }
 
 #[test]
+fn sheet_carries_its_illustration_id() {
+    let hp = r#"{"donjons":{}}"#;
+    let index = r#"{"monsters":[{"id":1,"illustration":100200001,"file":"chunk-1.json"},{"id":2,"illustration":555,"file":"chunk-1.json"},{"id":3,"file":"chunk-1.json"}]}"#;
+    let sheet = |id, portrait: &str| {
+        format!(
+            r#"{{"id":{id},"name":"M","portrait":{portrait},"level":{{"min":1,"max":2}},"stats":{{"hp":{{"base":10}}}}}}"#
+        )
+    };
+    let chunk = format!(
+        r#"{{"monsters":[{},{},{}]}}"#,
+        sheet(1, r#""data/monsters/100200001.png""#),
+        sheet(2, "null"),
+        sheet(3, r#""../evil.png""#)
+    );
+    let data: serde_json::Value = serde_json::from_str(
+        &wakfocus_dungeons::monsters::build(hp, index, &|_| Ok(chunk.clone())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data["monsters"]["1"]["image"], 100200001);
+    assert_eq!(data["monsters"]["2"]["image"], 555);
+    assert!(data["monsters"]["3"]["image"].is_null());
+}
+
+#[test]
 fn refresh_caches_sources_and_keeps_last_good_data_on_failure() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = MonsterStore::new(dir.path());

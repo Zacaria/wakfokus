@@ -34,7 +34,20 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
 fn default(v: Option<&Value>, fallback: Value) -> Value {
     v.cloned().unwrap_or(fallback)
 }
-fn compact(sheet: &Value) -> Result<Value, String> {
+/// Ankama illustration id of a sheet: the `data/monsters/<id>.png` portrait
+/// file name, else the index entry's `illustration`.
+fn illustration(sheet: &Value, fallback: Option<u64>) -> Option<u64> {
+    sheet
+        .get("portrait")
+        .and_then(Value::as_str)
+        .and_then(|p| p.rsplit('/').next())
+        .and_then(|f| f.strip_suffix(".png"))
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse().ok())
+        .or(fallback)
+        .filter(|&id| id > 0)
+}
+fn compact(sheet: &Value, image: Option<u64>) -> Result<Value, String> {
     let stats = field(sheet, "stats")?;
     let hp = field(stats, "hp")?;
     let level = field(sheet, "level")?;
@@ -71,7 +84,7 @@ fn compact(sheet: &Value) -> Result<Value, String> {
         }
     }
     Ok(
-        json!({"name":field(sheet,"name")?,"level":[field(level,"min")?,field(level,"max")?],"hp":[field(hp,"base")?,default(hp.get("perLevel"),json!(0))],"armor":default(stats.get("armor"),json!(0)),"pa":default(stats.get("pa"),json!(0)),"pm":default(stats.get("pm"),json!(0)),"mastery":default(stats.get("mastery"),json!({})),"resistances":res,"spells":spells}),
+        json!({"name":field(sheet,"name")?,"level":[field(level,"min")?,field(level,"max")?],"hp":[field(hp,"base")?,default(hp.get("perLevel"),json!(0))],"armor":default(stats.get("armor"),json!(0)),"pa":default(stats.get("pa"),json!(0)),"pm":default(stats.get("pm"),json!(0)),"mastery":default(stats.get("mastery"),json!({})),"resistances":res,"spells":spells,"image":image}),
     )
 }
 struct Plan {
@@ -143,6 +156,15 @@ pub fn build(
         .iter()
         .filter_map(|item| Some((item.get("id")?.as_u64()?, item.get("name")?.clone())))
         .collect();
+    let illustrations: HashMap<u64, u64> = array(&index, "monsters")?
+        .iter()
+        .filter_map(|item| {
+            Some((
+                item.get("id")?.as_u64()?,
+                item.get("illustration")?.as_u64()?,
+            ))
+        })
+        .collect();
     let mut monsters = serde_json::Map::new();
     for file in files {
         let raw = fetch(&chunk_url(&file)?)?;
@@ -158,7 +180,13 @@ pub fn build(
                         .ok_or("invalid sheet")?
                         .insert("name".into(), name);
                 }
-                monsters.insert(id.to_string(), compact(&sheet)?);
+                monsters.insert(
+                    id.to_string(),
+                    compact(
+                        &sheet,
+                        illustration(&sheet, illustrations.get(&id).copied()),
+                    )?,
+                );
             }
         }
     }
@@ -249,7 +277,7 @@ impl MonsterStore {
             let hp = fetch(HP_URL)?;
             let index = fetch(INDEX_URL)?;
             // Invalidate pre-panel caches that only retained dungeon monsters.
-            let mut source = format!("all-indexed-monsters-v2\n{hp}\n{index}");
+            let mut source = format!("all-indexed-monsters-v3\n{hp}\n{index}");
             for file in chunk_files(&hp, &index)? {
                 source.push('\n');
                 source.push_str(&stamp(&chunk_url(&file)?)?);

@@ -18,6 +18,13 @@ export function stripMarkup(value: string | null | undefined): string {
   return (value || '').replace(/\[\[[^\]|]*\|([^\]]+)\]\]/g, '$1').replace(/\[#[^\s\]]+\s+([^\]]+)\]/g, '$1').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 export function findDungeon<T extends {slug: string}>(dungeons: T[], slug: string | null): T | undefined { return dungeons.find(d => d.slug === slug); }
+/** Image sources for a monster, best first: Ankama's encyclopedia, Stratfu, then the bundled strategy portrait. */
+export function monsterImages(image: number | null | undefined, bundled: string | null | undefined): string[] {
+  const urls = typeof image === 'number' && Number.isSafeInteger(image) && image > 0
+    ? [`https://static.ankama.com/wakfu/portal/game/monster/200/${image}.png`, `https://stratfu.fr/data/monsters/${image}.png`]
+    : [];
+  return bundled ? [...urls, bundled] : urls;
+}
 export function imagePath(path: string | null | undefined): string {
   if (!path || !/^\/(?!\/)[a-zA-Z0-9_./-]+\.(?:png|webp|jpg|jpeg)$/i.test(path) || path.includes('..')) return '';
   return '/data/stratfu/img' + path.replace(/\.[^.]+$/, '.webp');
@@ -27,7 +34,7 @@ export type StrategyMonster = Detail & {id: number; name: string; portrait: stri
 export type Dungeon = {slug: string; name: string; icon: string; bossName: string; mechanic?: Detail & {items?: Detail[]}; monsters: StrategyMonster[]};
 export type Catalog = {generatedAt: string; dungeons: Dungeon[]};
 export type StratfuState = {dungeonSlug: string | null; manual: boolean; monsters: {breed: number; name: string; level: number | null}[]; monsterData: {generatedAt: string; fetchedAt: string | null; checkedAt: string | null; status: 'updated'|'unchanged'|'kept'|'seed'; message: string}; catalog: {version: string; generatedAt: string; fetchedAt: string | null; checkedAt: string | null; status: 'updated'|'unchanged'|'kept'|'seed'; message: string}};
-export type Monster = {name: string; level: number[]; hp: number[]; armor: number; pa: number; pm: number; mastery: Record<string, number>; resistances: Record<string, number[]>; spells: {name: string; pa: number; range: number[]; damage: {element: string; base: number; slope: number}[]; effects: string[]}[]};
+export type Monster = {name: string; level: number[]; hp: number[]; armor: number; pa: number; pm: number; mastery: Record<string, number>; resistances: Record<string, number[]>; spells: {name: string; pa: number; range: number[]; damage: {element: string; base: number; slope: number}[]; effects: string[]}[]; image?: number | null};
 export const emptyState: StratfuState = {dungeonSlug: null, manual: false, monsters: [], monsterData: {generatedAt:'', fetchedAt:null, checkedAt:null, status:'seed', message:''}, catalog: {version:'', generatedAt:'', fetchedAt:'', checkedAt:'', status:'seed', message:''}};
 export const elements: Record<number, string> = {1:'Feu',2:'Eau',3:'Terre',4:'Air'};
 export const elementKeys: Record<string, string> = {Feu:'fire', Eau:'water', Terre:'earth', Air:'air'};

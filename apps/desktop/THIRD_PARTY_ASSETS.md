@@ -38,6 +38,10 @@ SOFTWARE.
 
 The 12 icons in `public/assets/kikimeter/panel/` are © Ankama, from [wakassets](https://github.com/Vertylo/wakassets) commit `9159bb11d31c08c987059328f4a50cef7c1f1af7` (`elements/` and `characteristics/`); that repository permits non-commercial community projects. Ankama retains rights to its artwork.
 
+## Monster pictures
+
+Monster pictures are not bundled. The panel loads them at run time from Ankama's Wakfu encyclopedia CDN (`https://static.ankama.com/wakfu/portal/game/monster/200/<illustration>.png`), then from stratfu.fr (`https://stratfu.fr/data/monsters/<illustration>.png`), under the Stratfu author's agreement recorded above. The illustration id comes from the Stratfu monster sheet (`portrait`) or index (`illustration`). The art is Ankama's.
+
 ## Kikimeter
 
 The class portraits and four metric icons under `public/assets/kikimeter/` were retrieved from [Stratfu](https://stratfu.fr/) for the approved local runtime integration.

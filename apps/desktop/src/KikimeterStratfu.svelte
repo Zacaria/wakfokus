@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { demo, subscribe, loadCatalog, loadMonsters, selectDungeon, refreshCatalog } from './lib/stratfu-client';
-  import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, damageAtLevel, stripMarkup, elementKeys, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
+  import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, damageAtLevel, stripMarkup, elementKeys, monsterImages, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
 
   export let scale = 100;
   let panel: HTMLElement;
@@ -58,6 +58,8 @@
   $: generated = state.catalog.generatedAt || catalog.generatedAt;
   $: status = state.catalog.status === 'updated' ? 'Nouvelles stratégies reçues' : state.catalog.status === 'unchanged' ? 'À jour' : state.catalog.status === 'kept' ? `Stratfu injoignable : stratégies du ${dateFr(generated)} gardées` : `Copie intégrée du ${dateFr(generated)}`;
   function portrait(name: string) { return imagePath(dungeon?.monsters.find(m => m.name.toLocaleLowerCase('fr') === name.toLocaleLowerCase('fr'))?.portrait); }
+  let imageStep: Record<string, number> = {};
+  function nextImage(key: string) { imageStep = {...imageStep, [key]: (imageStep[key] || 0) + 1}; }
   function hideImage(event: Event) { (event.currentTarget as HTMLImageElement).style.display = 'none'; }
   async function pick(slug: string | null) {
     try {
@@ -108,8 +110,9 @@
     {#each grouped as mob (mob.breed)}
       {@const info = monsters[mob.breed]}
       {@const level = mob.level ?? info?.level[0] ?? 0}
+      {@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}
       <article class="entry">
-        <div class="row">{#if portrait(info?.name || mob.name)}<img class="portrait" src={portrait(info?.name || mob.name)} alt="" on:error={hideImage} />{/if}<div><strong class="name">{info?.name || mob.name} {#if mob.count > 1}×{mob.count}{/if}</strong><div class="muted">Niv. {mob.level ?? (info ? `${info.level[0]}–${info.level[1]}` : 'inconnu')}</div></div><div class="spacer"></div>{#if info}<strong class="hp">{format(hpAtLevel(info.hp, level, info.level[0], Number(stasis), curve))} PV</strong>{/if}</div>
+        <div class="row">{#if source}{#key source}<img class="mob-image" src={source} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{:else}<span class="mob-fallback" aria-hidden="true">{(info?.name || mob.name).trim().charAt(0).toLocaleUpperCase('fr')}</span>{/if}<div><strong class="name">{info?.name || mob.name} {#if mob.count > 1}×{mob.count}{/if}</strong><div class="muted">Niv. {mob.level ?? (info ? `${info.level[0]}–${info.level[1]}` : 'inconnu')}</div></div><div class="spacer"></div>{#if info}<strong class="hp">{format(hpAtLevel(info.hp, level, info.level[0], Number(stasis), curve))} PV</strong>{/if}</div>
         {#if info}
           <div class="resistances">{#each labels as [key, label]}{@const score = scaleLevel(info.resistances[key] || [0,0], level, info.level[0])}{@const pct = resistancePercent(score)}<span class="res-chip"><img src={`/assets/kikimeter/panel/res-${key}.png`} width="16" height="16" alt={`Résistance ${label}`} /><strong>{pct} %</strong> <small>({format(score)})</small></span>{/each}</div>
           <p class="muted stats"><img src="/assets/kikimeter/panel/pa.png" width="16" height="16" alt="PA" title="PA" /> {info.pa + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)} <img src="/assets/kikimeter/panel/pm.png" width="16" height="16" alt="PM" title="PM" /> {info.pm + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)}{#if info.armor > 0} · {format(info.armor)} armure{/if}</p>
@@ -140,7 +143,7 @@
   button,select,input { font:inherit; color:inherit; } button { cursor:pointer; }
   .tabs button { background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.62); font-size:9px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
   .tabs button.active { color:white; border-bottom-color:#52c9ef; } .tabs label { font-size:10px; white-space:nowrap; } select,input { background:rgba(255,255,255,.075); border:0; border-radius:4px; padding:4px; font-size:10px; } select option { background:#25262a; } input { width:100%; margin-top:5px; }
-  .spacer { flex:1; } .entry { padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); } .portrait { width:30px; height:30px; border-radius:50%; object-fit:cover; } .name { color:white; font-size:12px; } .hp { color:white; font-size:12px; font-variant-numeric:tabular-nums; } .muted,footer { color:rgba(245,247,249,.62); font-size:10px; }
+  .spacer { flex:1; } .entry { padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); } .portrait { width:30px; height:30px; border-radius:50%; object-fit:cover; } .mob-image, .mob-fallback { width:40px; height:40px; flex:none; border-radius:8px; background:rgba(255,255,255,.06); } .mob-image { object-fit:contain; } .mob-fallback { display:grid; place-items:center; color:rgba(245,247,249,.7); font-weight:700; font-size:16px; } .name { color:white; font-size:12px; } .hp { color:white; font-size:12px; font-variant-numeric:tabular-nums; } .muted,footer { color:rgba(245,247,249,.62); font-size:10px; }
   p { margin:4px 0; } .resistances { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; } .res-chip { display:inline-flex; align-items:center; gap:2px; padding:2px 3px; border-radius:4px; background:rgba(255,255,255,.07); white-space:nowrap; font-variant-numeric:tabular-nums; } .res-chip small { color:rgba(245,247,249,.6); font-size:9px; } .res-chip img, .pill img, .picto, .stats img { display:inline-block; vertical-align:middle; image-rendering:auto; } .stats img:not(:first-child) { margin-left:6px; }
   .spell { margin-top:3px; } .pill { font-size:10px; border-radius:4px; padding:1px 3px; background:rgba(255,255,255,.1); } .pill.fire { background:#f0754f44; } .pill.water { background:#4fb3f044; } .pill.earth { background:#c59a5b44; } .pill.air { background:#5fd39a44; }
   .text-button { border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.72); font-size:10px; padding:4px 6px; } .text-button:hover { background:rgba(255,255,255,.09); } .choices { max-height:150px; overflow:auto; display:flex; flex-direction:column; align-items:stretch; } .choices button { text-align:left; } .warning { border-left:2px solid #d6a441; padding-left:6px; } summary { color:#8ee3fa; cursor:pointer; } footer { padding:8px 2px; font-size:9px; }

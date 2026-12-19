@@ -18,6 +18,11 @@ The desktop application SHALL provide a collapsible panel in the Kikimeter, foll
 - **THEN** it fits its content up to the available screen height and scrolls only beyond that limit
 - **AND** its bottom grip supports a remembered pointer or keyboard height and double-click restores automatic sizing
 
+#### Scenario: Monster picture
+- **WHEN** a monster sheet is shown
+- **THEN** its picture appears beside its name, loaded from Ankama's encyclopedia, else stratfu.fr, else the bundled strategy portrait
+- **AND** a monster with no loadable picture shows its initial instead
+
 #### Scenario: Panel tabs
 - **WHEN** the panel is expanded
 - **THEN** Monstres and Donjon tabs are available
