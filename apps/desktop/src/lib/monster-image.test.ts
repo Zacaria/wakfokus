@@ -19,5 +19,5 @@ test('remote monster images are allowed by the CSP and shown beside the sheet', 
   assert.match(conf.tauri.security.csp, /img-src 'self' data: https:\/\/static\.ankama\.com https:\/\/stratfu\.fr;/);
   const panel = readFileSync(new URL('../KikimeterStratfu.svelte', import.meta.url), 'utf8');
   assert.match(panel, /monsterImages\(/);
-  assert.match(panel, /class="mob-fallback"/);
+  assert.match(panel, /class="[^"]*mob-fallback"/);
 });

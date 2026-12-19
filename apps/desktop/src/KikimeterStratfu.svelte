@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { demo, subscribe, loadCatalog, loadMonsters, selectDungeon, refreshCatalog } from './lib/stratfu-client';
-  import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, damageAtLevel, stripMarkup, elementKeys, monsterImages, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
+  import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, stripMarkup, elementKeys, monsterImages, stasisBonus, isInert, spellsByDanger, rangeLabel, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
 
   export let scale = 100;
   let panel: HTMLElement;
@@ -43,6 +43,26 @@
   let initialTab = false;
   let stasis = 3;
   let curve: Curve = 'salles';
+  let settingsOpen = false;
+  let settingsTrigger: HTMLButtonElement;
+  const difficultyKey = 'wakfocus.kikimeter.difficulty';
+  const stasisLevels = Array.from({length:10}, (_, i) => i + 1);
+  const curves: {value: Curve; label: string; short: string}[] = [{value:'salles', label:'3 ou 4 salles', short:'3–4 salles'}, {value:'duo', label:'2 salles ou 3 joueurs', short:'2 salles'}, {value:'ub', label:'Boss ultime', short:'Boss ultime'}];
+  function setDifficulty(nextStasis: number, nextCurve: Curve) {
+    stasis = nextStasis; curve = nextCurve;
+    try { localStorage.setItem(difficultyKey, JSON.stringify({stasis, curve})); } catch {}
+  }
+  /** Radio group keys (W3C APG): arrows move and select, Home/End jump, Escape closes the settings. */
+  function radioKeys(event: KeyboardEvent, count: number, current: number, choose: (index: number) => void) {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    const next = step ? (current + step + count) % count : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : -1;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); settingsOpen = false; settingsTrigger?.focus(); return; }
+    if (next < 0) return;
+    event.preventDefault(); event.stopPropagation();
+    choose(next);
+    const group = (event.currentTarget as HTMLElement).closest('[role="radiogroup"]');
+    requestAnimationFrame(() => (group?.querySelectorAll<HTMLElement>('[role="radio"]')[next])?.focus());
+  }
   let picker = false, search = '', error = '', busy = false;
   const labels = [['fire','Feu'],['water','Eau'],['earth','Terre'],['air','Air']];
   const iconKeys: Record<string,string> = {...elementKeys, Stasis:'stasis', Neutre:'physical'};
@@ -53,6 +73,10 @@
     else all[mob.breed] = {...mob, count:1};
     return all;
   }, {}));
+  $: sheets = grouped.map(mob => ({mob, info: monsters[mob.breed] as Monster | undefined}));
+  $: fighters = sheets.filter(({info}) => !info || !isInert(info));
+  $: inert = sheets.filter(({info}) => info && isInert(info));
+  $: curveLabel = curves.find(c => c.value === curve)?.short || '';
   $: dungeon = findDungeon(catalog.dungeons, state.dungeonSlug);
   $: filtered = catalog.dungeons.filter(d => d.name.toLocaleLowerCase('fr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(search.toLocaleLowerCase('fr').normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
   $: generated = state.catalog.generatedAt || catalog.generatedAt;
@@ -77,6 +101,7 @@
   }
   onMount(() => {
     try { const value = Number(localStorage.getItem(heightKey)); if (Number.isFinite(value) && value >= 120) savedHeight = value; } catch {}
+    try { const saved = JSON.parse(localStorage.getItem(difficultyKey) || 'null'); if (saved && stasisLevels.includes(saved.stasis) && curves.some(c => c.value === saved.curve)) { stasis = saved.stasis; curve = saved.curve; } } catch {}
     measure();
     window.addEventListener('resize', measure);
     const observer = new ResizeObserver(measure);
@@ -102,24 +127,51 @@
   <div class="tabs">
     <button class:active={tab === 'monsters'} on:click={() => tab = 'monsters'}>Monstres</button>
     <button class:active={tab === 'dungeon'} on:click={() => tab = 'dungeon'}>Donjon</button>
-    {#if tab === 'monsters'}<div class="spacer"></div><label>Stasis <select bind:value={stasis} aria-label="Stasis">{#each Array.from({length:10}, (_, i) => i + 1) as level}<option value={level}>{level}</option>{/each}</select></label><select bind:value={curve} aria-label="Type de donjon"><option value="salles">3 ou 4 salles</option><option value="duo">2 salles ou 3 joueurs</option><option value="ub">Boss ultime</option></select>{/if}
+    {#if tab === 'monsters'}<div class="spacer"></div><button type="button" class="difficulty" data-testid="difficulty-trigger" bind:this={settingsTrigger} aria-expanded={settingsOpen} aria-controls="kiki-difficulty" title="Difficulté utilisée pour les PV et les dégâts" on:click={() => settingsOpen = !settingsOpen}><span>Stasis <b>{stasis}</b> · {curveLabel}</span><svg class:open={settingsOpen} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>{/if}
   </div>
+  {#if tab === 'monsters' && settingsOpen}
+    <div class="settings" id="kiki-difficulty">
+      <span class="settings-label" id="kiki-stasis-label">Stasis</span>
+      <div class="segmented stasis" role="radiogroup" aria-label="Stasis">{#each stasisLevels as level}<button type="button" role="radio" aria-checked={stasis === level} tabindex={stasis === level ? 0 : -1} on:click={() => setDifficulty(level, curve)} on:keydown={event => radioKeys(event, stasisLevels.length, stasisLevels.indexOf(stasis), index => setDifficulty(stasisLevels[index], curve))}>{level}</button>{/each}</div>
+      <span class="settings-label">Donjon</span>
+      <div class="segmented" role="radiogroup" aria-label="Type de donjon">{#each curves as option}<button type="button" role="radio" aria-checked={curve === option.value} tabindex={curve === option.value ? 0 : -1} title={option.label} on:click={() => setDifficulty(stasis, option.value)} on:keydown={event => radioKeys(event, curves.length, curves.findIndex(c => c.value === curve), index => setDifficulty(stasis, curves[index].value))}>{option.label}</button>{/each}</div>
+    </div>
+  {/if}
   {#if error}<p class="warning">{error}</p>{/if}
   {#if tab === 'monsters'}
-    {#if !grouped.length}<p class="muted">Aucun monstre en combat</p>{/if}
-    {#each grouped as mob (mob.breed)}
-      {@const info = monsters[mob.breed]}
+    {#if !grouped.length}<p class="muted empty">Aucun monstre en combat</p>{/if}
+    {#each fighters as {mob, info} (mob.breed)}
       {@const level = mob.level ?? info?.level[0] ?? 0}
       {@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}
-      <article class="entry">
-        <div class="row">{#if source}{#key source}<img class="mob-image" src={source} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{:else}<span class="mob-fallback" aria-hidden="true">{(info?.name || mob.name).trim().charAt(0).toLocaleUpperCase('fr')}</span>{/if}<div><strong class="name">{info?.name || mob.name} {#if mob.count > 1}×{mob.count}{/if}</strong><div class="muted">Niv. {mob.level ?? (info ? `${info.level[0]}–${info.level[1]}` : 'inconnu')}</div></div><div class="spacer"></div>{#if info}<strong class="hp">{format(hpAtLevel(info.hp, level, info.level[0], Number(stasis), curve))} PV</strong>{/if}</div>
+      {@const bonus = stasisBonus(Number(stasis))}
+      <article class="sheet">
+        {#if source}{#key source}<img class="mob-image" src={source} alt="" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{:else}<span class="mob-image mob-fallback" aria-hidden="true">{(info?.name || mob.name).trim().charAt(0).toLocaleUpperCase('fr')}</span>{/if}
+        <div class="identity"><strong class="name" title={info?.name || mob.name}>{info?.name || mob.name}</strong>{#if mob.count > 1}<span class="count">×{mob.count}</span>{/if}<span class="level">Niv. {mob.level ?? (info ? (info.level[0] === info.level[1] ? info.level[0] : `${info.level[0]}–${info.level[1]}`) : '?')}</span>{#if info}<strong class="hp">{format(hpAtLevel(info.hp, level, info.level[0], Number(stasis), curve))}<small> PV</small></strong>{/if}</div>
         {#if info}
-          <div class="resistances">{#each labels as [key, label]}{@const score = scaleLevel(info.resistances[key] || [0,0], level, info.level[0])}{@const pct = resistancePercent(score)}<span class="res-chip"><img src={`/assets/kikimeter/panel/res-${key}.png`} width="16" height="16" alt={`Résistance ${label}`} /><strong>{pct} %</strong> <small>({format(score)})</small></span>{/each}</div>
-          <p class="muted stats"><img src="/assets/kikimeter/panel/pa.png" width="16" height="16" alt="PA" title="PA" /> {info.pa + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)} <img src="/assets/kikimeter/panel/pm.png" width="16" height="16" alt="PM" title="PM" /> {info.pm + (stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0)}{#if info.armor > 0} · {format(info.armor)} armure{/if}</p>
-          {#each info.spells as spell}<div class="spell"><span>{spell.name}</span> <span class="muted">· <img class="picto" src="/assets/kikimeter/panel/pa.png" width="14" height="14" alt="PA" title="PA" /> {spell.pa} · {spell.range[0]}–{spell.range[1]} PO</span> {#each spell.damage as damage}{@const key = elementKeys[damage.element] || ''}{@const icon = iconKeys[damage.element]}{@const mastery = key ? info.mastery[key] || 0 : Math.max(0, ...Object.values(info.mastery))}<span class="pill {key}">{#if icon}<img src={`/assets/kikimeter/panel/element-${icon}.png`} width="14" height="14" alt={damage.element} />{:else}{damage.element}{/if} {format(damageAtLevel(damage, level, mastery, Number(stasis), curve))}</span>{/each}{#if spell.effects.length}<p class="muted">{stripMarkup(spell.effects.join(' · '))}</p>{/if}</div>{/each}
-        {:else}<p class="muted">Fiche absente de Stratfu</p>{/if}
+          <div class="vitals">
+            {#each labels as [key, label]}{@const score = scaleLevel(info.resistances[key] || [0,0], level, info.level[0])}{@const pct = resistancePercent(score)}<span class="res-chip" class:weak={pct <= 0} title={`Résistance ${label} : ${pct} % (${format(score)})`}><img src={`/assets/kikimeter/panel/res-${key}.png`} width="14" height="14" alt={`Résistance ${label}`} />{pct}<small>%</small></span>{/each}
+            <span class="ap"><img src="/assets/kikimeter/panel/pa.png" width="14" height="14" alt="PA" title="PA" />{info.pa + bonus}<img src="/assets/kikimeter/panel/pm.png" width="14" height="14" alt="PM" title="PM" />{info.pm + bonus}</span>
+            {#if info.armor > 0}<span class="armor" title="Armure">🛡 {format(info.armor)}</span>{/if}
+          </div>
+          {#if info.spells.length}
+            <ul class="spells" aria-label={`Sorts de ${info.name}`}>
+              {#each spellsByDanger(info, level, Number(stasis), curve) as {spell, hits, effects}}
+                <li>
+                  <span class="spell-name" title={spell.name}>{spell.name}</span>
+                  <span class="spell-cost" title={`${spell.pa} PA`}><img class="picto" src="/assets/kikimeter/panel/pa.png" width="12" height="12" alt="PA" />{spell.pa}</span>
+                  <span class="spell-range" title="Portée">{rangeLabel(spell.range)}<small> PO</small></span>
+                  <span class="spell-hits">{#each hits.filter(hit => hit.value > 0) as hit}{@const icon = iconKeys[hit.element]}<span class="pill {hit.key}" title={`${hit.element} : ${format(hit.value)}`}>{#if icon}<img src={`/assets/kikimeter/panel/element-${icon}.png`} width="12" height="12" alt={hit.element} />{:else}{hit.element} {/if}{format(hit.value)}</span>{/each}</span>
+                  {#if effects.length}<span class="spell-effects">{effects.join(' · ')}</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {:else}<p class="muted no-sheet">Fiche absente de Stratfu</p>{/if}
       </article>
     {/each}
+    {#if inert.length}
+      <div class="inert" aria-label="Objets et invocations sans sorts">{#each inert as {mob, info} (mob.breed)}{@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}<span class="inert-chip" title={`${info?.name || mob.name} : aucun sort`}>{#if source}{#key source}<img src={source} alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{/if}{info?.name || mob.name}{#if mob.count > 1} ×{mob.count}{/if}</span>{/each}</div>
+    {/if}
   {:else}
     <div class="row entry">{#if dungeon && imagePath(dungeon.icon)}<img class="portrait" src={imagePath(dungeon.icon)} alt="" on:error={hideImage} />{/if}<div><strong class="name">{dungeon?.name || 'Donjon'}</strong><div class="muted">{dungeon ? `Boss · ${dungeon.bossName}` : 'Choisir un donjon'}</div></div><div class="spacer"></div>{#if dungeon}<button class="text-button" on:click={() => picker = !picker}>Changer</button>{/if}{#if state.manual}<button class="text-button" on:click={() => pick(null)}>Auto</button>{/if}</div>
     {#if picker || !dungeon}<input type="search" placeholder="Rechercher un donjon" aria-label="Rechercher un donjon" bind:value={search} /><div class="choices">{#each filtered as option}<button class="text-button" on:click={() => pick(option.slug)}>{option.name}</button>{:else}<span class="muted">Aucun résultat</span>{/each}</div>
@@ -128,23 +180,63 @@
       {#each dungeon.monsters as monster (monster.id)}<article class="entry"><strong>{stripMarkup(monster.name)}</strong><p>{stripMarkup(monster.text)}</p>{#if monster.warning}<p class="warning">{stripMarkup(monster.warning)}</p>{/if}{#each monster.phases || [] as phase}<details><summary>{stripMarkup(phase.title || phase.label)}</summary><p>{stripMarkup(phase.text)}</p>{#if phase.warning}<p class="warning">{stripMarkup(phase.warning)}</p>{/if}</details>{/each}{#each monster.customSections || [] as section}{#each section.choices || [] as choice}<details><summary>{stripMarkup(choice.label || choice.title)}</summary><p>{stripMarkup(choice.text)}</p>{#if choice.warning}<p class="warning">{stripMarkup(choice.warning)}</p>{/if}</details>{/each}{/each}{#each monster.items || [] as item}<p><strong>{stripMarkup(item.title)}</strong> {stripMarkup(item.text)}</p>{/each}</article>{/each}
     {/if}
   {/if}
-  <footer><div class="row"><span>Stratégies Stratfu du {dateFr(generated)} · vérifiées à {timeFr(state.catalog.checkedAt)}</span><div class="spacer"></div><button class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></div><div>{status}</div><div>Données Stratf'Overlay (stratfu.fr) · {dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}</div></footer>
+  <footer><span title={`Stratégies Stratfu du ${dateFr(generated)} · vérifiées à ${timeFr(state.catalog.checkedAt)} · données Stratf'Overlay du ${dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}`}>{status}{state.catalog.checkedAt ? ` · vérifiées à ${timeFr(state.catalog.checkedAt)}` : ''} · source stratfu.fr</span><button class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></footer>
 </section>
 <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
 <div class="resize-grip" role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
 </div>
 
 <style>
-  .panel { border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.4; }
+  .panel { border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
   .resize-grip { height:8px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; }
   .resize-grip span { width:24px; height:3px; border-radius:3px; background:rgba(255,255,255,.4); }
   .resize-grip:focus-visible { outline:2px solid #52c9ef; }
   .tabs,.row { display:flex; align-items:center; gap:5px; }
-  button,select,input { font:inherit; color:inherit; } button { cursor:pointer; }
+  button,input { font:inherit; color:inherit; } button { cursor:pointer; }
+  button:focus-visible { outline:2px solid #52c9ef; outline-offset:1px; }
   .tabs button { background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.62); font-size:9px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
-  .tabs button.active { color:white; border-bottom-color:#52c9ef; } .tabs label { font-size:10px; white-space:nowrap; } select,input { background:rgba(255,255,255,.075); border:0; border-radius:4px; padding:4px; font-size:10px; } select option { background:#25262a; } input { width:100%; margin-top:5px; }
-  .spacer { flex:1; } .entry { padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); } .portrait { width:30px; height:30px; border-radius:50%; object-fit:cover; } .mob-image, .mob-fallback { width:40px; height:40px; flex:none; border-radius:8px; background:rgba(255,255,255,.06); } .mob-image { object-fit:contain; } .mob-fallback { display:grid; place-items:center; color:rgba(245,247,249,.7); font-weight:700; font-size:16px; } .name { color:white; font-size:12px; } .hp { color:white; font-size:12px; font-variant-numeric:tabular-nums; } .muted,footer { color:rgba(245,247,249,.62); font-size:10px; }
-  p { margin:4px 0; } .resistances { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; } .res-chip { display:inline-flex; align-items:center; gap:2px; padding:2px 3px; border-radius:4px; background:rgba(255,255,255,.07); white-space:nowrap; font-variant-numeric:tabular-nums; } .res-chip small { color:rgba(245,247,249,.6); font-size:9px; } .res-chip img, .pill img, .picto, .stats img { display:inline-block; vertical-align:middle; image-rendering:auto; } .stats img:not(:first-child) { margin-left:6px; }
-  .spell { margin-top:3px; } .pill { font-size:10px; border-radius:4px; padding:1px 3px; background:rgba(255,255,255,.1); } .pill.fire { background:#f0754f44; } .pill.water { background:#4fb3f044; } .pill.earth { background:#c59a5b44; } .pill.air { background:#5fd39a44; }
-  .text-button { border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.72); font-size:10px; padding:4px 6px; } .text-button:hover { background:rgba(255,255,255,.09); } .choices { max-height:150px; overflow:auto; display:flex; flex-direction:column; align-items:stretch; } .choices button { text-align:left; } .warning { border-left:2px solid #d6a441; padding-left:6px; } summary { color:#8ee3fa; cursor:pointer; } footer { padding:8px 2px; font-size:9px; }
+  .tabs button.active { color:white; border-bottom-color:#52c9ef; }
+  .tabs .difficulty { display:inline-flex; align-items:center; gap:6px; min-height:26px; padding:0 8px 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:13px; background:rgba(255,255,255,.06); color:rgba(245,247,249,.85); font-size:10px; letter-spacing:0; text-transform:none; }
+  .tabs .difficulty:hover, .tabs .difficulty[aria-expanded="true"] { background:rgba(82,201,239,.16); border-color:rgba(82,201,239,.45); }
+  .difficulty b { color:white; } .difficulty svg { transition:transform .15s ease; } .difficulty svg.open { transform:rotate(180deg); }
+  .settings { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:6px 8px; padding:8px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
+  .settings-label { color:rgba(245,247,249,.62); font-size:9px; letter-spacing:.08em; text-transform:uppercase; }
+  .segmented { display:flex; padding:2px; gap:2px; border-radius:8px; background:rgba(0,0,0,.25); }
+  .segmented button { flex:1 1 0; min-width:0; min-height:32px; padding:0 4px; border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.7); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .segmented.stasis button { font-size:11px; }
+  .segmented button:hover { background:rgba(255,255,255,.08); color:white; }
+  .segmented button[aria-checked="true"] { background:#52c9ef; color:#0d1b22; font-weight:700; }
+  .segmented button:focus-visible { outline-offset:-2px; outline-color:white; }
+  input { background:rgba(255,255,255,.075); border:0; border-radius:4px; padding:4px; font-size:10px; width:100%; margin-top:5px; }
+  .spacer { flex:1; } .entry { padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); } .portrait { width:30px; height:30px; border-radius:50%; object-fit:cover; }
+  .name { color:white; font-size:12px; } .muted,footer { color:rgba(245,247,249,.62); font-size:10px; } .empty { padding:8px 2px; }
+  p { margin:4px 0; }
+  .sheet { display:grid; grid-template-columns:36px minmax(0,1fr); column-gap:8px; row-gap:4px; padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
+  .mob-image { grid-row:1 / span 2; width:36px; height:36px; border-radius:8px; background:rgba(255,255,255,.06); object-fit:contain; }
+  .mob-fallback { display:grid; place-items:center; color:rgba(245,247,249,.7); font-weight:700; font-size:15px; }
+  .identity { display:flex; align-items:baseline; gap:6px; min-width:0; }
+  .identity .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .count { color:#8ee3fa; font-weight:700; font-size:11px; } .level { color:rgba(245,247,249,.55); font-size:10px; white-space:nowrap; }
+  .hp { margin-left:auto; color:white; font-size:13px; white-space:nowrap; } .hp small { font-size:9px; color:rgba(245,247,249,.62); font-weight:600; }
+  .vitals { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
+  .res-chip { display:inline-flex; align-items:center; gap:2px; min-width:44px; padding:1px 4px 1px 2px; border-radius:4px; background:rgba(255,255,255,.07); font-weight:700; color:white; white-space:nowrap; }
+  .res-chip small { font-size:9px; font-weight:600; color:rgba(245,247,249,.6); } .res-chip.weak { color:#f6b26b; }
+  .ap { display:inline-flex; align-items:center; gap:2px; margin-left:auto; font-weight:700; color:white; } .ap img:nth-of-type(2) { margin-left:5px; }
+  .armor { color:rgba(245,247,249,.7); font-size:10px; white-space:nowrap; }
+  .res-chip img, .pill img, .picto, .ap img, .inert-chip img { display:inline-block; vertical-align:middle; flex:none; }
+  .spells { grid-column:1 / -1; list-style:none; margin:2px 0 0; padding:0; display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; column-gap:8px; }
+  .spells li { display:contents; }
+  .spells li > span:not(.spell-effects) { padding:3px 0; border-top:1px solid rgba(255,255,255,.04); display:flex; align-items:center; }
+  .spells li > .spell-name { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgba(245,247,249,.92); }
+  .spell-cost { gap:2px; color:rgba(245,247,249,.75); justify-content:flex-end; }
+  .spell-range { color:rgba(245,247,249,.75); justify-content:flex-end; white-space:nowrap; } .spell-range small { font-size:9px; color:rgba(245,247,249,.5); }
+  .spell-hits { gap:3px; justify-content:flex-end; flex-wrap:wrap; }
+  .spell-effects { grid-column:1 / -1; color:rgba(245,247,249,.55); font-size:10px; padding:0 0 3px 8px; margin-top:-2px; }
+  .pill { display:inline-flex; align-items:center; gap:2px; font-size:10px; font-weight:700; border-radius:4px; padding:1px 4px 1px 2px; background:rgba(255,255,255,.1); color:white; white-space:nowrap; } .pill.fire { background:#f0754f44; } .pill.water { background:#4fb3f044; } .pill.earth { background:#c59a5b44; } .pill.air { background:#5fd39a44; }
+  .no-sheet { margin:0; align-self:center; }
+  .inert { display:flex; flex-wrap:wrap; gap:4px; padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
+  .inert-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 6px 2px 3px; border-radius:10px; background:rgba(255,255,255,.05); color:rgba(245,247,249,.62); font-size:10px; }
+  .inert-chip img { border-radius:3px; object-fit:contain; }
+  .text-button { border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.72); font-size:10px; padding:4px 6px; } .text-button:hover { background:rgba(255,255,255,.09); } .choices { max-height:150px; overflow:auto; display:flex; flex-direction:column; align-items:stretch; } .choices button { text-align:left; } .warning { border-left:2px solid #d6a441; padding-left:6px; } summary { color:#8ee3fa; cursor:pointer; }
+  footer { display:flex; align-items:center; gap:6px; padding:6px 2px; font-size:9px; } footer span { flex:1; min-width:0; }
 </style>

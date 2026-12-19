@@ -17,6 +17,38 @@ export const damageAtLevel = (damage: {base: number; slope: number}, level: numb
 export function stripMarkup(value: string | null | undefined): string {
   return (value || '').replace(/\[\[[^\]|]*\|([^\]]+)\]\]/g, '$1').replace(/\[#[^\s\]]+\s+([^\]]+)\]/g, '$1').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
+const effectElements: Record<string, string> = {'1':'Feu','2':'Eau','3':'Terre','4':'Air'};
+const effectWords: Record<string, string> = {caster:'lanceur', enemy:'ennemis', fighter:'cible', deposit:'gisement'};
+/** Spell effects as a player reads them: no internal ids, no line repeating the damage already shown. */
+export function spellEffects(effects: string[]): string[] {
+  const lines: string[] = [];
+  for (const raw of effects) {
+    if (/^(?:↳\s*)?(?:\[enemy\]\s*)?Dommage\b/.test(raw)) continue;
+    if (/^Soin\b.*\(Vol de vie\)/.test(raw)) { if (!lines.includes('Vol de vie')) lines.push('Vol de vie'); continue; }
+    const text = stripMarkup(raw
+      .replace(/\[#charac [^\]]*\]/g, '')
+      .replace(/\[st:\d+\|([^\]]+)\]/g, '$1')
+      .replace(/\[el(\d)\]/g, (_, n: string) => effectElements[n] || '')
+      .replace(/\[(\w+)\]/g, (_, word: string) => effectWords[word] || ''))
+      .replace(/\s*:\)/g, ')').replace(/\s*:$/, ' :').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
+    if (text && !/^[↳:\s]*$/.test(text) && lines[lines.length - 1] !== text) lines.push(text);
+  }
+  return lines;
+}
+export const stasisBonus = (stasis: number) => stasis >= 10 ? 3 : stasis >= 9 ? 2 : stasis >= 5 ? 1 : 0;
+export const rangeLabel = (range: number[]) => range[0] === range[1] ? String(range[0] ?? 0) : `${range[0] ?? 0}–${range[1] ?? 0}`;
+/** Decor and summoned objects (balises, cadrans): nothing to read in a fight beyond their name. */
+export const isInert = (monster: Monster) => !monster.spells.length && !monster.pa && !monster.pm && Object.values(monster.resistances).every(([base, slope]) => !base && !slope);
+export function spellsByDanger(monster: Monster, level: number, stasis: number, curve: Curve) {
+  return monster.spells.map(spell => {
+    const hits = spell.damage.map(damage => {
+      const key = elementKeys[damage.element] || '';
+      const mastery = key ? monster.mastery[key] || 0 : Math.max(0, ...Object.values(monster.mastery));
+      return {element: damage.element, key, value: damageAtLevel(damage, level, mastery, stasis, curve)};
+    });
+    return {spell, hits, danger: hits.reduce((sum, hit) => sum + hit.value, 0), effects: spellEffects(spell.effects)};
+  }).sort((a, b) => b.danger - a.danger);
+}
 export function findDungeon<T extends {slug: string}>(dungeons: T[], slug: string | null): T | undefined { return dungeons.find(d => d.slug === slug); }
 /** Image sources for a monster, best first: Ankama's encyclopedia, Stratfu, then the bundled strategy portrait. */
 export function monsterImages(image: number | null | undefined, bundled: string | null | undefined): string[] {
