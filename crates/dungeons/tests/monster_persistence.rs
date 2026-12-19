@@ -24,14 +24,17 @@ fn rejects_unsafe_chunks_and_rolls_back_on_metadata_failure() {
     fs::write(&path, &before).unwrap();
     fs::create_dir(dir.path().join("monsters-meta.json")).unwrap();
     assert!(matches!(
-        store.refresh(&|url| Ok(if url == HP_URL {
-            hp
-        } else if url == INDEX_URL {
-            index
-        } else {
-            chunk
-        }
-        .into())),
+        store.refresh(
+            &|url| Ok(if url == HP_URL {
+                hp
+            } else if url == INDEX_URL {
+                index
+            } else {
+                chunk
+            }
+            .into()),
+            &|_| Ok(String::new())
+        ),
         Refresh::Kept { .. }
     ));
     assert_eq!(fs::read_to_string(path).unwrap(), before);

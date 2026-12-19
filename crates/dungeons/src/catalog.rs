@@ -173,21 +173,30 @@ impl CatalogStore {
         result
     }
 }
-pub fn fetch(url: &str) -> Result<String, String> {
+// stratfu.fr answers 403 to browser-like or anonymous user agents.
+const USER_AGENT: &str = concat!(
+    "WakFocus/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/Zacaria/wakfokus)"
+);
+fn request(method: &str, url: &str) -> Result<ureq::Response, String> {
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(30))
         .build()
-        .get(url)
-        .set(
-            "User-Agent",
-            concat!(
-                "WakFocus/",
-                env!("CARGO_PKG_VERSION"),
-                " (+https://github.com/Zacaria/wakfokus)"
-            ),
-        )
+        .request(method, url)
+        .set("User-Agent", USER_AGENT)
         .call()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+pub fn fetch(url: &str) -> Result<String, String> {
+    request("GET", url)?
         .into_string()
         .map_err(|e| e.to_string())
+}
+/// Change marker of a remote file from a HEAD request: ETag, Last-Modified, length.
+pub fn stamp(url: &str) -> Result<String, String> {
+    let response = request("HEAD", url)?;
+    Ok(["etag", "last-modified", "content-length"]
+        .map(|h| response.header(h).unwrap_or_default().to_owned())
+        .join("|"))
 }

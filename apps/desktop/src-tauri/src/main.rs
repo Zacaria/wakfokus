@@ -1885,7 +1885,7 @@ static REFRESH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
     let _guard = REFRESH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    use wakfocus_dungeons::catalog::{fetch, CATALOG_URL, VERSION_URL};
+    use wakfocus_dungeons::catalog::{fetch, stamp, CATALOG_URL, VERSION_URL};
     let version = fetch(VERSION_URL);
     let catalog = if version.is_ok() {
         fetch(CATALOG_URL)
@@ -1898,7 +1898,7 @@ fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
         .refresh(version, catalog);
     let dir = app.state::<AppState>().stratfu.lock().store.dir.clone();
     let mut store = wakfocus_dungeons::monsters::MonsterStore::new(dir);
-    store.refresh(&fetch);
+    store.refresh(&fetch, &stamp);
     app.state::<AppState>().stratfu.lock().apply_monsters(store);
     broadcast_stratfu(app)
 }

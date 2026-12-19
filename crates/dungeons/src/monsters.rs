@@ -74,11 +74,14 @@ fn compact(sheet: &Value) -> Result<Value, String> {
         json!({"name":field(sheet,"name")?,"level":[field(level,"min")?,field(level,"max")?],"hp":[field(hp,"base")?,default(hp.get("perLevel"),json!(0))],"armor":default(stats.get("armor"),json!(0)),"pa":default(stats.get("pa"),json!(0)),"pm":default(stats.get("pm"),json!(0)),"mastery":default(stats.get("mastery"),json!({})),"resistances":res,"spells":spells}),
     )
 }
-pub fn build(
-    hp_raw: &str,
-    index_raw: &str,
-    fetch: &dyn Fn(&str) -> Result<String, String>,
-) -> Result<String, String> {
+struct Plan {
+    hp: Value,
+    index: Value,
+    wanted: HashSet<u64>,
+    dungeons: serde_json::Map<String, Value>,
+    files: BTreeSet<String>,
+}
+fn plan(hp_raw: &str, index_raw: &str) -> Result<Plan, String> {
     let hp: Value = serde_json::from_str(hp_raw).map_err(|e| e.to_string())?;
     let index: Value = serde_json::from_str(index_raw).map_err(|e| e.to_string())?;
     let mut wanted = HashSet::new();
@@ -111,6 +114,30 @@ pub fn build(
             files.insert(file.to_owned());
         }
     }
+    Ok(Plan {
+        hp,
+        index,
+        wanted,
+        dungeons,
+        files,
+    })
+}
+/// Chunk files holding dungeon monsters, i.e. the only ones `build` downloads.
+pub fn chunk_files(hp_raw: &str, index_raw: &str) -> Result<Vec<String>, String> {
+    Ok(plan(hp_raw, index_raw)?.files.into_iter().collect())
+}
+pub fn build(
+    hp_raw: &str,
+    index_raw: &str,
+    fetch: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let Plan {
+        hp,
+        index,
+        wanted,
+        dungeons,
+        files,
+    } = plan(hp_raw, index_raw)?;
     let mut monsters = serde_json::Map::new();
     for file in files {
         let raw = fetch(&chunk_url(&file)?)?;
@@ -197,11 +224,23 @@ impl MonsterStore {
             .and_then(|s| MonsterData::parse(&s).ok())
             .unwrap_or_else(|| MonsterData::parse(SEED).expect("valid bundled monsters"))
     }
-    pub fn refresh(&mut self, fetch: &dyn Fn(&str) -> Result<String, String>) -> Refresh {
+    /// `stamp` returns a cheap change marker for a chunk URL (HTTP ETag,
+    /// Last-Modified, length): sheets change on Stratfu without the index
+    /// changing, so every needed chunk is stamped, but only downloaded on change.
+    pub fn refresh(
+        &mut self,
+        fetch: &dyn Fn(&str) -> Result<String, String>,
+        stamp: &dyn Fn(&str) -> Result<String, String>,
+    ) -> Refresh {
         let result = (|| -> Result<Refresh, String> {
             let hp = fetch(HP_URL)?;
             let index = fetch(INDEX_URL)?;
-            let hash = format!("{:x}", Sha256::digest(format!("{hp}\n{index}").as_bytes()));
+            let mut source = format!("{hp}\n{index}");
+            for file in chunk_files(&hp, &index)? {
+                source.push('\n');
+                source.push_str(&stamp(&chunk_url(&file)?)?);
+            }
+            let hash = format!("{:x}", Sha256::digest(source.as_bytes()));
             let old = self.load();
             let mut meta = self.meta.clone();
             let now = chrono::Utc::now().to_rfc3339();

@@ -3,7 +3,7 @@
 //! `cargo run -p wakfocus-dungeons --example refresh -- <dir>`
 //! Pass `--offline` to simulate an unreachable Stratfu.
 
-use wakfocus_dungeons::catalog::{fetch, CatalogStore};
+use wakfocus_dungeons::catalog::{fetch, stamp, CatalogStore};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -44,13 +44,12 @@ fn main() {
         before.generated_at,
         count(&before.raw)
     );
-    let result = monsters.refresh(&|url| {
-        if offline {
-            Err(format!("{url}: hors ligne (simulé)"))
-        } else {
-            fetch(url)
-        }
-    });
+    let offline_err = |url: &str| Err(format!("{url}: hors ligne (simulé)"));
+    let result = if offline {
+        monsters.refresh(&offline_err, &offline_err)
+    } else {
+        monsters.refresh(&fetch, &stamp)
+    };
     let after = monsters.load();
     println!("monsters result: {result:?}");
     println!(
