@@ -41,7 +41,7 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 
 ## Vérifier
 
-L'audit ouvre l'app servie par `pnpm dev` dans Chromium, avec un IPC Tauri simulé et des personnages fictifs. Il vérifie chaque onglet en sombre et en clair à 1280, 1040 et 820 px, puis les fenêtres posées sur le jeu : cibles de 44 px, contraste, vocabulaire, débordement, clavier, états, animations sous les deux réglages de mouvement, aucune requête réseau.
+L'audit ouvre l'app servie par `pnpm dev` dans Chromium, avec un IPC Tauri simulé et des personnages fictifs. Il vérifie chaque onglet en sombre et en clair à 1280, 1040, 820 et 390 px (la fenêtre ne descend pas sous 820 ; 390 sert à relire sur téléphone), puis les fenêtres posées sur le jeu : cibles de 44 px, contraste, vocabulaire, débordement, clavier, états, animations sous les deux réglages de mouvement, aucune requête réseau.
 
 ```sh
 cd apps/desktop && pnpm dev                 # http://127.0.0.1:1420

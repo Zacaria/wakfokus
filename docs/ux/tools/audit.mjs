@@ -141,7 +141,7 @@ async function measurements(surface,page,includeJargon) {
 async function screenshot(surface,page,filename) { await check(surface,'screenshot',async () => { await page.screenshot({path:path.join(out,filename),fullPage:true,timeout:10000}); return { pass:true, details:filename }; }); }
 try {
   if (only !== 'overlays') {
-    for (const theme of ['dark','light']) for (const [w,h] of [[1280,800],[1040,720],[820,620]]) {
+    for (const theme of ['dark','light']) for (const [w,h] of [[1280,800],[1040,720],[820,620],[390,800]]) {
       const p = await open(`main-${theme}-${w}`,w,h,{theme});
       // Each tab is independently named and checked, even if a click fails.
       for (const [label,id] of tabs) {
