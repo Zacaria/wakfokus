@@ -70,6 +70,23 @@ The combat-meter core MUST deterministically aggregate damage dealt, damage rece
 - **WHEN** the lines are parsed
 - **THEN** the source player's healing or shields-granted total increases by the parsed amount exactly once.
 
+#### Scenario: Delayed effect ticks after other actions
+- **GIVEN** a damage, healing or armor line names a known delayed effect (poison, bleed, beacon, bomb) in its qualifiers
+- **WHEN** the line is parsed after other fighters have cast spells or the turn has changed
+- **THEN** the amount is credited to the only fighter seen casting one of that effect's source spells, or else to the only player of the effect's class
+- **AND** when several fighters could have placed it, the amount is credited to nobody rather than to the last caster.
+
+#### Scenario: Turn change
+- **GIVEN** a fighter ends its turn (« N secondes reportées pour le tour suivant »)
+- **WHEN** an effect line without a known qualifier follows before the next spell cast
+- **THEN** it is not credited to the fighter whose turn just ended; healing without a source counts for its target.
+
+#### Scenario: Damage on an ally
+- **GIVEN** a player or a player's summon damages another player or that player's summon
+- **WHEN** the line is parsed
+- **THEN** the target's damage-received total increases, the source's damage-dealt total does not, and the hit cannot earn the source an elimination
+- **AND** every player character in the fight counts as an ally, since the log does not name teams.
+
 #### Scenario: Malformed or unrecognized line
 - **GIVEN** a log line does not match a supported combat event
 - **WHEN** it is parsed
