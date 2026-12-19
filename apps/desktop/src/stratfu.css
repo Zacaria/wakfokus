@@ -1,0 +1,28 @@
+.stratfu { box-sizing:border-box; width:100%; max-height:100vh; overflow:auto; padding:12px; color:#f5f2eb; background:rgba(16,19,25,.94); border:1px solid rgba(255,255,255,.13); border-radius:12px; font:13px/1.45 Inter,system-ui,sans-serif; scrollbar-color:#565964 transparent; }
+.stratfu * { box-sizing:border-box; }
+.stratfu header { display:flex; align-items:center; gap:10px; padding:2px 2px 10px; }
+.stratfu h1 { font-size:17px; font-weight:750; line-height:1.2; margin:0; }
+.stratfu h2 { font-size:14px; font-weight:700; margin:0; }
+.stratfu h3 { font-size:12px; color:#e7ad61; font-weight:700; margin:10px 0 4px; }
+.stratfu p { margin:5px 0; white-space:pre-line; }
+.stratfu .muted { color:#aaaeb8; font-size:11px; }
+.stratfu .spacer { flex:1; }
+.stratfu button, .stratfu select, .stratfu input { color:#f5f2eb; background:#282c35; border:1px solid #474c58; border-radius:6px; padding:5px 8px; font:inherit; }
+.stratfu button { cursor:pointer; }
+.stratfu button:hover { border-color:#e2a858; }
+.stratfu .card { background:rgba(47,51,61,.64); border:1px solid rgba(255,255,255,.08); border-radius:9px; padding:10px; margin-bottom:8px; }
+.stratfu .row { display:flex; gap:9px; align-items:center; }
+.stratfu .portrait { object-fit:contain; width:48px; height:48px; flex:none; border-radius:8px; background:rgba(0,0,0,.2); }
+.stratfu .warning { color:#ffcb83; border-left:2px solid #e6a14c; padding-left:8px; }
+.stratfu .chips { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0; }
+.stratfu .chip { font-size:11px; background:#383d48; border-radius:4px; padding:2px 5px; }
+.stratfu .fire { color:#ff967f; } .stratfu .water { color:#80caff; } .stratfu .earth { color:#c6a579; } .stratfu .air { color:#9bdfbe; }
+.stratfu footer { border-top:1px solid #454853; color:#aeb1b9; font-size:11px; padding:10px 2px 0; }
+.stratfu footer button { font-size:11px; }
+.stratfu .search { width:100%; margin:4px 0 8px; }
+.stratfu .choices { max-height:50vh; overflow:auto; display:grid; gap:4px; }
+.stratfu .choices button { text-align:left; }
+.stratfu .stat-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin:8px 0; }
+.stratfu .stat-grid span { background:rgba(0,0,0,.2); text-align:center; font-size:11px; border-radius:5px; padding:4px 1px; }
+.stratfu .spell { border-top:1px solid rgba(255,255,255,.08); padding-top:5px; margin-top:5px; }
+.stratfu details summary { cursor:pointer; color:#e9bb80; }

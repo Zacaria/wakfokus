@@ -1,0 +1,11 @@
+{
+  "dungeonSlug": "womewo",
+  "manual": false,
+  "monsters": [
+    {"breed": 2604, "name": "Wabbit Tados", "level": 160},
+    {"breed": 2606, "name": "Ti Wabbit Tados", "level": 160},
+    {"breed": 2607, "name": "Gwand Pa Zwombbit Bandé", "level": 160},
+    {"breed": 2608, "name": "Wo Zwombbit", "level": 160}
+  ],
+  "catalog": {"version": "sample", "generatedAt": "2026-11-20T16:44:13.559Z", "fetchedAt": "2026-11-20T16:44:13.559Z", "checkedAt": "2026-11-20T17:15:00Z", "status": "kept", "message": ""}
+}
