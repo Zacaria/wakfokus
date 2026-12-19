@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { route, writeRoute, type TabId } from "$lib/route";
+  import { deferWithUndo, pendingRemovals } from "$lib/undo";
+  import { describeEvent, describeLogLine } from "$lib/journal";
+  import { enter, countTo } from "$lib/motion";
   import KikiHead from "./KikiHead.svelte";
   import { onMount, tick } from "svelte";
   import { open as openDialog } from "@tauri-apps/api/dialog";
@@ -7,7 +11,6 @@
   import Button from "$lib/components/ui/button/Button.svelte";
   import UiIcon from "$lib/components/UiIcon.svelte";
   import Switch from "$lib/components/ui/switch/Switch.svelte";
-  import Checkbox from "$lib/components/ui/checkbox/Checkbox.svelte";
   import Select from "$lib/components/ui/select/Select.svelte";
   import {
     Tabs,
@@ -21,8 +24,8 @@
     config,
     runtime,
     logs,
-    ready,
     lastEvent,
+    ready,
     auxVisible,
     kikimeter,
     initAppState,
@@ -34,9 +37,7 @@
     KikimeterStatePayload,
     NotificationPosition,
     PermissionState,
-    RuntimeSnapshot,
     Theme,
-    WindowSnapshot,
   } from "$lib/types";
   import {
     copySoundFile,
@@ -128,7 +129,33 @@
       "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran et Accessibilité pour activer la détection.",
   };
 
-  let activeTab = "settings";
+  $: activeTab = $route.tab;
+  $: pendingCount = Number(!!$runtime && $runtime.permission !== "granted") + Number(!!$kikimeter && !$kikimeter.log_healthy);
+  $: visibleProfiles = ($config?.detection_profiles ?? []).filter(profile => !$pendingRemovals.has(`profile:${profile.name}`));
+  $: activeWindow = $runtime?.windows.find(window => window.is_player_turn);
+  $: fightActive = !!$kikimeter && ["active", "partial", "paused"].includes($kikimeter.snapshot.status);
+  $: fightPlayers = $kikimeter?.snapshot.players ?? [];
+  const fightMetrics: {label: string; field: 'damage_dealt' | 'healing' | 'damage_received'}[] = [{label: 'Dégâts infligés', field: 'damage_dealt'}, {label: 'Soins', field: 'healing'}, {label: 'Dégâts reçus', field: 'damage_received'}];
+  const historyFigures: {label: string; field: 'damage_dealt' | 'healing' | 'shields'}[] = [{label: 'Dégâts infligés', field: 'damage_dealt'}, {label: 'Soins', field: 'healing'}, {label: 'Armure donnée', field: 'shields'}];
+  function historyColour(id: KikimeterHistoryMetric): string {
+    return ({ damage_dealt: 'dealt', damage_received: 'received', healing: 'healing', shields: 'shields' } as Record<string, string>)[id] ?? 'dealt';
+  }
+  function selectTab(event: CustomEvent<string>) { writeRoute({ tab: event.detail as TabId }); }
+  const formatCount = (value: number) => numberFormatter.format(Math.round(value));
+  let animatedTab = "";
+  $: if (activeTab !== animatedTab && $ready) {
+    animatedTab = activeTab;
+    const keepTabFocus = document.activeElement?.getAttribute('role') === 'tab';
+    void tick().then(() => {
+      const panel = document.getElementById(`panel-${activeTab}`);
+      if (panel?.children.length) enter(panel.children);
+      if (keepTabFocus) document.getElementById(`tab-${activeTab}`)?.focus();
+    });
+  }
+  async function copyJournal() {
+    try { await navigator.clipboard.writeText($logs.join("\n")); toast({ title: "Journal copié", variant: "success" }); }
+    catch (error) { toast({ title: "Le journal n'a pas pu être copié", description: String(error), variant: "error" }); }
+  }
   let profileName = "";
   let lastActiveProfile = "";
   let matchThreshold = 0.1;
@@ -163,7 +190,8 @@
   let classPickerTrigger: HTMLButtonElement | null = null;
   let statisticsQuery = "";
   let statisticsView: "characters" | "fights" = "characters";
-  let selectedStatisticsEncounterId: number | null = null;
+  $: selectedStatisticsEncounterId = $route.tab === "statistiques" ? $route.combat ?? null : null;
+  $: if ($route.tab === "statistiques" && $route.combat !== undefined) statisticsView = "fights";
   let selectedStatisticsMetrics: KikimeterHistoryMetric[] =
     KIKIMETER_COMPARISON_METRICS.map((metric) => metric.id);
   let statisticsPerFight = false;
@@ -181,11 +209,11 @@
     $kikimeter?.history.characters.find(
       (character) => character.name === classPickerCharacter,
     )?.class_override ?? null;
-  $: statisticsCharacters = $kikimeter?.history.characters ?? [];
-  $: statisticsEncounters = newestEncounters($kikimeter?.history.encounters ?? []);
+  $: statisticsCharacters = ($kikimeter?.history.characters ?? []).filter(character => !$pendingRemovals.has(`character:${character.name}`));
+  $: statisticsEncounters = $pendingRemovals.has("history") ? [] : newestEncounters($kikimeter?.history.encounters ?? []);
   $: selectedStatisticsEncounter = statisticsEncounters.find(
     (encounter) => encounter.id === selectedStatisticsEncounterId,
-  ) ?? statisticsEncounters[0] ?? null;
+  ) ?? null;
   $: selectedStatisticsEncounterPlayers = selectedStatisticsEncounter
     ? rankPlayers(
         selectedStatisticsEncounter.players,
@@ -303,7 +331,7 @@
     try {
       await action();
     } catch (err) {
-      toast({ title: `Action impossible: ${String(err)}`, variant: "error" });
+      toast({ title: "Le réglage n’a pas pu être enregistré", description: String(err), variant: "error" });
     }
   }
 
@@ -327,7 +355,14 @@
   }
 
   async function handleThemeChange(value: string) {
-    await handleToggle(() => setTheme(value as Theme));
+    const previous = $config;
+    if (previous) config.set({ ...previous, theme: value as Theme });
+    try {
+      config.set(await setTheme(value as Theme));
+    } catch (err) {
+      if (previous) config.set(previous);
+      toast({ title: "Le réglage n’a pas pu être enregistré", description: String(err), variant: "error" });
+    }
   }
 
   async function handlePermissionLink(permission: PermissionState) {
@@ -342,22 +377,6 @@
     handleThemeChange(event.detail);
   }
 
-  function detectionSummary(window: WindowSnapshot) {
-    const d = window.detection;
-    return `Combat: ${label(d.in_fight)} | Boutique: ${label(d.boutique_match)} | PA/PM: ${label(
-      d.pa_pm_match
-    )} | Pass: ${label(d.timeline_pass)} | Alliés: ${label(d.timeline_allies)} | Adversaires: ${label(
-      d.timeline_opponents
-    )}`;
-  }
-
-  function label(value: boolean) {
-    return value ? "Oui" : "Non";
-  }
-
-  function checkboxValue(event: Event) {
-    return (event.currentTarget as HTMLInputElement).checked;
-  }
 
   function inputValue(event: Event) {
     return (event.currentTarget as HTMLInputElement).value;
@@ -368,18 +387,6 @@
     await handleToggle(() => setAuxVisible(next));
   }
 
-
-  function formatTimestamp(value: string) {
-    try {
-      return new Intl.DateTimeFormat("fr-FR", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }).format(new Date(value));
-    } catch (_) {
-      return value;
-    }
-  }
 
   function passRegionText(region?: CaptureRegion | null) {
     if (!region) return "Région par défaut";
@@ -394,7 +401,8 @@
       toast({ title: "Calibrateur ouvert" });
     } catch (err) {
       toast({
-        title: `Impossible d'ouvrir le calibrateur: ${String(err)}`,
+        title: "Le calibrateur n’a pas pu être ouvert",
+        description: String(err),
         variant: "error",
       });
     }
@@ -415,7 +423,8 @@
       toast({ title: "Région copiée", description: text });
     } catch (err) {
       toast({
-        title: `Impossible de copier: ${String(err)}`,
+        title: "La région n’a pas pu être copiée",
+        description: String(err),
         variant: "error",
       });
     }
@@ -521,8 +530,11 @@
       toast({ title: "Nom de profil requis", variant: "error" });
       return;
     }
-    await handleToggle(() => saveProfile(target));
-    profileName = target;
+    try {
+      config.set(await saveProfile(target));
+      profileName = target;
+      toast({ title: "Profil enregistré", variant: "success" });
+    } catch (error) { toast({ title: "Le profil n’a pas pu être enregistré", description: String(error), variant: "error" }); }
   }
 
   async function handleLoadProfile(name: string) {
@@ -535,11 +547,10 @@
   async function handleDeleteProfile(name: string) {
     const target = name.trim();
     if (!target) return;
-    if (!confirm(`Supprimer le profil "${target}" ?`)) return;
-    await handleToggle(() => deleteProfile(target));
-    if (profileName === target) {
-      profileName = $config?.active_profile ?? "";
-    }
+    deferWithUndo({ key: `profile:${target}`, message: `Profil « ${target} » supprimé`, run: async () => {
+      await handleToggle(async () => { config.set(await deleteProfile(target)); });
+      if (profileName === target) profileName = $config?.active_profile ?? "";
+    } });
   }
 
   async function handleKikimeterAction(
@@ -553,7 +564,7 @@
       } catch {
         // Keep the last authoritative snapshot when the backend is unavailable.
       }
-      toast({ title: `Action Kikimeter impossible: ${String(error)}`, variant: "error" });
+      toast({ title: "L’action sur le Kikimeter a échoué", description: String(error), variant: "error" });
     }
   }
 
@@ -610,24 +621,22 @@
   }
 
   async function handleResetKikimeterCharacter(name: string) {
-    if (!confirm(`Réinitialiser les statistiques de "${name}" ?`)) return;
-    await handleKikimeterAction(() => resetKikimeterCharacter(name));
+    deferWithUndo({ key: `reset:${name}`, message: `Statistiques de « ${name} » remises à zéro`, run: () => handleKikimeterAction(() => resetKikimeterCharacter(name)) });
   }
 
   async function handleDeleteKikimeterCharacter(name: string) {
-    if (!confirm(`Supprimer la fiche de "${name}" et ses totaux ? Les combats archivés resteront disponibles.`)) return;
-    await handleKikimeterAction(() => deleteKikimeterCharacter(name));
-    selectedStatisticsCharacters = selectedStatisticsCharacters.filter(
-      (candidate) => candidate !== name,
-    );
+    deferWithUndo({ key: `character:${name}`, message: `Fiche de « ${name} » supprimée`, run: async () => {
+      await handleKikimeterAction(() => deleteKikimeterCharacter(name));
+      selectedStatisticsCharacters = selectedStatisticsCharacters.filter(candidate => candidate !== name);
+    } });
   }
 
   async function handleClearKikimeterFightHistory() {
-    const count = statisticsEncounters.length;
-    if (count === 0) return;
-    if (!confirm(`Effacer les ${count} combats archivés ? Les totaux des personnages seront conservés.`)) return;
-    await handleKikimeterAction(clearKikimeterFightHistory);
-    selectedStatisticsEncounterId = null;
+    if (!statisticsEncounters.length) return;
+    deferWithUndo({ key: "history", message: "Combats archivés effacés", run: async () => {
+      await handleKikimeterAction(clearKikimeterFightHistory);
+      selectedStatisticsEncounterId = null;
+    } });
   }
 
   function toggleStatisticsCharacter(name: string) {
@@ -664,33 +673,29 @@
 
 <div class="h-screen w-full overflow-hidden bg-transparent text-foreground">
   <div
-    class="flex h-full min-h-0 flex-col rounded-3xl border border-border/40 bg-[rgba(6,9,15,0.85)] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.55)]"
+    class="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground"
   >
     <header
-      class="mb-4 flex items-center justify-between"
+      class="titlebar flex items-center justify-between px-4 py-2"
       data-tauri-drag-region
     >
       <div class="flex items-center gap-3">
         <img
-          class="h-12 w-12 shrink-0 object-contain drop-shadow-[0_5px_14px_rgba(36,190,208,0.2)]"
+          class="h-10 w-10 shrink-0 object-contain drop-shadow-[0_5px_14px_rgba(36,190,208,0.2)]"
           src="/assets/brand/wakfocus-mark.png"
           alt=""
           aria-hidden="true"
         />
         <div>
-          <p class="text-xl font-semibold">WakFocus</p>
+          <p class="font-display text-xl font-bold">WakFocus</p>
           <p class="text-xs text-muted-foreground">
-            Surveillez vos combats sur Windows et macOS
+            {!$runtime ? "État des fenêtres non mesuré" : $runtime.windows.length ? `${$runtime.windows.length} fenêtre${$runtime.windows.length > 1 ? "s" : ""} Wakfu${activeWindow ? ` · tour de ${activeWindow.character_name}` : ""}` : "Aucune fenêtre Wakfu détectée"}
           </p>
         </div>
       </div>
       <div class="flex gap-2" data-tauri-drag-region={false}>
-        <Button variant="ghost" size="sm" on:click={() => appWindow.minimize()}
-          >_</Button
-        >
-        <Button variant="ghost" size="sm" on:click={() => appWindow.close()}
-          >×</Button
-        >
+        <button type="button" class="grid h-11 w-11 place-items-center rounded-lg hover:bg-muted" aria-label="Réduire la fenêtre" on:click={() => appWindow.minimize()}>–</button>
+        <button type="button" class="grid h-11 w-11 place-items-center rounded-lg hover:bg-muted" aria-label="Fermer la fenêtre" on:click={() => appWindow.close()}>×</button>
       </div>
     </header>
 
@@ -703,266 +708,91 @@
     {:else}
       <Tabs
         value={activeTab}
-        on:change={(event) => (activeTab = event.detail)}
-        className="min-h-0 flex-1 overflow-hidden"
+        on:change={selectTab}
+        className="min-h-0 flex-1 overflow-hidden !gap-0"
       >
-        <TabsList>
-          <TabsTrigger value="settings">Paramètres</TabsTrigger>
+        <TabsList ariaLabel="Sections de WakFocus">
+          <TabsTrigger value="parametres" badge={pendingCount}>Paramètres</TabsTrigger>
           <TabsTrigger value="kikimeter">Kikimeter</TabsTrigger>
-          <TabsTrigger value="statistics">Statistiques</TabsTrigger>
-          <TabsTrigger value="profiles">Profils</TabsTrigger>
-          <TabsTrigger value="aux">Diagnostic</TabsTrigger>
-          <TabsTrigger value="logs">Logs</TabsTrigger>
+          <TabsTrigger value="statistiques">Statistiques</TabsTrigger>
+          <TabsTrigger value="profils">Profils</TabsTrigger>
+          <TabsTrigger value="diagnostic">Diagnostic</TabsTrigger>
+          <TabsTrigger value="journal">Journal</TabsTrigger>
         </TabsList>
 
-        <TabsContent
-          value="settings"
-          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
-        >
-          {#if $runtime && $runtime.permission !== "granted"}
-            <div
-              class="flex items-start justify-between rounded-xl border border-amber-400/60 bg-amber-500/10 p-3 text-sm text-amber-100"
-            >
-              <p class="pr-4">{permissionCopy[$runtime.permission]}</p>
-              <Button
-                variant="secondary"
-                size="sm"
-                on:click={() => handlePermissionLink($runtime.permission)}
-              >
-                Ouvrir Préférences
-              </Button>
-            </div>
-          {/if}
-
-          <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
-          >
-            <h2 class="text-base font-semibold">Notifications & focus</h2>
-            <div class="grid gap-4 md:grid-cols-2">
-              <div
-                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-              >
-                <div>
-                  <p class="text-sm font-medium">Focus automatique</p>
-                  <p class="text-xs text-muted-foreground">
-                    Active la fenêtre Wakfu dès que c'est votre tour.
-                  </p>
-                </div>
-                <Switch
-                  checked={$config?.focus_application ?? false}
-                  on:change={() => handleToggle(toggleFocus)}
-                />
-              </div>
-              <div
-                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-              >
-                <div>
-                  <p class="text-sm font-medium">Son de notification</p>
-                  <p class="text-xs text-muted-foreground">
-                    Joue le fichier Oplata ou votre son personnalisé.
-                  </p>
-                </div>
-                <Switch
-                  checked={$config?.enable_song ?? false}
-                  on:change={() => handleToggle(toggleSound)}
-                />
-              </div>
-              <div
-                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-              >
-                <div>
-                  <p class="text-sm font-medium">Notifier début de tour</p>
-                  <p class="text-xs text-muted-foreground">
-                    Affiche un pop-up quand un personnage doit jouer.
-                  </p>
-                </div>
-                <Checkbox
-                  checked={$config?.notify_user ?? false}
-                  on:change={() => handleToggle(toggleNotify)}
-                />
-              </div>
-              <div
-                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-              >
-                <div>
-                  <p class="text-sm font-medium">Notifier fin de tour</p>
-                  <p class="text-xs text-muted-foreground">
-                    Affiche un pop-up à la fin du tour.
-                  </p>
-                </div>
-                <Checkbox
-                  checked={$config?.notify_user_end_turn ?? false}
-                  on:change={() => handleToggle(toggleNotifyEnd)}
-                />
-              </div>
-              <div
-                class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-              >
-                <div>
-                  <p class="text-sm font-medium">Overlay diagnostic</p>
-                  <p class="text-xs text-muted-foreground">
-                    Affiche les détails techniques de détection et de focus.
-                  </p>
-                </div>
-                <Checkbox
-                  checked={$auxVisible}
-                  on:change={(event) => handleAuxVisibility(event.detail)}
-                />
-              </div>
-
-            </div>
-          </section>
-
-          <section
-            class="space-y-4 rounded-2xl border border-border/40 bg-black/10 p-4"
-          >
-            <h2 class="text-base font-semibold">Apparence</h2>
-            <div class="grid gap-4 md:grid-cols-2">
-              <div>
-                <p class="mb-2 text-sm font-medium">Position du pop-up</p>
-                <Select
-                  value={$config?.notification_position ?? "bottom_right"}
-                  options={positionOptions}
-                  placeholder="Choisir"
-                  on:change={onPositionSelect}
-                />
-              </div>
-              <div>
-                <p class="mb-2 text-sm font-medium">Thème</p>
-                <Select
-                  value={$config?.theme ?? "dark"}
-                  options={themeOptions}
-                  placeholder="Choisir"
-                  on:change={onThemeSelect}
-                />
-              </div>
-              <div class="space-y-2">
-                <p class="text-sm font-medium">Son personnalisé</p>
-                <div class="flex gap-3">
-                  <Button variant="secondary" on:click={handleSoundSelection}
-                    >Changer</Button
-                  >
-                  <Button
-                    variant="ghost"
-                    on:click={() =>
-                      openExternal("https://naquos.github.io/Gearfu")}
-                  >
-                    Gearfu - Trieur d'items
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
-          >
-            <div class="flex items-center justify-between">
-              <h2 class="text-base font-semibold">Fenêtres détectées</h2>
-              <span class="text-sm text-muted-foreground"
-                >{$runtime?.windows.length ?? 0} instances</span
-              >
-            </div>
-            {#if $runtime && $runtime.windows.length > 0}
-              <div class="space-y-3">
-                {#each $runtime.windows as window (window.handle)}
-                  <div
-                    class="rounded-xl border border-border/30 bg-black/20 p-3"
-                  >
-                    <div
-                      class="flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div>
-                        <p class="text-sm font-semibold">
-                          {window.character_name}
-                        </p>
-                        <p class="text-xs text-muted-foreground">
-                          {window.title}
-                        </p>
-                      </div>
-                      <div class="flex items-center gap-2">
-                        <span
-                          class={window.is_player_turn
-                            ? "text-emerald-400 text-xs"
-                            : "text-xs text-muted-foreground"}
-                        >
-                          {window.is_player_turn ? "Votre tour" : "En attente"}
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          on:click={() => handleFocusRequest(window.handle)}
-                        >
-                          Focus
-                        </Button>
-                      </div>
-                    </div>
-                    <p class="mt-2 text-xs text-muted-foreground">
-                      Dernière mise à jour: {formatTimestamp(
-                        window.last_update
-                      )}
-                    </p>
-                    <p
-                      class="mt-1 text-xs leading-relaxed text-muted-foreground"
-                    >
-                      {detectionSummary(window)}
-                    </p>
-                  </div>
-                {/each}
-              </div>
-            {:else}
-              <p class="text-sm text-muted-foreground">
-                Aucune fenêtre Wakfu détectée. Lancez le jeu et activez
-                l'overlay de combat.
-              </p>
+        {#if pendingCount}
+          <section class="todo mx-4" aria-label="En attente de vous">
+            <h2>En attente de vous</h2>
+            {#if $runtime && $runtime.permission !== "granted"}
+              <div><p>{permissionCopy[$runtime.permission]}</p><Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button></div>
+            {/if}
+            {#if $kikimeter && !$kikimeter.log_healthy}
+              <div><p>Le journal Wakfu est indisponible : les combats ne peuvent pas être suivis.</p><Button on:click={chooseKikimeterLog}>Choisir le journal</Button></div>
             {/if}
           </section>
-
-          {#if $lastEvent}
-            <div
-              class="rounded-xl border border-border/40 bg-black/20 p-3 text-xs text-muted-foreground"
-            >
-              Dernier événement: {$lastEvent.kind} — {#if $lastEvent.character_name}{$lastEvent.character_name}{/if}
+        {/if}
+        <TabsContent value="parametres" className="min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-4">
+          <section class="now">
+            <h2 class="section-title">Maintenant</h2>
+            <div class="now-grid">
+              {#if !$runtime}<div class="fig"><span class="fig-label">Fenêtres Wakfu</span><strong>non mesuré</strong></div>
+              {:else if !$runtime.windows.length}<div class="fig"><strong>Aucune fenêtre Wakfu détectée</strong></div>
+              {:else}
+                {#each $runtime.windows as window (window.handle)}
+                  <div class:turn={window.is_player_turn} class="fig win-tile">
+                    <strong class="font-display">{window.character_name}</strong>
+                    <span class="fig-label">{window.is_player_turn ? "Votre tour" : "En attente"}</span>
+                    <Button size="sm" variant="outline" on:click={() => handleFocusRequest(window.handle)}>Mettre au premier plan</Button>
+                    <details class="text-xs text-muted-foreground">
+                      <summary class="flex min-h-11 cursor-pointer items-center">Détails de la fenêtre</summary>
+                      <p>{window.title}</p>
+                      <p>Dernière mise à jour : <time class="num">{new Date(window.last_update).toLocaleTimeString("fr-FR")}</time></p>
+                      <p>Combat : {window.detection.in_fight ? "Oui" : "Non"} · Boutique : {window.detection.boutique_match ? "Oui" : "Non"} · PA/PM : {window.detection.pa_pm_match ? "Oui" : "Non"} · Pass : {window.detection.timeline_pass ? "Oui" : "Non"} · Alliés : {window.detection.timeline_allies ? "Oui" : "Non"} · Adversaires : {window.detection.timeline_opponents ? "Oui" : "Non"}</p>
+                    </details>
+                  </div>
+                {/each}
+              {/if}
+              {#if fightActive}
+                {#each fightMetrics as metric}
+                  <div class="fig"><span class="fig-label">{metric.label}</span><strong class="figure num" use:countTo={{ value: fightPlayers.reduce((sum, player) => sum + player[metric.field], 0), format: formatCount }}></strong><span class="fig-label">par l’équipe</span></div>
+                {/each}
+              {:else}<div class="fig"><span class="fig-label">Combat en cours</span><strong>{!$kikimeter ? "non mesuré" : "Aucun combat en cours"}</strong></div>{/if}
+              <div class="fig"><span class="fig-label">Journal Wakfu</span><strong>{$kikimeter ? ($kikimeter.log_healthy ? "Lu" : "Indisponible") : "non mesuré"}</strong><span class="fig-label" title={$kikimeter?.log_path ?? "Détection automatique"}>{$kikimeter?.log_path ? "Emplacement défini" : "Détection automatique"}</span></div>
             </div>
-          {/if}
+            {#if $lastEvent}<p class="mt-3 text-xs text-muted-foreground">Dernier événement : {describeEvent($lastEvent.kind, $lastEvent.character_name ?? "")}</p>{/if}
+          </section>
+          <div class="settings-grid">
+            <section class="settings-card"><h2 class="section-title">Quand c'est mon tour</h2>
+              <label class="setting-row"><span><strong>Mettre la fenêtre Wakfu au premier plan</strong><small>Active la fenêtre Wakfu dès que c'est votre tour.</small></span><Switch ariaLabel="Mettre la fenêtre Wakfu au premier plan" checked={$config?.focus_application ?? false} on:change={() => handleToggle(toggleFocus)} /></label>
+              <label class="setting-row"><span><strong>Jouer un son</strong><small>Joue le fichier Oplata ou votre son personnalisé.</small></span><Switch ariaLabel="Jouer un son" checked={$config?.enable_song ?? false} on:change={() => handleToggle(toggleSound)} /></label>
+              <label class="setting-row"><span><strong>Afficher une notification</strong><small>Affiche une notification quand un personnage doit jouer.</small></span><Switch ariaLabel="Afficher une notification" checked={$config?.notify_user ?? false} on:change={() => handleToggle(toggleNotify)} /></label>
+              <label class="setting-row"><span><strong>Notifier la fin du tour</strong><small>Affiche une notification à la fin du tour.</small></span><Switch ariaLabel="Notifier la fin du tour" checked={$config?.notify_user_end_turn ?? false} on:change={() => handleToggle(toggleNotifyEnd)} /></label>
+              <label class="setting-row"><span><strong>Détails techniques dans la notification</strong><small>Affiche les détails techniques de détection.</small></span><Switch ariaLabel="Détails techniques dans la notification" checked={$auxVisible} on:change={(event) => handleAuxVisibility(event.detail)} /></label>
+              <div class="pt-3"><p class="mb-2 text-sm font-medium">Position de la notification</p><Select value={$config?.notification_position ?? "bottom_right"} options={positionOptions} placeholder="Choisir" on:change={onPositionSelect} /></div>
+            </section>
+            <section class="settings-card"><h2 class="section-title">Apparence</h2>
+              <p class="mb-2 text-sm font-medium">Thème</p><Select value={$config?.theme ?? "dark"} options={themeOptions} placeholder="Choisir" on:change={onThemeSelect} />
+              <p class="mb-2 mt-4 text-sm font-medium">Son personnalisé</p><div class="flex flex-wrap gap-2"><Button variant="secondary" on:click={handleSoundSelection}>Changer le son</Button></div>
+              <p class="mb-2 mt-4 text-sm font-medium">Autre outil pour Wakfu</p><Button variant="ghost" on:click={() => openExternal("https://naquos.github.io/Gearfu")}>Ouvrir Gearfu, le trieur d'items</Button>
+            </section>
+          </div>
         </TabsContent>
 
         <TabsContent
           value="kikimeter"
-          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
+          className="min-h-0 flex-1 overflow-y-auto border-none p-4 panel-cards"
         >
           {#if $kikimeter}
             <section
-              class="space-y-4 rounded-2xl border border-border/40 bg-black/10 p-4"
+              class="settings-card space-y-4"
             >
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 class="text-base font-semibold">Overlay Kikimeter</h2>
-                  <p class="text-xs text-muted-foreground">
-                    Le compteur reste local et affiche uniquement le combat en cours.
-                  </p>
-                </div>
-                <div class="flex items-center gap-2">
-                  <span
-                    class={$kikimeter.log_healthy
-                      ? "relative grid h-9 w-9 place-items-center rounded-lg bg-emerald-500/10 text-emerald-400"
-                      : "relative grid h-9 w-9 place-items-center rounded-lg bg-amber-500/10 text-amber-300"}
-                    aria-label={$kikimeter.log_healthy ? "Journal connecté" : "Journal indisponible"}
-                    role="status"
-                    title={$kikimeter.log_healthy ? "Journal connecté" : "Journal indisponible"}
-                  >
-                    <UiIcon name="activity" className="h-5 w-5" />
-                    <span class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true"></span>
-                  </span>
-                  <Switch
-                    checked={$kikimeter.config.visible}
-                    ariaLabel="Afficher ou masquer le Kikimeter"
-                    on:change={(event) =>
-                      void handleKikimeterAction(() =>
-                        setKikimeterVisible(event.detail),
-                      )}
-                  />
-                </div>
+              <div>
+                <h2 class="section-title">Kikimeter en jeu</h2>
+                <p class="text-xs text-muted-foreground">Le compteur reste local et affiche uniquement le combat en cours.</p>
+                <p role="status" class="mt-2 text-sm font-medium" style:color={$kikimeter.log_healthy ? 'var(--ok)' : 'var(--warn)'}>{$kikimeter.log_healthy ? "Journal de combat lu" : "Journal de combat introuvable"}</p>
+                <label class="setting-row"><span><strong>Afficher le Kikimeter en jeu</strong></span>
+                  <Switch checked={$kikimeter.config.visible} ariaLabel="Afficher le Kikimeter en jeu" on:change={(event) => void handleKikimeterAction(() => setKikimeterVisible(event.detail))} />
+                </label>
               </div>
 
               <div class="grid gap-4 md:grid-cols-2">
@@ -972,52 +802,53 @@
                     {#each KIKIMETER_METRICS as metric}
                       <button
                         type="button"
-                        class={`grid h-11 w-11 place-items-center rounded-xl border transition hover:border-primary/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${$kikimeter.config.selected_metric === metric.id ? "border-primary bg-primary/10" : "border-border/40 bg-white/5"}`}
+                        class={`inline-flex min-h-11 min-w-11 items-center gap-2 px-3 rounded-xl border transition hover:border-primary/70 hover:bg-panel-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${$kikimeter.config.selected_metric === metric.id ? "border-primary bg-primary/10" : "border-border/40 bg-panel-2"}`}
                         aria-label={`Trier par : ${metric.label}`}
                         aria-pressed={$kikimeter.config.selected_metric === metric.id}
                         title={metric.label}
                         on:click={() =>
                           void handleKikimeterAction(() => setKikimeterMetric(metric.id))}
                       >
-                        <img class="h-6 w-6 object-contain" src={metric.icon} alt="" />
+                        <img class="h-6 w-6 object-contain" src={metric.icon} alt="" /><span>{metric.label}</span>
                       </button>
                     {/each}
                   </div>
                 </div>
                 <div class="space-y-2">
                   <p class="text-sm font-medium">Journal de combat</p>
-                  <p class="break-all text-[11px] text-muted-foreground">
-                    {$kikimeter.log_path ?? "Détection automatique"}
+                  <p class="break-all text-[11px] text-muted-foreground" title={$kikimeter.log_path ?? "Détection automatique"}>
+                    {$kikimeter.log_path ? "Emplacement défini" : "Détection automatique"}
                   </p>
                   <div class="flex gap-2">
                     <button
                       type="button"
-                      class="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground transition hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      class="inline-flex min-h-11 min-w-11 items-center gap-2 px-3 rounded-xl bg-secondary text-secondary-foreground transition hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       aria-label="Choisir le journal Wakfu"
                       title="Choisir le journal"
                       on:click={chooseKikimeterLog}
                     >
-                      <UiIcon name="folder" />
+                      <UiIcon name="folder" /> Choisir le fichier
                     </button>
                     <button
                       type="button"
-                      class="grid h-10 w-10 place-items-center rounded-xl border border-input text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      class="inline-flex min-h-11 min-w-11 items-center gap-2 px-3 rounded-xl border border-input text-muted-foreground transition hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       aria-label="Détecter automatiquement le journal Wakfu"
                       title="Détection automatique"
                       on:click={() =>
                         void handleKikimeterAction(() => setKikimeterLogPath(null))}
                     >
-                      <UiIcon name="crosshair" />
+                      <UiIcon name="crosshair" /> Détecter automatiquement
                     </button>
                   </div>
                 </div>
                 <label class="space-y-2" for="kikimeter-opacity-settings">
                   <span class="flex items-center justify-between text-sm font-medium">
-                    Opacité <output>{kikimeterOpacity}%</output>
+                    Opacité <output class="num">{Math.round(kikimeterOpacity)} %</output>
                   </span>
                   <input
                     id="kikimeter-opacity-settings"
-                    class="w-full accent-primary"
+                    class="range"
+                    style={`--p: ${kikimeterOpacity}%`}
                     type="range"
                     min="0"
                     max="100"
@@ -1031,11 +862,12 @@
                 </label>
                 <label class="space-y-2" for="kikimeter-scale-settings">
                   <span class="flex items-center justify-between text-sm font-medium">
-                    Taille <output>{kikimeterScale}%</output>
+                    Taille <output class="num">{Math.round(kikimeterScale)} %</output>
                   </span>
                   <input
                     id="kikimeter-scale-settings"
-                    class="w-full accent-primary"
+                    class="range"
+                    style={`--p: ${(kikimeterScale - 60) / 80 * 100}%`}
                     type="range"
                     min="60"
                     max="140"
@@ -1050,44 +882,14 @@
               </div>
 
               <div class="grid gap-3 md:grid-cols-2">
-                <div
-                  class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-                >
-                  <div>
-                    <p class="text-sm font-medium">Toujours au premier plan</p>
-                    <p class="text-xs text-muted-foreground">Garde l'overlay devant Wakfu.</p>
-                  </div>
-                  <Checkbox
-                    checked={$kikimeter.config.always_on_top}
-                    ariaLabel="Garder le Kikimeter au premier plan"
-                    on:change={(event) =>
-                      void handleKikimeterAction(() =>
-                        setKikimeterAlwaysOnTop(event.detail),
-                      )}
-                  />
-                </div>
-                <div
-                  class="flex items-center justify-between rounded-lg border border-border/30 px-3 py-2"
-                >
-                  <div>
-                    <p class="text-sm font-medium">Clic au travers</p>
-                    <p class="text-xs text-muted-foreground">Laisse les clics atteindre le jeu.</p>
-                  </div>
-                  <Checkbox
-                    checked={$kikimeter.config.click_through}
-                    ariaLabel="Autoriser le clic au travers"
-                    on:change={(event) =>
-                      void handleKikimeterAction(() =>
-                        setKikimeterClickThrough(event.detail),
-                      )}
-                  />
-                </div>
+                <label class="setting-row"><span><strong>Toujours au premier plan</strong><small>Garde le Kikimeter en jeu devant Wakfu.</small></span><Switch checked={$kikimeter.config.always_on_top} ariaLabel="Toujours au premier plan" on:change={(event) => void handleKikimeterAction(() => setKikimeterAlwaysOnTop(event.detail))} /></label>
+                <label class="setting-row"><span><strong>Clic au travers</strong><small>Laisse les clics atteindre le jeu.</small></span><Switch checked={$kikimeter.config.click_through} ariaLabel="Clic au travers" on:change={(event) => void handleKikimeterAction(() => setKikimeterClickThrough(event.detail))} /></label>
               </div>
 
               <div class="flex flex-wrap items-center gap-2 border-t border-border/30 pt-3">
                 <button
                   type="button"
-                  class="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground transition hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  class="inline-flex min-h-11 min-w-11 items-center gap-2 px-3 rounded-xl bg-secondary text-secondary-foreground transition hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   aria-label={$kikimeter.snapshot.status === "paused" ? "Reprendre le Kikimeter" : "Mettre le Kikimeter en pause"}
                   title={$kikimeter.snapshot.status === "paused" ? "Reprendre" : "Pause"}
                   on:click={() =>
@@ -1095,16 +897,16 @@
                       setKikimeterPaused($kikimeter?.snapshot.status !== "paused"),
                     )}
                 >
-                  <UiIcon name={$kikimeter.snapshot.status === "paused" ? "play" : "pause"} />
+                  <UiIcon name={$kikimeter.snapshot.status === "paused" ? "play" : "pause"} /> {$kikimeter.snapshot.status === "paused" ? "Reprendre" : "Mettre en pause"}
                 </button>
                 <button
                   type="button"
-                  class="grid h-10 w-10 place-items-center rounded-xl border border-input text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  class="inline-flex min-h-11 min-w-11 items-center gap-2 px-3 rounded-xl border border-input text-muted-foreground transition hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   aria-label="Réinitialiser le combat en cours"
                   title="Réinitialiser le combat en cours"
                   on:click={() => void handleKikimeterAction(resetKikimeter)}
                 >
-                  <img class="h-5 w-5 object-contain" src={statisticsIcons.reset} alt="" />
+                  <img class="h-5 w-5 object-contain" src={statisticsIcons.reset} alt="" /> Remettre le combat à zéro
                 </button>
               </div>
             </section>
@@ -1116,24 +918,36 @@
         </TabsContent>
 
         <TabsContent
-          value="statistics"
-          className="mt-4 min-h-0 flex-1 overflow-hidden border-none p-0"
+          value="statistiques"
+          className="min-h-0 flex-1 overflow-y-auto border-none p-4"
         >
           {#if $kikimeter}
-            <div class="flex h-full min-h-0 flex-col gap-3">
+            {#if statisticsEncounters.length === 0 && !statisticsCharacters.some(character => character.fights > 0)}
+              <section class="settings-card"><h2 class="section-title">Statistiques</h2><p>Aucun combat enregistré. Les statistiques se remplissent à la fin d'un combat.</p></section>
+            {/if}
+            {#if statisticsCharacters.some(character => character.fights > 0)}
+            <div class="now-grid mb-4">
+              <div class="fig"><span class="fig-label">Combats archivés</span><strong class="figure num" use:countTo={{ value: statisticsEncounters.length, format: formatCount }}></strong></div>
+              {#each historyFigures as metric}
+                <div class="fig"><span class="fig-label">{metric.label}</span><strong class="figure num" use:countTo={{ value: statisticsCharacters.reduce((sum, character) => sum + character[metric.field], 0), format: formatCount }}></strong></div>
+              {/each}
+            </div>
+            {/if}
+            {#if statisticsCharacters.length > 0 || statisticsEncounters.length > 0}
+            <div class="flex min-h-0 flex-col gap-3">
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="flex rounded-lg border border-border/40 bg-black/20 p-1 text-xs" aria-label="Vue des statistiques">
+                <div class="flex rounded-lg border border-border/40 bg-win p-1 text-xs" aria-label="Vue des statistiques">
                   <button
                     type="button"
                     value="characters"
-                    class={`rounded-md px-3 py-1.5 transition ${statisticsView === "characters" ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    class={`min-h-11 min-w-11 rounded-md px-3 py-1.5 transition ${statisticsView === "characters" ? "bg-panel-2 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                     aria-pressed={statisticsView === "characters"}
                     on:click={() => (statisticsView = "characters")}
                   >Personnages</button>
                   <button
                     type="button"
                     value="fights"
-                    class={`rounded-md px-3 py-1.5 transition ${statisticsView === "fights" ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    class={`min-h-11 min-w-11 rounded-md px-3 py-1.5 transition ${statisticsView === "fights" ? "bg-panel-2 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                     aria-pressed={statisticsView === "fights"}
                     on:click={() => (statisticsView = "fights")}
                   >Combats</button>
@@ -1141,7 +955,7 @@
                 {#if statisticsView === "fights"}
                   <button
                     type="button"
-                    class="flex items-center gap-2 rounded-lg border border-red-400/30 px-3 py-1.5 text-xs text-red-200 transition hover:bg-red-500/10 disabled:cursor-default disabled:opacity-40"
+                    class="min-h-11 min-w-11 flex items-center gap-2 rounded-lg border border-red-400/30 px-3 py-1.5 text-xs text-red-200 transition hover:bg-red-500/10 disabled:cursor-default disabled:opacity-40"
                     aria-label="Effacer les 50 derniers combats"
                     disabled={statisticsEncounters.length === 0}
                     on:click={() => void handleClearKikimeterFightHistory()}
@@ -1154,19 +968,19 @@
 
               {#if statisticsView === "characters"}
             <div class="grid h-full min-h-0 gap-4 md:grid-cols-[19rem_minmax(0,1fr)]">
-              <aside class="flex min-h-0 flex-col rounded-2xl border border-border/40 bg-black/10 p-3">
+              <aside class="flex min-h-0 flex-col rounded-2xl border border-border/40 bg-win p-3">
                 <div class="mb-3 flex items-start justify-between gap-3">
                   <div>
                     <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Bibliothèque</p>
                     <h2 class="mt-1 text-base font-semibold">Personnages</h2>
                   </div>
-                  <span class="rounded-full border border-border/40 bg-white/5 px-2 py-1 text-[10px] text-muted-foreground">
+                  <span class="rounded-full border border-border/40 bg-panel-2 px-2 py-1 text-[10px] text-muted-foreground">
                     {statisticsCharacters.length}
                   </span>
                 </div>
 
                 <input
-                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground outline-none transition placeholder:text-muted-foreground focus:border-primary/70 focus:ring-1 focus:ring-primary/50"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground outline-none transition placeholder:text-muted-foreground focus:border-primary/70 focus:ring-1 focus:ring-primary/50"
                   type="search"
                   placeholder="Rechercher un personnage"
                   bind:value={statisticsQuery}
@@ -1176,7 +990,7 @@
                   <span>{selectedStatisticsCharacters.length} sélectionnés · max. 6</span>
                   <button
                     type="button"
-                    class="rounded-md px-2 py-1 text-foreground transition hover:bg-white/10 disabled:opacity-40"
+                    class="min-h-11 min-w-11 rounded-md px-3 py-1 text-foreground transition hover:bg-panel-2 disabled:opacity-40"
                     disabled={selectedStatisticsCharacters.length === 0}
                     on:click={() => (selectedStatisticsCharacters = [])}
                   >Effacer</button>
@@ -1186,10 +1000,10 @@
                   {#each filteredStatisticsCharacters as character (character.name)}
                     {@const breed = character.class_override ?? character.detected_breed}
                     {@const selected = selectedStatisticsCharacters.includes(character.name)}
-                    <article class={`group rounded-xl border p-1.5 transition ${selected ? "border-primary/45 bg-primary/10" : "border-transparent hover:border-border/40 hover:bg-white/[0.035]"}`}>
+                    <article class={`group rounded-xl border p-1.5 transition ${selected ? "border-primary/45 bg-primary/10" : "border-transparent hover:border-border/40 hover:bg-panel-2"}`}>
                       <button
                         type="button"
-                        class="flex w-full min-w-0 items-center gap-2 rounded-lg p-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        class="min-h-11 min-w-11 px-3 flex w-full min-w-0 items-center gap-2 rounded-lg p-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         aria-pressed={selected}
                         aria-label={`${selected ? "Retirer" : "Comparer"} ${character.name}`}
                         disabled={selectedStatisticsCharacters.length >= 6 && !selected}
@@ -1197,7 +1011,7 @@
                         on:click={() => toggleStatisticsCharacter(character.name)}
                       >
                         <span class={`grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border/50 text-transparent"}`} aria-hidden="true">✓</span>
-                        <span class="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/40 bg-white/5">
+                        <span class="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/40 bg-panel-2">
                           {#if classAsset(breed)}
                             <KikiHead {breed} sex={character.sex} hair={character.hair_color} skin={character.skin_color} size={36} />
                           {:else}
@@ -1229,21 +1043,21 @@
                       <div class="mt-1 flex justify-end gap-1 border-t border-border/20 pt-1">
                         <button
                           type="button"
-                          class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          class="min-h-11 min-w-11 px-3 grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           aria-label={`Choisir l’apparence de ${character.name}`}
                           title="Choisir l’apparence"
                           on:click={(event) => void openClassPicker(character.name, event)}
                         ><UiIcon name="spark" className="h-3.5 w-3.5" /></button>
                         <button
                           type="button"
-                          class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          class="min-h-11 min-w-11 px-3 grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           aria-label={`Réinitialiser les statistiques de ${character.name}`}
                           title="Réinitialiser les statistiques"
                           on:click={() => void handleResetKikimeterCharacter(character.name)}
                         ><img class="h-4 w-4 object-contain" src={statisticsIcons.reset} alt="" /></button>
                         <button
                           type="button"
-                          class="grid h-7 w-7 place-items-center rounded-md text-red-300 transition hover:bg-red-500/10 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+                          class="min-h-11 min-w-11 px-3 grid h-7 w-7 place-items-center rounded-md text-red-300 transition hover:bg-red-500/10 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
                           aria-label={`Supprimer ${character.name}`}
                           title="Supprimer la fiche et les totaux du personnage"
                           on:click={() => void handleDeleteKikimeterCharacter(character.name)}
@@ -1258,23 +1072,23 @@
                 </div>
               </aside>
 
-              <section class="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/40 bg-black/10 p-4">
+              <section class="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/40 bg-win p-4">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">Comparaison</p>
                     <h2 class="mt-1 text-lg font-semibold">Comparer les personnages</h2>
                     <p class="mt-1 text-xs text-muted-foreground">Totaux des combats complets observés localement.</p>
                   </div>
-                  <div class="flex rounded-lg border border-border/40 bg-black/20 p-1 text-xs">
+                  <div class="flex rounded-lg border border-border/40 bg-win p-1 text-xs">
                     <button
                       type="button"
-                      class={`rounded-md px-3 py-1.5 transition ${!statisticsPerFight ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      class={`min-h-11 min-w-11 rounded-md px-3 py-1.5 transition ${!statisticsPerFight ? "bg-panel-2 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                       aria-pressed={!statisticsPerFight}
                       on:click={() => (statisticsPerFight = false)}
                     >Totaux</button>
                     <button
                       type="button"
-                      class={`rounded-md px-3 py-1.5 transition ${statisticsPerFight ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      class={`min-h-11 min-w-11 rounded-md px-3 py-1.5 transition ${statisticsPerFight ? "bg-panel-2 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                       aria-pressed={statisticsPerFight}
                       on:click={() => (statisticsPerFight = true)}
                     >Par combat</button>
@@ -1285,7 +1099,7 @@
                   {#each KIKIMETER_COMPARISON_METRICS as metric}
                     <button
                       type="button"
-                      class={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedStatisticsMetrics.includes(metric.id) ? "border-white/25 bg-white/10 text-foreground" : "border-border/40 bg-black/20 text-muted-foreground opacity-55 hover:bg-white/5 hover:text-foreground hover:opacity-100"}`}
+                      class={`min-h-11 min-w-11 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedStatisticsMetrics.includes(metric.id) ? "border-line bg-panel-2 text-foreground" : "border-border/40 bg-win text-muted-foreground opacity-55 hover:bg-panel-2 hover:text-foreground hover:opacity-100"}`}
                       aria-label={`${selectedStatisticsMetrics.includes(metric.id) ? "Masquer" : "Afficher"} : ${metric.label}`}
                       aria-pressed={selectedStatisticsMetrics.includes(metric.id)}
                       on:click={() => toggleStatisticsMetric(metric.id)}
@@ -1303,7 +1117,7 @@
                   </p>
                 {/if}
 
-                <div class="mt-4 min-h-0 flex-1 overflow-y-auto rounded-xl border border-border/30 bg-black/20 p-4">
+                <div class="mt-4 min-h-0 flex-1 overflow-y-auto rounded-xl border border-border/30 bg-win p-4">
                   {#if comparedStatisticsCharacters.length}
                     <div class="mb-3 grid grid-cols-[7.5rem_minmax(0,1fr)_4.75rem] items-end gap-2 text-[9px] tabular-nums text-muted-foreground">
                       <span>Métriques actives</span>
@@ -1322,7 +1136,7 @@
                               {#if classAsset(breed)}
                                 <KikiHead {breed} sex={character.sex} hair={character.hair_color} skin={character.skin_color} size={28} />
                               {:else}
-                                <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 font-semibold">{character.name.slice(0, 1)}</span>
+                                <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-panel-2 font-semibold">{character.name.slice(0, 1)}</span>
                               {/if}
                               <span class="truncate font-semibold">{character.name}</span>
                               <span class="ml-auto flex shrink-0 items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
@@ -1350,13 +1164,13 @@
                                   <img class="h-4 w-4 shrink-0 object-contain" src={metric.icon} alt="" />
                                   <span class="truncate">{metric.label}</span>
                                 </div>
-                                <div class="h-4 overflow-hidden rounded border border-border/25 bg-white/[0.035]">
+                                <div class="h-4 overflow-hidden rounded border border-border/25 bg-panel-2">
                                   <div
-                                    class="h-full rounded-sm opacity-90 transition-[width] duration-200"
-                                    style={`width: ${width}%; background-color: ${metric.color}`}
+                                    class="history-bar h-full rounded-sm transition-[width] duration-200"
+                                    style={`width: ${width}%; --bar-color: var(--${historyColour(metric.id)}); --bar-dither: var(--dz-${historyColour(metric.id)}-2)`}
                                   ></div>
                                 </div>
-                                <strong class="text-right text-[11px] tabular-nums">{numberFormatter.format(value)}</strong>
+                                <strong class="text-right text-[11px] num">{character.fights ? numberFormatter.format(value) : 'non mesuré'}</strong>
                               </div>
                             {/each}
                           </div>
@@ -1373,26 +1187,27 @@
                   {/if}
                 </div>
 
+                {#if comparedStatisticsCharacters.some(character => character.fights > 0)}
                 <dl class="mt-3 grid grid-cols-4 gap-2">
-                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                  <div class="rounded-xl border border-border/30 bg-panel-2 px-3 py-2">
                     <dt class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
                       <img class="h-4 w-4 object-contain" src={statisticsIcons.fights} alt="" />
                       Combats
                     </dt>
                     <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsFights)}</dd>
                   </div>
-                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                  <div class="rounded-xl border border-border/30 bg-panel-2 px-3 py-2">
                     <dt class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
                       <img class="h-4 w-4 object-contain" src={statisticsIcons.eliminations} alt="" />
                       Éliminations
                     </dt>
                     <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsEliminations)}</dd>
                   </div>
-                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                  <div class="rounded-xl border border-border/30 bg-panel-2 px-3 py-2">
                     <dt class="text-[10px] uppercase tracking-wide text-muted-foreground">Dégâts cumulés</dt>
                     <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsDamage)}</dd>
                   </div>
-                  <div class="rounded-xl border border-border/30 bg-white/[0.025] px-3 py-2">
+                  <div class="rounded-xl border border-border/30 bg-panel-2 px-3 py-2">
                     <dt class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
                       <img class="h-4 w-4 object-contain" src={statisticsIcons.sufferedKo} alt="" />
                       KO subis
@@ -1400,18 +1215,19 @@
                     <dd class="mt-1 text-base font-semibold tabular-nums">{numberFormatter.format(selectedStatisticsKos)}</dd>
                   </div>
                 </dl>
+                {/if}
                 <p class="mt-2 text-[10px] text-muted-foreground">Les combats partiels restent consultables dans la vue Combats mais sont exclus de ces totaux. « Par combat » divise chaque total par le nombre de combats complets du personnage.</p>
               </section>
             </div>
               {:else}
                 <div class="grid min-h-0 flex-1 gap-4 md:grid-cols-[19rem_minmax(0,1fr)]">
-                  <aside class="flex min-h-0 flex-col rounded-2xl border border-border/40 bg-black/10 p-3">
+                  <aside class="flex min-h-0 flex-col rounded-2xl border border-border/40 bg-win p-3">
                     <div class="mb-3 flex items-start justify-between gap-3">
                       <div>
                         <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Historique local</p>
                         <h2 class="mt-1 text-base font-semibold">Combats</h2>
                       </div>
-                      <span class="rounded-full border border-border/40 bg-white/5 px-2 py-1 text-[10px] text-muted-foreground">
+                      <span class="rounded-full border border-border/40 bg-panel-2 px-2 py-1 text-[10px] text-muted-foreground">
                         {statisticsEncounters.length}/50
                       </span>
                     </div>
@@ -1420,11 +1236,11 @@
                       {#each statisticsEncounters as encounter (encounter.id)}
                         <button
                           type="button"
-                          class={`flex w-full items-center gap-3 rounded-xl border p-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedStatisticsEncounter?.id === encounter.id ? "border-primary/45 bg-primary/10" : "border-transparent hover:border-border/40 hover:bg-white/[0.035]"}`}
+                          class={`min-h-11 min-w-11 px-3 flex w-full items-center gap-3 rounded-xl border p-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedStatisticsEncounter?.id === encounter.id ? "border-primary/45 bg-primary/10" : "border-transparent hover:border-border/40 hover:bg-panel-2"}`}
                           aria-pressed={selectedStatisticsEncounter?.id === encounter.id}
-                          on:click={() => (selectedStatisticsEncounterId = encounter.id)}
+                          on:click={() => writeRoute({ tab: 'statistiques', combat: encounter.id })}
                         >
-                          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border/35 bg-white/5">
+                          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border/35 bg-panel-2">
                             <img class="h-7 w-7 object-contain" src={statisticsIcons.fights} alt="" />
                           </span>
                           <span class="min-w-0 flex-1">
@@ -1447,8 +1263,9 @@
                     </div>
                   </aside>
 
-                  <section class="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/40 bg-black/10 p-4">
+                  <section class="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/40 bg-win p-4">
                     {#if selectedStatisticsEncounter}
+                      <div><Button variant="ghost" on:click={() => writeRoute({ tab: 'statistiques' })}>Retour aux combats</Button></div>
                       <div class="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">Détail du combat</p>
@@ -1466,12 +1283,12 @@
                         {#each selectedStatisticsEncounterPlayers as player (player.name)}
                           {@const character = fightCharacter(player)}
                           {@const breed = character?.class_override ?? player.breed}
-                          <article class="rounded-xl border border-border/30 bg-black/20 p-3">
+                          <article class="rounded-xl border border-border/30 bg-win p-3">
                             <div class="mb-3 flex min-w-0 items-center gap-2">
                               {#if classAsset(breed)}
                                 <KikiHead {breed} sex={character?.sex} hair={character?.hair_color} skin={character?.skin_color} size={36} />
                               {:else}
-                                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-sm font-semibold">{player.name.slice(0, 1)}</span>
+                                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-panel-2 text-sm font-semibold">{player.name.slice(0, 1)}</span>
                               {/if}
                               <span class="min-w-0 flex-1 truncate text-sm font-semibold">{player.name}</span>
                               <span class="flex shrink-0 items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
@@ -1490,7 +1307,7 @@
                               {#each KIKIMETER_METRICS as metric}
                                 {@const value = metricValue(player, metric.id)}
                                 {@const width = percentOfMax(value, statisticsEncounterMaximums[metric.id])}
-                                <div class="relative min-w-0 overflow-hidden rounded-lg border border-border/25 bg-white/[0.035] px-2.5 py-2">
+                                <div class="relative min-w-0 overflow-hidden rounded-lg border border-border/25 bg-panel-2 px-2.5 py-2">
                                   <div class="absolute inset-y-0 left-0 opacity-20" style={`width: ${width}%; background-color: ${metric.color}`}></div>
                                   <div class="relative flex items-center gap-2">
                                     <img class="h-5 w-5 shrink-0 object-contain" src={metric.icon} alt="" />
@@ -1519,10 +1336,11 @@
                 </div>
               {/if}
             </div>
+            {/if}
 
             {#if classPickerCharacter}
               <div
-                class="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6 backdrop-blur-sm"
+                class="fixed inset-0 z-50 grid place-items-center bg-win p-6 backdrop-blur-sm"
                 role="presentation"
                 on:click={handleClassPickerBackdrop}
               >
@@ -1540,7 +1358,7 @@
                     <button
                       bind:this={classPickerDialog}
                       type="button"
-                      class="grid h-9 w-9 place-items-center rounded-lg text-lg text-muted-foreground hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      class="min-h-11 min-w-11 px-3 grid h-9 w-9 place-items-center rounded-lg text-lg text-muted-foreground hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       aria-label="Fermer le sélecteur de classe"
                       title="Fermer"
                       on:click={closeClassPicker}
@@ -1549,7 +1367,7 @@
                   <div class="grid grid-cols-5 gap-2 sm:grid-cols-7">
                     <button
                       type="button"
-                      class={`grid aspect-square place-items-center rounded-xl border border-dashed text-muted-foreground transition hover:border-primary/70 hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedClassBreed === null ? "border-primary bg-primary/10" : "border-border/60 bg-white/5"}`}
+                      class={`min-h-11 min-w-11 px-3 grid aspect-square place-items-center rounded-xl border border-dashed text-muted-foreground transition hover:border-primary/70 hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedClassBreed === null ? "border-primary bg-primary/10" : "border-border/60 bg-panel-2"}`}
                       aria-label="Utiliser la classe détectée automatiquement"
                       aria-pressed={selectedClassBreed === null}
                       title="Détection automatique"
@@ -1563,7 +1381,7 @@
                     {#each KIKIMETER_CLASSES as characterClass}
                       <button
                         type="button"
-                        class={`grid aspect-square place-items-center overflow-hidden rounded-xl border transition hover:border-primary/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${characterClass.id === selectedClassBreed ? "border-primary bg-primary/10" : "border-border/40 bg-white/5"}`}
+                        class={`min-h-11 min-w-11 px-3 grid aspect-square place-items-center overflow-hidden rounded-xl border transition hover:border-primary/70 hover:bg-panel-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${characterClass.id === selectedClassBreed ? "border-primary bg-primary/10" : "border-border/40 bg-panel-2"}`}
                         aria-label={`Choisir la classe ${characterClass.label}`}
                         aria-pressed={characterClass.id === selectedClassBreed}
                         title={characterClass.label}
@@ -1580,7 +1398,7 @@
                         <p class="text-sm font-medium">Sexe</p>
                         <div class="flex flex-wrap gap-2">
                           {#each [{ value: null, label: "Auto" }, { value: "male", label: "♂ Masculin" }, { value: "female", label: "♀ Féminin" }] as option}
-                            <button type="button" class="rounded-lg border border-border/50 px-3 py-1 text-xs aria-pressed:bg-primary/30" aria-pressed={appearanceDraft.sex === option.value} on:click={() => updateAppearance("sex", option.value)}>{option.label}</button>
+                            <button type="button" class="min-h-11 min-w-11 rounded-lg border border-border/50 px-3 py-1 text-xs aria-pressed:bg-primary/30" aria-pressed={appearanceDraft.sex === option.value} on:click={() => updateAppearance("sex", option.value)}>{option.label}</button>
                           {/each}
                         </div>
                       </div>
@@ -1591,7 +1409,7 @@
                           <div class="flex items-center gap-3 text-sm">
                             <label class="flex items-center gap-3">{colour.label}<input type="color" value={colour.value ?? "#ffffff"} on:input={(event) => updateAppearance(colour.field, inputValue(event), false)} on:change={() => saveAppearance()} /></label>
                             {#if appearanceDraft[colour.field]}
-                              <button type="button" class="text-xs underline" on:click={() => updateAppearance(colour.field, null)}>Couleur de la classe</button>
+                              <button type="button" class="min-h-11 min-w-11 px-3 text-xs underline" on:click={() => updateAppearance(colour.field, null)}>Couleur de la classe</button>
                             {/if}
                           </div>
                         {/if}
@@ -1607,15 +1425,15 @@
         </TabsContent>
 
         <TabsContent
-          value="profiles"
-          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
+          value="profils"
+          className="min-h-0 flex-1 overflow-y-auto border-none p-4 panel-cards"
         >
           <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+            class="settings-card space-y-3"
           >
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-semibold">Profils de détection</h2>
+                <h2 class="section-title">Profils de détection</h2>
                 <p class="text-xs text-muted-foreground">
                   Créez, chargez ou supprimez des profils pour tester différentes
                   configurations.
@@ -1632,16 +1450,16 @@
                 <div class="flex items-center gap-2">
                   <input
                     id="profile-active"
-                    class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
+                    class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-sm text-foreground"
                     placeholder="Nom du profil"
                     bind:value={profileName}
                   />
                   <Button size="sm" on:click={() => handleSaveProfile(profileName)}>
-                    Sauver
+                    Enregistrer
                   </Button>
                 </div>
                 <p class="text-[11px] text-muted-foreground">
-                  Sauvegarde ou écrase le profil indiqué avec les réglages actuels.
+                  Enregistre ou remplace le profil indiqué avec les réglages actuels.
                 </p>
               </div>
 
@@ -1649,18 +1467,16 @@
                 <label class="text-sm font-medium" for="profile-list">Profils disponibles</label>
                 <div
                   id="profile-list"
-                  class="space-y-2 rounded-lg border border-border/40 bg-black/20 p-2 text-sm"
+                  class="space-y-2 rounded-lg border border-border/40 bg-win p-2 text-sm"
                 >
-                  {#if $config?.detection_profiles && $config.detection_profiles.length > 0}
-                    {#each $config.detection_profiles as profile (profile.name)}
+                  {#if visibleProfiles.length > 0}
+                    {#each visibleProfiles as profile (profile.name)}
                       <div
-                        class="flex items-center justify-between rounded-md px-2 py-1 hover:bg-white/5"
+                        class="flex items-center justify-between rounded-md px-2 py-1 hover:bg-panel-2"
                       >
                         <div class="text-xs">
                           <p class="font-semibold">{profile.name}</p>
-                          <p class="text-[11px] text-muted-foreground">
-                            Match Threshold: {(profile.detection?.match_threshold ?? 0.1).toFixed(2)}
-                          </p>
+                          {#if profile.detection?.match_threshold != null}<p class="text-[11px] text-muted-foreground">Tolérance : <span class="num">{profile.detection.match_threshold.toFixed(2)}</span></p>{/if}
                         </div>
                         <div class="flex gap-2">
                           <Button
@@ -1675,7 +1491,7 @@
                             variant="ghost"
                             on:click={() => handleDeleteProfile(profile.name)}
                           >
-                            Suppr
+                            Supprimer
                           </Button>
                         </div>
                       </div>
@@ -1689,98 +1505,63 @@
           </section>
 
           <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+            class="settings-card space-y-3"
           >
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <h2 class="text-base font-semibold">Détection (profil)</h2>
-                <p class="text-xs text-muted-foreground">
-                  Active ou désactive la détection PASS et l&apos;OCR pour ce profil.
-                </p>
-              </div>
-              <div class="flex items-center gap-2">
-                <label class="flex items-center gap-1 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    class="h-4 w-4"
-                    checked={passDetectionEnabled}
-                    on:change={(event) =>
-                      handlePassDetectionToggle(checkboxValue(event))
-                    }
-                  />
-                  <span>PASS</span>
-                </label>
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={ocrEnabled}
-                  on:change={(event) => handleOcrToggle(checkboxValue(event))}
-                />
-                <span class="text-xs text-muted-foreground">OCR nom</span>
-              </div>
-            </div>
+            <h2 class="section-title">Détection</h2>
+            <label class="setting-row"><span><strong>Détecter le bouton Passer</strong></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></label>
+            <label class="setting-row"><span><strong>Lire le nom du personnage</strong></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></label>
             <div class="grid gap-3 md:grid-cols-3">
               <div class="space-y-1">
-                <p class="text-xs font-medium">Intervalle de détection (ms)</p>
-                <input
+                <label class="text-xs font-medium" for="scan-interval">Intervalle de détection (ms)</label>
+                <input id="scan-interval"
                   type="number"
                   min="200"
                   max="2000"
                   step="50"
-                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground"
                   value={scanInterval}
                   on:change={(event) => handleScanIntervalChange(inputValue(event))}
                 />
-                <p class="text-[11px] text-muted-foreground">
-                  Pause minimale entre deux cycles. Limite sûre&nbsp;: 200&nbsp;ms, sans rattrapage des cycles manqués.
-                </p>
               </div>
               <div class="space-y-1">
-                <p class="text-xs font-medium">Fréquence OCR (ms)</p>
-                <input
+                <label class="text-xs font-medium" for="name-interval">Fréquence de lecture du nom (ms)</label>
+                <input id="name-interval"
                   type="number"
                   min="50"
                   max="2000"
                   step="10"
-                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground"
                   value={ocrSampleInterval}
                   on:input={(event) =>
                     handleOcrSampleIntervalChange(inputValue(event))
                   }
                 />
-                <p class="text-[11px] text-muted-foreground">
-                  Intervalle entre chaque scan du nom (par défaut 100 ms).
-                </p>
               </div>
               <div class="space-y-1">
-                <p class="text-xs font-medium">Confirmations nécessaires</p>
-                <input
+                <label class="text-xs font-medium" for="name-confirmations">Confirmations nécessaires</label>
+                <input id="name-confirmations"
                   type="number"
                   min="1"
                   max="10"
                   step="1"
-                  class="w-full rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-xs text-foreground"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground"
                   value={ocrConfirmations}
                   on:input={(event) =>
                     handleOcrConfirmationsChange(inputValue(event))
                   }
                 />
-                <p class="text-[11px] text-muted-foreground">
-                  Nombre de lectures identiques avant de valider un nouveau nom (par défaut 5).
-                </p>
               </div>
             </div>
+            <details class="text-xs text-muted-foreground"><summary class="flex min-h-11 cursor-pointer items-center">Comment c'est calculé</summary><p>Pause minimale entre deux cycles. Limite sûre&nbsp;: 200&nbsp;ms, sans rattrapage des cycles manqués.</p><p>Intervalle entre chaque lecture du nom (par défaut 100 ms).</p><p>Nombre de lectures identiques avant de valider un nouveau nom (par défaut 5).</p></details>
           </section>
 
           <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+            class="settings-card space-y-3"
           >
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-semibold">Match Threshold</h2>
-                <p class="text-xs text-muted-foreground">
-                  Ajuste la tolérance de similarité du template PASS (0 = strict, 1 = très tolérant).
-                </p>
+                <h2 class="section-title">Tolérance</h2>
+                <details class="text-xs text-muted-foreground"><summary class="flex min-h-11 cursor-pointer items-center">Comment c'est calculé</summary><p>Ressemblance minimale pour reconnaître le bouton Passer (0 = strict, 1 = très tolérant).</p></details>
               </div>
             </div>
             <div class="flex flex-col gap-3 md:flex-row md:items-center">
@@ -1791,15 +1572,17 @@
                 step="0.01"
                 value={matchThreshold}
                 on:input={(event) => handleMatchThresholdChange(inputValue(event))}
-                class="w-full md:w-2/3"
+                class="range md:w-2/3"
+                aria-label="Tolérance de détection"
+                style={`--p: ${matchThreshold * 100}%`}
               />
               <div class="flex items-center gap-2">
-                <input
+                <label class="text-xs" for="tolerance-value">Tolérance</label><input id="tolerance-value"
                   type="number"
                   min="0"
                   max="1"
                   step="0.01"
-                  class="w-24 rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
+                  class="w-24 rounded-lg border border-border/40 bg-win px-3 py-2 text-sm text-foreground"
                   value={matchThresholdDisplay}
                   on:input={(event) => handleMatchThresholdChange(inputValue(event))}
                 />
@@ -1809,14 +1592,12 @@
           </section>
 
           <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+            class="settings-card space-y-3"
           >
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-semibold">Taille du template PASS</h2>
-                <p class="text-xs text-muted-foreground">
-                  Choisissez la taille de la capture du bouton PASS (recalibrée automatiquement).
-                </p>
+                <h2 class="section-title">Taille du modèle du bouton Passer</h2>
+                <details class="text-xs text-muted-foreground"><summary class="flex min-h-11 cursor-pointer items-center">Comment c'est calculé</summary><p>Choisissez la taille de la capture du bouton Passer (recalibrée automatiquement).</p></details>
               </div>
             </div>
             <div class="flex flex-col gap-3 md:flex-row md:items-center">
@@ -1832,12 +1613,12 @@
                 {/each}
               </div>
               <div class="flex items-center gap-2">
-                <input
+                <label class="text-xs" for="template-size">Taille du modèle (px)</label><input id="template-size"
                   type="number"
                   min="12"
                   max="256"
                   step="1"
-                  class="w-24 rounded-lg border border-border/40 bg-black/30 px-3 py-2 text-sm text-foreground"
+                  class="w-24 rounded-lg border border-border/40 bg-win px-3 py-2 text-sm text-foreground"
                   bind:value={templateSize}
                   on:input={() => handleTemplateSizeChange(templateSize)}
                 />
@@ -1847,13 +1628,13 @@
           </section>
 
           <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
+            class="settings-card space-y-3"
           >
             <div class="flex items-center justify-between gap-3">
               <div>
-                <h2 class="text-base font-semibold">Calibration des zones (profil)</h2>
+                <h2 class="section-title">Zones à calibrer</h2>
                 <p class="text-xs text-muted-foreground">
-                  Ajuste PASS, le nom actif, la timeline et PA/PM. Chaque région est sauvée dans le profil actif.
+                  Ajuste le bouton Passer, le nom actif, la timeline et PA/PM. Chaque région est sauvée dans le profil actif.
                 </p>
                 <p class="text-[11px] text-muted-foreground">
                   Le marqueur Boutique reste une heuristique automatique avec une zone de secours interne.
@@ -1862,7 +1643,7 @@
               <Button size="sm" on:click={openCalibrator}>Calibrer</Button>
             </div>
             <div
-              class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/40 bg-black/20 px-3 py-3"
+              class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/40 bg-win px-3 py-3"
             >
               <div>
                 <p class="text-sm font-medium">Région actuelle</p>
@@ -1881,7 +1662,7 @@
               </div>
               <div class="flex gap-2">
                 <Button size="sm" variant="secondary" on:click={copyPassRegion}
-                  >Copier PASS</Button
+                  >Copier la zone Passer</Button
                 >
                 <Button
                   size="sm"
@@ -1889,7 +1670,7 @@
                   on:click={resetPassRegion}
                   disabled={!$config?.detection?.pass_region}
                 >
-                  Réinitialiser PASS
+                  Réinitialiser la zone Passer
                 </Button>
               </div>
             </div>
@@ -1897,110 +1678,37 @@
         </TabsContent>
 
         <TabsContent
-          value="aux"
-          className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-0 pr-1"
+          value="diagnostic"
+          className="min-h-0 flex-1 overflow-y-auto border-none p-4 panel-cards"
         >
-          <section
-            class="space-y-3 rounded-2xl border border-border/40 bg-black/10 p-4"
-          >
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <h2 class="text-base font-semibold">Affichage overlay</h2>
-                <p class="text-xs text-muted-foreground">
-                  Contrôle ce qui s'affiche dans la fenêtre auxiliaire.
-                </p>
-              </div>
+          <section class="settings-card">
+            <h2 class="section-title">Autorisations</h2>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-3"><strong>Accès à l’écran et accessibilité</strong><span class="rounded-full border px-3 py-1 text-xs font-semibold" style:color={!$runtime ? 'hsl(var(--muted-foreground))' : $runtime.permission === 'granted' ? 'var(--ok)' : 'var(--warn)'}>{$runtime ? ($runtime.permission === 'granted' ? 'Autorisé' : 'À autoriser') : 'non mesuré'}</span></div>
+              {#if $runtime && $runtime.permission !== 'granted'}<Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button>{/if}
             </div>
-
-            <div class="grid gap-3 md:grid-cols-2">
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showCheckFlash}
-                  on:change={(event) => handleAuxToggle('flash', checkboxValue(event))}
-                />
-                <span>Flash de vérification</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showFightFlag}
-                  on:change={(event) => handleAuxToggle('fight', checkboxValue(event))}
-                />
-                <span>État Fight</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showPassFlag}
-                  on:change={(event) => handleAuxToggle('pass', checkboxValue(event))}
-                />
-                <span>État Pass</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showPassSimilarity}
-                  on:change={(event) => handleAuxToggle('similarity', checkboxValue(event))}
-                />
-                <span>Seuil (similarité)</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showPassPreview}
-                  on:change={(event) => handleAuxToggle('preview', checkboxValue(event))}
-                />
-                <span>Vignette PASS</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showNameOcr}
-                  on:change={(event) => handleAuxToggle('name', checkboxValue(event))}
-                />
-                <span>Texte OCR</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  checked={showOcrDebug}
-                  on:change={(event) => handleAuxToggle('ocr_debug', checkboxValue(event))}
-                />
-                <span>Compteur OCR</span>
-              </label>
+          </section>
+          <section class="settings-card">
+            <h2 class="section-title">Détails techniques dans la notification</h2>
+            <p class="text-xs text-muted-foreground">Choisissez ce que la notification affiche quand les détails techniques sont activés.</p>
+            <div class="grid gap-x-4 md:grid-cols-2">
+              <label class="setting-row"><span><strong>Signal à chaque vérification</strong></span><Switch checked={showCheckFlash} ariaLabel="Signal à chaque vérification" on:change={(event) => handleAuxToggle('flash', event.detail)} /></label>
+              <label class="setting-row"><span><strong>En combat ou non</strong></span><Switch checked={showFightFlag} ariaLabel="En combat ou non" on:change={(event) => handleAuxToggle('fight', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Bouton Passer visible ou non</strong></span><Switch checked={showPassFlag} ariaLabel="Bouton Passer visible ou non" on:change={(event) => handleAuxToggle('pass', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Ressemblance mesurée</strong></span><Switch checked={showPassSimilarity} ariaLabel="Ressemblance mesurée" on:change={(event) => handleAuxToggle('similarity', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Image du bouton Passer</strong></span><Switch checked={showPassPreview} ariaLabel="Image du bouton Passer" on:change={(event) => handleAuxToggle('preview', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Nom lu</strong></span><Switch checked={showNameOcr} ariaLabel="Nom lu" on:change={(event) => handleAuxToggle('name', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Nombre de lectures</strong></span><Switch checked={showOcrDebug} ariaLabel="Nombre de lectures" on:change={(event) => handleAuxToggle('ocr_debug', event.detail)} /></label>
             </div>
           </section>
         </TabsContent>
 
-        <TabsContent
-          value="logs"
-          className="mt-4 flex flex-1 flex-col overflow-hidden rounded-2xl border border-border/40 bg-black/10"
-        >
-          <div class="flex-1 overflow-auto p-4">
-            {#if $logs.length === 0}
-              <p class="text-sm text-muted-foreground">
-                Aucun log pour le moment.
-              </p>
-            {:else}
-              <ul class="space-y-2 text-xs">
-                {#each $logs as entry, idx}
-                  <li
-                    class="rounded-md border border-border/30 bg-black/20 px-3 py-2 font-mono"
-                  >
-                    {entry}
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-          </div>
+        <TabsContent value="journal" className="min-h-0 flex-1 overflow-y-auto border-none p-4">
+          <section class="settings-card">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 class="section-title !mb-0">Journal de WakFocus</h2><Button variant="ghost" on:click={copyJournal}>Copier le journal</Button></div>
+            {#if $logs.length === 0}<p class="text-sm text-muted-foreground">Rien pour l'instant. Le journal se remplit quand un tour commence.</p>
+            {:else}<ol class="journal-list">{#each $logs as entry}{@const line = describeLogLine(entry)}<li><time class="num">{line.time}</time><span>{line.text}</span></li>{/each}</ol>{/if}
+          </section>
         </TabsContent>
       </Tabs>
     {/if}
@@ -2008,3 +1716,35 @@
 
   <Toaster />
 </div>
+<style>
+.titlebar { position:relative; background:linear-gradient(90deg, color-mix(in srgb, var(--wakfu-accent) 15%, transparent), color-mix(in srgb, #a663db 14%, transparent)); }
+.titlebar::before { content:""; position:absolute; inset:0 100px 0 46%; pointer-events:none; background:var(--dz-accent-2) 0 0 / 8px 8px; mask:linear-gradient(90deg,transparent,#000); opacity:.5; }
+.section-title { font-family: "Bricolage Grotesque", sans-serif; font-size:1rem; font-weight:700; margin-bottom:10px; }
+.now-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+.fig, .settings-card { min-width:0; border:1px solid hsl(var(--border)); border-radius:10px; background:hsl(var(--card)); padding:14px; }
+.fig { display:flex; flex-direction:column; gap:4px; min-height:92px; }
+.fig-label, .setting-row small { color:hsl(var(--muted-foreground)); font-size:12px; }
+.figure { color:var(--wakfu-accent); font-size:22px; }
+.win-tile.turn { border-color:hsl(var(--primary)); box-shadow:inset 4px 0 hsl(var(--primary)); }
+.win-tile :global(button) { margin-top:auto; }
+.settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+:global(.panel-cards > * + *) { margin-top:14px; }
+.setting-row { display:flex; min-height:58px; align-items:center; gap:16px; border-bottom:1px solid hsl(var(--border)); cursor:pointer; }
+.setting-row > span { flex:1; display:grid; gap:2px; font-size:14px; }
+.todo { padding:12px 14px 12px 25px; border:1px solid hsl(var(--border)); border-left:8px solid hsl(var(--primary)); border-radius:10px; background-image:var(--dz-stasis-1); }
+.todo h2 { font-family:"Bricolage Grotesque",sans-serif; font-weight:700; margin-bottom:6px; }
+.todo > div { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+.journal-list { display:grid; gap:4px; }
+.journal-list li { display:flex; gap:12px; padding:8px; border-left:2px solid hsl(var(--border)); overflow-wrap:anywhere; }
+.history-bar { position:relative; background:var(--bar-color); }
+.history-bar::after { content:""; position:absolute; right:0; top:0; bottom:0; width:min(24px, 100%); background:var(--bar-dither); }
+.journal-list time { color:hsl(var(--muted-foreground)); }
+:global(#panel-statistiques input:not([type=color])), :global(#panel-profils input:not([type=color])), :global(#panel-diagnostic input:not([type=color])) { min-height:46px; }
+:global(#panel-profils input[type=range]) { accent-color:var(--wakfu-accent); }
+:global(#panel-kikimeter section), :global(#panel-profils section), :global(#panel-diagnostic section), :global(#panel-statistiques aside), :global(#panel-statistiques section) { background-color:hsl(var(--card)); border-color:hsl(var(--border)); }
+:global(.light #panel-statistiques button.text-muted-foreground) { color:hsl(var(--foreground)); }
+:global(.light #panel-statistiques .text-red-300), :global(.light #panel-statistiques .text-red-200), :global(.light #panel-statistiques .text-red-100) { color:var(--danger); }
+:global(.light #panel-statistiques .text-amber-300), :global(.light #panel-statistiques .text-amber-200) { color:var(--warn); }
+:global(.light #panel-statistiques .text-emerald-300), :global(.light #panel-statistiques .text-emerald-200) { color:var(--ok); }
+@media (max-width:700px) { .settings-grid { grid-template-columns:1fr; } .todo > div { flex-wrap:wrap; } }
+</style>

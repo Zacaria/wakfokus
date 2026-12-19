@@ -56,7 +56,7 @@ impl Default for UserConfig {
             overlay: OverlayConfig::default(),
             kikimeter: KikimeterConfig::default(),
             stratfu: StratfuConfig::default(),
-            ui_defaults_version: 1,
+            ui_defaults_version: 2,
         }
     }
 }
@@ -911,6 +911,10 @@ fn normalize_profiles(config: &mut UserConfig) {
         }
         config.ui_defaults_version = 1;
     }
+    if config.ui_defaults_version < 2 {
+        config.theme = Theme::Dark;
+        config.ui_defaults_version = 2;
+    }
     config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
     config.detection.ocr_sample_interval_ms =
         clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
@@ -1187,7 +1191,7 @@ mod tests {
         normalize_profiles(&mut legacy);
         assert!(!legacy.aux_window.visible);
         assert!(legacy.kikimeter.visible);
-        assert_eq!(legacy.ui_defaults_version, 1);
+        assert_eq!(legacy.ui_defaults_version, 2);
 
         let mut customized = UserConfig {
             aux_window: AuxWindowConfig {
@@ -1204,7 +1208,19 @@ mod tests {
         normalize_profiles(&mut customized);
         assert!(!customized.aux_window.visible);
         assert!(!customized.kikimeter.visible);
-        assert_eq!(customized.ui_defaults_version, 1);
+        assert_eq!(customized.ui_defaults_version, 2);
+    }
+
+    #[test]
+    fn legacy_theme_defaults_to_dark_once() {
+        let mut config = UserConfig { theme: Theme::Light, ui_defaults_version: 1, ..UserConfig::default() };
+        normalize_profiles(&mut config);
+        assert_eq!(config.theme, Theme::Dark);
+        assert_eq!(config.ui_defaults_version, 2);
+        config.theme = Theme::Light;
+        normalize_profiles(&mut config);
+        assert_eq!(config.theme, Theme::Light);
+        assert_eq!(UserConfig::default().ui_defaults_version, 2);
     }
 
     #[test]

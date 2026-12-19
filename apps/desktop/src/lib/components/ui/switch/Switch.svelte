@@ -21,7 +21,7 @@
   aria-checked={checked}
   aria-label={ariaLabel}
   class={cn(
-    'inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+    'switch inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-ring',
     checked ? 'bg-primary' : 'bg-muted',
     disabled && 'cursor-not-allowed opacity-60',
     className
@@ -36,3 +36,8 @@
     )}
   />
 </button>
+<style>
+.switch { position: relative; border-color: var(--line); }
+.switch::before { content: ''; position: absolute; inset: -10px 0; }
+.switch[aria-checked="true"] { background-color: hsl(var(--primary)); background-image: var(--dz-accent-3); }
+</style>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { demo, subscribe, loadCatalog, loadMonsters, selectDungeon, refreshCatalog } from './lib/stratfu-client';
+  import { demo, subscribe, loadCatalog, loadMonsters, loadState, selectDungeon, refreshCatalog } from './lib/stratfu-client';
   import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, stripMarkup, elementKeys, monsterImages, stasisBonus, isInert, spellsByDanger, rangeLabel, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
 
   export let scale = 100;
@@ -40,7 +40,14 @@
   let catalog: Catalog = {generatedAt:'', dungeons:[]};
   let monsters: Record<string, Monster> = {};
   let tab: 'monsters' | 'dungeon' = 'dungeon';
+  function tabKeys(event: KeyboardEvent) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    tab = event.key === 'Home' ? 'monsters' : event.key === 'End' ? 'dungeon' : tab === 'monsters' ? 'dungeon' : 'monsters';
+    requestAnimationFrame(() => (panel.querySelector('[role=tab][aria-selected=true]') as HTMLElement)?.focus());
+  }
   let initialTab = false;
+  let failedIcon = '';
   let stasis = 3;
   let curve: Curve = 'salles';
   let settingsOpen = false;
@@ -64,6 +71,18 @@
     requestAnimationFrame(() => (group?.querySelectorAll<HTMLElement>('[role="radio"]')[next])?.focus());
   }
   let picker = false, search = '', error = '', busy = false;
+  let loading = true;
+  let offline = !navigator.onLine;
+  async function retryData() {
+    if (busy) return;
+    busy = true;
+    try {
+      const [nextCatalog, nextMonsters, nextState] = await Promise.all([loadCatalog(), loadMonsters(), loadState()]);
+      catalog = nextCatalog; monsters = nextMonsters.monsters; state = nextState;
+      error = ''; offline = false;
+    } catch { offline = true; }
+    finally { busy = false; loading = false; }
+  }
   const labels = [['fire','Feu'],['water','Eau'],['earth','Terre'],['air','Air']];
   const iconKeys: Record<string,string> = {...elementKeys, Stasis:'stasis', Neutre:'physical'};
   const format = (n: number) => n.toLocaleString('fr-FR');
@@ -84,7 +103,8 @@
   function portrait(name: string) { return imagePath(dungeon?.monsters.find(m => m.name.toLocaleLowerCase('fr') === name.toLocaleLowerCase('fr'))?.portrait); }
   let imageStep: Record<string, number> = {};
   function nextImage(key: string) { imageStep = {...imageStep, [key]: (imageStep[key] || 0) + 1}; }
-  function hideImage(event: Event) { (event.currentTarget as HTMLImageElement).style.display = 'none'; }
+  let portraitFailed = false;
+  $: if (dungeon?.slug) portraitFailed = false;
   async function pick(slug: string | null) {
     try {
       if (demo) state = {...state, dungeonSlug: slug, manual: slug !== null};
@@ -107,9 +127,11 @@
     const observer = new ResizeObserver(measure);
     const overlay = panel.closest('.meter-overlay'); if (overlay) observer.observe(overlay);
     let unlisten: (() => void) | undefined; let disposed = false; let catalogVersion = ''; let fetchedAt: string | null | undefined; let request = 0;
-    const reload = () => { const id = ++request; void loadMonsters().then(data => { if (!disposed && id === request) monsters = data.monsters; }).catch(() => { if (!disposed && id === request) error = 'Données des monstres indisponibles'; }); };
+    const markOffline = () => { offline = true; };
+    window.addEventListener('offline', markOffline);
+    const reload = () => { const id = ++request; void loadMonsters().then(data => { if (!disposed && id === request) monsters = data.monsters; }).catch(() => { if (!disposed && id === request) offline = true; }); };
     reload();
-    void loadCatalog().then(value => { if (!disposed) catalog = value; }).catch(() => { if (!disposed) error = 'Catalogue indisponible'; });
+    void loadCatalog().then(value => { if (!disposed) catalog = value; }).catch(() => { if (!disposed) offline = true; }).finally(() => { if (!disposed) loading = false; });
     void subscribe(value => {
       state = value;
       if (!initialTab) { tab = value.monsters.length ? 'monsters' : 'dungeon'; initialTab = true; }
@@ -117,16 +139,16 @@
       if (catalogVersion && version !== catalogVersion) void loadCatalog().then(value => { if (!disposed) catalog = value; }).catch(() => {});
       catalogVersion = version;
       const next = value.monsterData?.fetchedAt; if (next !== fetchedAt) { fetchedAt = next; reload(); }
-    }).then(fn => { if (disposed) fn(); else unlisten = fn; }).catch(() => { if (!disposed) error = 'État du combat indisponible'; });
-    return () => { disposed = true; unlisten?.(); observer.disconnect(); window.removeEventListener('resize', measure); };
+    }).then(fn => { if (disposed) fn(); else unlisten = fn; }).catch(() => { if (!disposed) offline = true; });
+    return () => { disposed = true; unlisten?.(); observer.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('offline', markOffline); };
   });
 </script>
 
 <div class="panel-shell">
 <section class="panel" bind:this={panel} style:max-height={`${autoMax}px`} style:height={savedHeight === null ? 'auto' : `${bound(savedHeight)}px`} aria-label="Monstres et donjon">
-  <div class="tabs">
-    <button class:active={tab === 'monsters'} on:click={() => tab = 'monsters'}>Monstres</button>
-    <button class:active={tab === 'dungeon'} on:click={() => tab = 'dungeon'}>Donjon</button>
+  <div class="tabs" role="tablist" aria-label="Aide de combat">
+    <button role="tab" aria-selected={tab === 'monsters'} tabindex={tab === 'monsters' ? 0 : -1} class:active={tab === 'monsters'} on:keydown={tabKeys} on:click={() => tab = 'monsters'}>Monstres</button>
+    <button role="tab" aria-selected={tab === 'dungeon'} tabindex={tab === 'dungeon' ? 0 : -1} class:active={tab === 'dungeon'} on:keydown={tabKeys} on:click={() => tab = 'dungeon'}>Donjon</button>
     {#if tab === 'monsters'}<div class="spacer"></div><button type="button" class="difficulty" data-testid="difficulty-trigger" bind:this={settingsTrigger} aria-expanded={settingsOpen} aria-controls="kiki-difficulty" title="Difficulté utilisée pour les PV et les dégâts" on:click={() => settingsOpen = !settingsOpen}><span>Stasis <b>{stasis}</b> · {curveLabel}</span><svg class:open={settingsOpen} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>{/if}
   </div>
   {#if tab === 'monsters' && settingsOpen}
@@ -137,9 +159,11 @@
       <div class="segmented" role="radiogroup" aria-label="Type de donjon">{#each curves as option}<button type="button" role="radio" aria-checked={curve === option.value} tabindex={curve === option.value ? 0 : -1} title={option.label} on:click={() => setDifficulty(stasis, option.value)} on:keydown={event => radioKeys(event, curves.length, curves.findIndex(c => c.value === curve), index => setDifficulty(stasis, curves[index].value))}>{option.label}</button>{/each}</div>
     </div>
   {/if}
-  {#if error}<p class="warning">{error}</p>{/if}
+  {#if loading}<p class="muted" role="status">Chargement des données…</p>{/if}
+  {#if offline}<p class="warning" role="alert">Fiches indisponibles hors ligne <button class="text-button" on:click={retryData} disabled={busy}>Réessayer</button></p>{/if}
+  {#if error}<p class="warning" role="alert">{error} <button class="text-button" on:click={refresh}>Réessayer</button></p>{/if}
   {#if tab === 'monsters'}
-    {#if !grouped.length}<p class="muted empty">Aucun monstre en combat</p>{/if}
+    {#if !loading && !grouped.length}<p class="muted empty">Aucun monstre en combat</p>{/if}
     {#each fighters as {mob, info} (mob.breed)}
       {@const level = mob.level ?? info?.level[0] ?? 0}
       {@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}
@@ -173,7 +197,7 @@
       <div class="inert" aria-label="Objets et invocations sans sorts">{#each inert as {mob, info} (mob.breed)}{@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}<span class="inert-chip" title={`${info?.name || mob.name} : aucun sort`}>{#if source}{#key source}<img src={source} alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{/if}{info?.name || mob.name}{#if mob.count > 1} ×{mob.count}{/if}</span>{/each}</div>
     {/if}
   {:else}
-    <div class="row entry">{#if dungeon && imagePath(dungeon.icon)}<img class="portrait" src={imagePath(dungeon.icon)} alt="" on:error={hideImage} />{/if}<div><strong class="name">{dungeon?.name || 'Donjon'}</strong><div class="muted">{dungeon ? `Boss · ${dungeon.bossName}` : 'Choisir un donjon'}</div></div><div class="spacer"></div>{#if dungeon}<button class="text-button" on:click={() => picker = !picker}>Changer</button>{/if}{#if state.manual}<button class="text-button" on:click={() => pick(null)}>Auto</button>{/if}</div>
+    <div class="row entry">{#if dungeon && imagePath(dungeon.icon) && failedIcon !== dungeon.icon}<img class="portrait" src={imagePath(dungeon.icon)} alt="" on:error={() => failedIcon = dungeon?.icon ?? ''} />{:else if dungeon}<span class="portrait mob-fallback" aria-hidden="true"></span>{/if}<div><strong class="name">{dungeon?.name || 'Donjon'}</strong><div class="muted">{dungeon ? `Boss · ${dungeon.bossName}` : 'Choisir un donjon'}</div></div><div class="spacer"></div>{#if dungeon}<button class="text-button" on:click={() => picker = !picker}>Changer</button>{/if}{#if state.manual}<button class="text-button" on:click={() => pick(null)}>Auto</button>{/if}</div>
     {#if picker || !dungeon}<input type="search" placeholder="Rechercher un donjon" aria-label="Rechercher un donjon" bind:value={search} /><div class="choices">{#each filtered as option}<button class="text-button" on:click={() => pick(option.slug)}>{option.name}</button>{:else}<span class="muted">Aucun résultat</span>{/each}</div>
     {:else}
       {#if dungeon.mechanic && (dungeon.mechanic.title || dungeon.mechanic.text)}<section class="entry"><strong>{stripMarkup(dungeon.mechanic.title)}</strong><p>{stripMarkup(dungeon.mechanic.text)}</p>{#if dungeon.mechanic.warning}<p class="warning">{stripMarkup(dungeon.mechanic.warning)}</p>{/if}{#each dungeon.mechanic.items || [] as item}<p><strong>{stripMarkup(item.title)}</strong> {stripMarkup(item.text)}</p>{/each}</section>{/if}
@@ -183,60 +207,61 @@
   <footer><span title={`Stratégies Stratfu du ${dateFr(generated)} · vérifiées à ${timeFr(state.catalog.checkedAt)} · données Stratf'Overlay du ${dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}`}>{status}{state.catalog.checkedAt ? ` · vérifiées à ${timeFr(state.catalog.checkedAt)}` : ''} · source stratfu.fr</span><button class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></footer>
 </section>
 <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
-<div class="resize-grip" role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
+<div class="resize-grip" role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" title="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
 </div>
 
 <style>
-  .panel { border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-  .resize-grip { height:8px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; }
+  .panel { background: rgba(11,14,22,.96); border-radius: 8px; border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+  .resize-grip { height:44px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; }
   .resize-grip span { width:24px; height:3px; border-radius:3px; background:rgba(255,255,255,.4); }
   .resize-grip:focus-visible { outline:2px solid #52c9ef; }
   .tabs,.row { display:flex; align-items:center; gap:5px; }
   button,input { font:inherit; color:inherit; } button { cursor:pointer; }
   button:focus-visible { outline:2px solid #52c9ef; outline-offset:1px; }
-  .tabs button { background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.62); font-size:9px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
-  .tabs button.active { color:white; border-bottom-color:#52c9ef; }
-  .tabs .difficulty { display:inline-flex; align-items:center; gap:6px; min-height:26px; padding:0 8px 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:13px; background:rgba(255,255,255,.06); color:rgba(245,247,249,.85); font-size:10px; letter-spacing:0; text-transform:none; }
+  .tabs button { min-height:44px; min-width:44px; background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.9); font-size:11px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
+  .tabs button.active { color:#52c9ef; border-bottom-color:#52c9ef; font-weight:700; }
+  .tabs .difficulty { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 8px 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:13px; background:rgba(255,255,255,.06); color:rgba(245,247,249,.85); font-size:11px; letter-spacing:0; text-transform:none; }
   .tabs .difficulty:hover, .tabs .difficulty[aria-expanded="true"] { background:rgba(82,201,239,.16); border-color:rgba(82,201,239,.45); }
   .difficulty b { color:white; } .difficulty svg { transition:transform .15s ease; } .difficulty svg.open { transform:rotate(180deg); }
   .settings { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:6px 8px; padding:8px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
-  .settings-label { color:rgba(245,247,249,.62); font-size:9px; letter-spacing:.08em; text-transform:uppercase; }
+  .settings-label { color:rgba(245,247,249,.9); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
   .segmented { display:flex; padding:2px; gap:2px; border-radius:8px; background:rgba(0,0,0,.25); }
-  .segmented button { flex:1 1 0; min-width:0; min-height:32px; padding:0 4px; border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.7); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .segmented button { flex:1 1 0; min-width:0; min-height:44px; padding:0 4px; border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.7); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .segmented.stasis { display:grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); }
   .segmented.stasis button { font-size:11px; }
   .segmented button:hover { background:rgba(255,255,255,.08); color:white; }
   .segmented button[aria-checked="true"] { background:#52c9ef; color:#0d1b22; font-weight:700; }
   .segmented button:focus-visible { outline-offset:-2px; outline-color:white; }
-  input { background:rgba(255,255,255,.075); border:0; border-radius:4px; padding:4px; font-size:10px; width:100%; margin-top:5px; }
+  input { min-height:44px; background:rgba(255,255,255,.075); border:0; border-radius:4px; padding:4px; font-size:11px; width:100%; margin-top:5px; }
   .spacer { flex:1; } .entry { padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); } .portrait { width:30px; height:30px; border-radius:50%; object-fit:cover; }
-  .name { color:white; font-size:12px; } .muted,footer { color:rgba(245,247,249,.62); font-size:10px; } .empty { padding:8px 2px; }
+  .name { color:white; font-size:12px; } .muted,footer { color:rgba(245,247,249,.9); font-size:11px; } .empty { padding:8px 2px; }
   p { margin:4px 0; }
   .sheet { display:grid; grid-template-columns:36px minmax(0,1fr); column-gap:8px; row-gap:4px; padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
   .mob-image { grid-row:1 / span 2; width:36px; height:36px; border-radius:8px; background:rgba(255,255,255,.06); object-fit:contain; }
   .mob-fallback { display:grid; place-items:center; color:rgba(245,247,249,.7); font-weight:700; font-size:15px; }
   .identity { display:flex; align-items:baseline; gap:6px; min-width:0; }
   .identity .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-  .count { color:#8ee3fa; font-weight:700; font-size:11px; } .level { color:rgba(245,247,249,.55); font-size:10px; white-space:nowrap; }
-  .hp { margin-left:auto; color:white; font-size:13px; white-space:nowrap; } .hp small { font-size:9px; color:rgba(245,247,249,.62); font-weight:600; }
+  .count { color:#8ee3fa; font-weight:700; font-size:11px; } .level { color:rgba(245,247,249,.9); font-size:11px; white-space:nowrap; }
+  .hp { margin-left:auto; color:white; font-size:13px; white-space:nowrap; } .hp small { font-size:11px; color:rgba(245,247,249,.9); font-weight:600; }
   .vitals { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
   .res-chip { display:inline-flex; align-items:center; gap:2px; min-width:44px; padding:1px 4px 1px 2px; border-radius:4px; background:rgba(255,255,255,.07); font-weight:700; color:white; white-space:nowrap; }
-  .res-chip small { font-size:9px; font-weight:600; color:rgba(245,247,249,.6); } .res-chip.weak { color:#f6b26b; }
+  .res-chip small { font-size:11px; font-weight:600; color:rgba(245,247,249,.9); } .res-chip.weak { color:#f6b26b; }
   .ap { display:inline-flex; align-items:center; gap:2px; margin-left:auto; font-weight:700; color:white; } .ap img:nth-of-type(2) { margin-left:5px; }
-  .armor { color:rgba(245,247,249,.7); font-size:10px; white-space:nowrap; }
+  .armor { color:rgba(245,247,249,.7); font-size:11px; white-space:nowrap; }
   .res-chip img, .pill img, .picto, .ap img, .inert-chip img { display:inline-block; vertical-align:middle; flex:none; }
   .spells { grid-column:1 / -1; list-style:none; margin:2px 0 0; padding:0; display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; column-gap:8px; }
   .spells li { display:contents; }
   .spells li > span:not(.spell-effects) { padding:3px 0; border-top:1px solid rgba(255,255,255,.04); display:flex; align-items:center; }
   .spells li > .spell-name { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgba(245,247,249,.92); }
   .spell-cost { gap:2px; color:rgba(245,247,249,.75); justify-content:flex-end; }
-  .spell-range { color:rgba(245,247,249,.75); justify-content:flex-end; white-space:nowrap; } .spell-range small { font-size:9px; color:rgba(245,247,249,.5); }
+  .spell-range { color:rgba(245,247,249,.75); justify-content:flex-end; white-space:nowrap; } .spell-range small { font-size:11px; color:rgba(245,247,249,.9); }
   .spell-hits { gap:3px; justify-content:flex-end; flex-wrap:wrap; }
-  .spell-effects { grid-column:1 / -1; color:rgba(245,247,249,.55); font-size:10px; padding:0 0 3px 8px; margin-top:-2px; }
-  .pill { display:inline-flex; align-items:center; gap:2px; font-size:10px; font-weight:700; border-radius:4px; padding:1px 4px 1px 2px; background:rgba(255,255,255,.1); color:white; white-space:nowrap; } .pill.fire { background:#f0754f44; } .pill.water { background:#4fb3f044; } .pill.earth { background:#c59a5b44; } .pill.air { background:#5fd39a44; }
+  .spell-effects { grid-column:1 / -1; color:rgba(245,247,249,.9); font-size:11px; padding:0 0 3px 8px; margin-top:-2px; }
+  .pill { display:inline-flex; align-items:center; gap:2px; font-size:11px; font-weight:700; border-radius:4px; padding:1px 4px 1px 2px; background:rgba(255,255,255,.1); color:white; white-space:nowrap; } .pill.fire { background:#f0754f44; } .pill.water { background:#4fb3f044; } .pill.earth { background:#c59a5b44; } .pill.air { background:#5fd39a44; }
   .no-sheet { margin:0; align-self:center; }
   .inert { display:flex; flex-wrap:wrap; gap:4px; padding:7px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
-  .inert-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 6px 2px 3px; border-radius:10px; background:rgba(255,255,255,.05); color:rgba(245,247,249,.62); font-size:10px; }
+  .inert-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 6px 2px 3px; border-radius:10px; background:rgba(255,255,255,.05); color:rgba(245,247,249,.9); font-size:11px; }
   .inert-chip img { border-radius:3px; object-fit:contain; }
-  .text-button { border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.72); font-size:10px; padding:4px 6px; } .text-button:hover { background:rgba(255,255,255,.09); } .choices { max-height:150px; overflow:auto; display:flex; flex-direction:column; align-items:stretch; } .choices button { text-align:left; } .warning { border-left:2px solid #d6a441; padding-left:6px; } summary { color:#8ee3fa; cursor:pointer; }
-  footer { display:flex; align-items:center; gap:6px; padding:6px 2px; font-size:9px; } footer span { flex:1; min-width:0; }
+  .text-button { min-height:44px; min-width:44px; border:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.72); font-size:11px; padding:4px 6px; } .text-button:hover { background:rgba(255,255,255,.09); } .choices { max-height:150px; overflow:auto; display:flex; flex-direction:column; align-items:stretch; } .choices button { text-align:left; } .warning { border-left:2px solid #d6a441; padding-left:6px; } summary { min-height:44px; display:flex; align-items:center; color:#8ee3fa; cursor:pointer; }
+  footer { display:flex; align-items:center; gap:6px; padding:6px 2px; font-size:11px; } footer span { flex:1; min-width:0; }
 </style>

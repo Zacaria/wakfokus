@@ -1,0 +1,53 @@
+# UI/UX de WakFocus
+
+Direction retenue le 19 décembre 2026 : **Stasis**. Elle est appliquée à toutes les fenêtres. Ce document décrit ce qu'elle fixe, les règles que chaque écran respecte et la commande qui les vérifie.
+
+## La direction Stasis
+
+Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que l'équipe produit (dégâts infligés), le violet ce qu'elle encaisse (dégâts reçus). Le vert porte les soins, le bleu les boucliers et le tour en cours.
+
+- **Couleurs** : variables dans `apps/desktop/src/app.css` (`--dealt`, `--received`, `--healing`, `--shields`, `--turn`, `--panel`, `--line`…), exposées à Tailwind dans `tailwind.config.cjs`. Les couleurs des barres du Kikimeter lisent ces variables (`lib/kikimeter.ts`).
+- **Polices** : Bricolage Grotesque (titres), Instrument Sans (texte), JetBrains Mono (chiffres). Elles sont embarquées (`@fontsource-variable/*`) : l'interface s'affiche hors ligne.
+- **Trame** : dither de Bayer 4 × 4 dessiné dans un canvas (`lib/dither.ts`). Elle porte une information : le bout d'une barre, le personnage dont c'est le tour, un bloc en attente.
+- **Mouvement** : Motion (`lib/motion.ts`). Les animations jouent aussi sous « Réduire les animations », 1,6 fois plus lentes, sans pulsation ni flash.
+- **Thèmes** : sombre par défaut, clair disponible dans Paramètres. Les fenêtres posées sur le jeu (Kikimeter, notification, pastille, calibrage) restent sombres dans les deux thèmes.
+
+## Surfaces
+
+| Surface | Fichier | Taille de fenêtre |
+| --- | --- | --- |
+| Fenêtre principale, onglets Paramètres, Kikimeter, Statistiques, Profils, Diagnostic, Journal | `apps/desktop/src/App.svelte` | 1040 × 720, minimum 820 × 620 |
+| Calibrage du bouton PASS | `CalibrationOverlay.svelte` | plein écran |
+| Kikimeter par-dessus le jeu | `Kikimeter.svelte`, `KikiHead.svelte` | 420 × 260, redimensionnable |
+| Monstres et donjon (Stratfu) | `KikimeterStratfu.svelte` | dans le Kikimeter |
+| Pastille de réouverture | `KikimeterHandle.svelte` | 30 × 30 |
+| Notification de tour | `Overlay.svelte` | 420 × 180 |
+
+## Règles tenues par chaque écran
+
+| Règle | Référence | Dans WakFocus |
+| --- | --- | --- |
+| Vue d'ensemble d'abord | Shneiderman, « The Eyes Have It » | Paramètres s'ouvre sur « Maintenant » : fenêtres Wakfu, à qui le tour, combat en cours, état du journal. Les réglages viennent dessous. |
+| Détail à la demande | Nielsen Norman Group, progressive disclosure | Chaque réglage de détection s'explique sous « Comment c'est calculé », replié par défaut. |
+| Ce qui demande une action | NN/g, visibilité de l'état du système | Le bloc « En attente de vous » apparaît seulement quand l'app attend une action, depuis tous les onglets, avec un badge sur l'onglet concerné. |
+| Clavier | W3C ARIA APG, Tabs | Flèches, Début et Fin changent d'onglet. Le focus est toujours visible. |
+| États explicites | NN/g, heuristique 1 | Chargement, vide, erreur et succès ont chacun leur texte. Une valeur absente s'écrit « non mesuré », jamais 0. Un combat partiel le dit sur sa ligne. |
+| Mots concrets, un mot par chose | NN/g, cohérence et standards | Kikimeter, notification, journal, premier plan, tolérance, fenêtre Wakfu. Le journal écrit des phrases (« C'est le tour de … », `lib/journal.ts`). |
+| Annuler plutôt que confirmer | NN/g, contrôle et liberté | Supprimer et effacer agissent tout de suite, avec « Annuler » pendant 6 secondes (`lib/undo.ts`). Aucun `confirm()`. |
+| Une adresse par vue | Nielsen, « URL as UI » | Chaque onglet a son adresse (`#onglet=statistiques`) et le retour arrière fonctionne (`lib/route.ts`). |
+| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Tous les contrôles de la fenêtre principale font au moins 44 px. |
+| Contraste AA | WCAG 2.2, 1.4.3 | Aucun texte sous 4,5:1, dans les deux thèmes. |
+| Temps de réponse | NN/g, « Response Time Limits » | Non mesuré dans l'app native. |
+
+## Vérifier
+
+L'audit ouvre l'app servie par `pnpm dev` dans Chromium, avec un IPC Tauri simulé et des personnages fictifs. Il vérifie chaque onglet en sombre et en clair à 1280, 1040 et 820 px, puis les fenêtres posées sur le jeu : cibles de 44 px, contraste, vocabulaire, débordement, clavier, états, animations sous les deux réglages de mouvement, aucune requête réseau.
+
+```sh
+cd apps/desktop && pnpm dev                 # http://127.0.0.1:1420
+node docs/ux/tools/audit.mjs <dossier de sortie> [--base http://127.0.0.1:1420] [--only main|overlays]
+```
+
+Le script cherche le paquet `playwright` ; `PW_MODULE=<chemin>/playwright/index.js` en désigne un déjà installé, `CHROMIUM` le navigateur. Il écrit une capture par écran et `report.json` dans le dossier de sortie, et sort en erreur s'il reste un écart.
+
+Ce dépôt est public : les captures et les données de test ne contiennent que des personnages fictifs. Ne jamais y ajouter de noms de personnages, de combats ou de lignes de journal réels.

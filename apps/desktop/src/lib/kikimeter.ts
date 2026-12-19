@@ -66,10 +66,10 @@ export const KIKIMETER_METRICS: Array<{
   color: string;
   icon: string;
 }> = [
-  { id: "dealt", label: "Dégâts infligés", color: "#c9254b", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
-  { id: "received", label: "Dégâts reçus", color: "#e34b3d", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
-  { id: "healing", label: "Soins", color: "#45afc1", icon: "/assets/kikimeter/metrics/HP.png" },
-  { id: "shields", label: "Armure donnée", color: "#43b36b", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
+  { id: "dealt", label: "Dégâts infligés", color: "var(--dealt)", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
+  { id: "received", label: "Dégâts reçus", color: "var(--received)", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
+  { id: "healing", label: "Soins", color: "var(--healing)", icon: "/assets/kikimeter/metrics/HP.png" },
+  { id: "shields", label: "Armure donnée", color: "var(--shields)", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
 ];
 
 export function newestEncounters(
@@ -167,10 +167,10 @@ export const KIKIMETER_COMPARISON_METRICS: Array<{
   icon: string;
   color: string;
 }> = [
-  { id: "damage_dealt", label: "Dégâts infligés", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png", color: "#e69f00" },
-  { id: "damage_received", label: "Dégâts reçus", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png", color: "#cc79a7" },
-  { id: "healing", label: "Soins", icon: "/assets/kikimeter/metrics/HP.png", color: "#56b4e9" },
-  { id: "shields", label: "Armure donnée", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png", color: "#009e73" },
+  { id: "damage_dealt", label: "Dégâts infligés", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png", color: "var(--dealt)" },
+  { id: "damage_received", label: "Dégâts reçus", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png", color: "var(--received)" },
+  { id: "healing", label: "Soins", icon: "/assets/kikimeter/metrics/HP.png", color: "var(--healing)" },
+  { id: "shields", label: "Armure donnée", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png", color: "var(--shields)" },
 ];
 
 export function toggleHistoryMetric(

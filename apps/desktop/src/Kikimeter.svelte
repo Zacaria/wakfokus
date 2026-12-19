@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { motionScale, countTo, revealBars } from "$lib/motion";
   import KikiHead from "./KikiHead.svelte";
   import KikimeterStratfu from "./KikimeterStratfu.svelte";
   import { onMount } from "svelte";
@@ -111,7 +112,7 @@
     try { expanded = (await setStratfuExpanded(next)).stratfu.expanded; }
     catch (error) { localError = String(error); }
   }
-  let formatter = new Intl.NumberFormat("en-US");
+  let formatter = new Intl.NumberFormat("fr-FR");
   let historyCursor: number | null = null;
   let reactions: Record<string, PlayingReaction> | null = null;
   let now = Date.now();
@@ -155,15 +156,16 @@
   $: canBrowseOlder = olderCursor !== null && olderCursor !== historyCursor;
   $: canBrowseNewer = historyCursor !== null;
   $: rankedPlayers = rankPlayers(viewedSnapshot.players, selectedMetric);
-  $: maximumValues = maximumMetricValues(rankedPlayers);
+  $: maximumValues = Object.fromEntries(KIKIMETER_METRICS.map(metric => [metric.id, Math.max(0, ...rankedPlayers.map(player => metricValue(player, metric.id)).filter(value => typeof value === 'number' && Number.isFinite(value)))])) as Record<typeof selectedMetric, number>;
   $: statusText = selectedArchivedEncounter
     ? `${selectedArchivedEncounter.partial ? "Combat partiel" : "Combat archivé"} · ${formatHistoryDate(selectedArchivedEncounter.completed_at_ms)}`
     : getStatusText(state);
   $: historyLabel = selectedArchivedEncounter
     ? `Combat ${fightHistoryPosition(historyCursor ?? 0, archivedEncounters.length)}/${archivedEncounters.length} · ${formatHistoryTime(selectedArchivedEncounter.completed_at_ms)}`
-    : "LIVE";
+    : "En direct";
 
   onMount(() => {
+    revealBars(meterElement.querySelectorAll(".bar-fill"));
     const replay = new URLSearchParams(window.location.search).get("replay");
     let frame = 0;
     const observer = !demoMode ? new ResizeObserver(entries => {
@@ -221,14 +223,14 @@
   });
 
   function getStatusText(payload: KikimeterStatePayload) {
-    if (localError) return localError;
+    if (localError) return `Erreur : ${localError}`;
     if (payload.error) return payload.error;
-    if (payload.snapshot.status === "paused") return "Encounter paused";
-    if (!payload.log_healthy) return "Waiting for the Wakfu combat log";
-    if (payload.snapshot.partial) return "Partial encounter — log attached mid-fight";
-    if (payload.snapshot.status === "ended") return "Encounter ended";
-    if (payload.snapshot.status === "active") return "Combat detected";
-    return "Waiting for combat";
+    if (payload.snapshot.status === "paused") return "Combat en pause";
+    if (!payload.log_healthy) return "En attente du journal Wakfu";
+    if (payload.snapshot.partial) return "Combat partiel — suivi commencé en cours de combat";
+    if (payload.snapshot.status === "ended") return "Combat terminé";
+    if (payload.snapshot.status === "active") return "Combat en cours";
+    return "En attente d’un combat";
   }
 
   function formatHistoryTime(timestamp: number) {
@@ -306,13 +308,13 @@
     class:is-paused={state.snapshot.status === "paused"}
     class:is-history={viewingHistory}
     data-sort-metric={selectedMetric}
-    aria-label={viewingHistory ? "Kikimeter combat archivé" : "Kikimeter live encounter"}
+    aria-label={viewingHistory ? "Kikimeter combat archivé" : "Kikimeter combat en direct"}
   >
     <button
       class="overlay-drag-handle"
       type="button"
-      aria-label="Move Kikimeter overlay"
-      title="Drag to move. Use arrow keys for precise movement."
+      aria-label="Déplacer le Kikimeter"
+      title="Glisser pour déplacer ; utiliser les flèches pour un déplacement précis."
       on:keydown={moveWithKeyboard}
       data-tauri-drag-region
     >
@@ -333,7 +335,7 @@
           {#if viewingHistory}
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.5l2.2 1.4"/></svg>
           {/if}
-          <span>{historyLabel}</span>
+          <span>{viewedSnapshot.partial ? "Combat partiel" : historyLabel}</span>
         </span>
         <button
           class="history-arrow"
@@ -363,7 +365,7 @@
 
     <span class="sr-only" aria-live="polite">{statusText}</span>
     <section class="ranked">
-      <h2 class="sr-only">All combat metrics</h2>
+      <h2 class="sr-only">Toutes les mesures du combat</h2>
       {#if rankedPlayers.length}
         <div class="player-list">
           {#each rankedPlayers.slice(0, 6) as player (player.player_id ?? player.name)}
@@ -379,16 +381,21 @@
               <strong class="player-name">{player.name}</strong>
               <div class="metric-grid">
                 {#each KIKIMETER_METRICS as metric}
+                  {@const value = metricValue(player, metric.id)}
                   <div
                     class="metric-item"
-                    style={`--metric-color:${metric.color}`}
-                    aria-label={`${metric.label}: ${formatter.format(metricValue(player, metric.id))}`}
+                    style={`--metric-color:var(--${metric.id});--metric-dither-2:var(--dz-${metric.id}-2);--metric-dither-1:var(--dz-${metric.id}-1);--motion-scale:${motionScale()}`}
+                    aria-label={`${metric.label}: ${value == null ? 'non mesuré' : formatter.format(value)}`}
                   >
                     <img class="metric-icon" src={metric.icon} alt="" title={metric.label} />
-                    <div class="bar">
-                      <span class="bar-fill" style={`--value:${percentOfMax(metricValue(player, metric.id), maximumValues[metric.id])}%`}></span>
-                      <strong class="bar-value">{formatter.format(metricValue(player, metric.id))}</strong>
-                    </div>
+                    {#if value == null}
+                      <strong aria-label="non mesuré" title="non mesuré">—</strong>
+                    {:else}
+                      <div class="bar">
+                        <span class="bar-fill" style={`--value:${percentOfMax(value, maximumValues[metric.id])}%`}></span>
+                        <strong class="bar-value num" use:countTo={{ value, format: n => formatter.format(Math.round(n)) }}>{formatter.format(value)}</strong>
+                      </div>
+                    {/if}
                   </div>
                 {/each}
               </div>
@@ -412,19 +419,19 @@
   button { font: inherit; }
   button:focus-visible { outline: 2px solid rgba(255,255,255,.72); outline-offset: 2px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-  .kikimeter-root { --turn-accent: #52c9ef; position: relative; width: 420px; min-height: 260px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  .meter-overlay { position: relative; width: 420px; padding: 5px 7px 7px; border-radius: 9px; background: rgba(29,30,34,var(--overlay-opacity)); box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+  .kikimeter-root { --turn-accent: #52c9ef; position: relative; width: min(420px, 100vw); min-height: 260px; transform: scale(var(--overlay-scale)); transform-origin: top left; color: rgba(255,255,255,.98); font: 14px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .meter-overlay { position: relative; width: 100%; padding: 5px 7px 7px; border-radius: 9px; background: rgba(11,14,22,var(--overlay-opacity)); border: 1px solid rgba(53,227,195,.3); box-shadow: 0 4px 16px rgba(0,0,0,.2); }
   .meter-overlay.is-paused { filter: saturate(.65); }
   .meter-overlay.is-history { box-shadow: inset 0 1px 0 rgba(99,205,236,.34), 0 4px 16px rgba(0,0,0,.2); }
-  .overlay-drag-handle, .next-window, .history-arrow { width: 30px; min-width: 30px; height: 30px; min-height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
+  .overlay-drag-handle, .next-window, .history-arrow { width: 44px; min-width: 44px; height: 44px; min-height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
   .overlay-drag-handle { position: absolute; top: 6px; left: 50%; z-index: 3; transform: translateX(-50%); cursor: grab; }
   .overlay-drag-handle:hover, .next-window:hover, .history-arrow:hover:not(:disabled) { color: white; background: rgba(255,255,255,.09); }
   .overlay-drag-handle svg { width: 17px; height: 8px; fill: currentColor; pointer-events: none; }
   .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: space-between; }
   .history-nav { display: flex; align-items: center; gap: 1px; }
-  .history-arrow { width: 24px; min-width: 24px; color: rgba(245,247,249,.8); font-size: 21px; line-height: 1; }
+  .history-arrow { width: 44px; min-width: 44px; color: rgba(245,247,249,.8); font-size: 21px; line-height: 1; }
   .history-arrow:disabled { opacity: .24; cursor: default; }
-  .history-marker { min-width: 36px; max-width: 120px; display: flex; align-items: center; justify-content: center; gap: 4px; overflow: hidden; color: rgba(245,247,249,.62); font-size: 9px; font-weight: 760; letter-spacing: .08em; line-height: 1; text-transform: uppercase; white-space: nowrap; }
+  .history-marker { min-width: 36px; max-width: 120px; display: flex; align-items: center; justify-content: center; gap: 4px; overflow: hidden; color: white; font-size: 11px; font-weight: 760; letter-spacing: .08em; line-height: 1; text-transform: uppercase; white-space: nowrap; }
   .history-marker.is-history { color: #8ee3fa; letter-spacing: .01em; text-transform: none; }
   .history-marker svg { width: 12px; height: 12px; flex: 0 0 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .history-marker span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -434,7 +441,7 @@
   .next-window[aria-expanded="true"] { color: #52c9ef; background: rgba(82,201,239,.1); }
   .ranked { padding: 0; }
   .player-list { display: grid; }
-  .player-row { position: relative; min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
+  .player-row { position: relative; min-height: 33px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
   .player-row.is-active::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: -2px; width: 2px; border-radius: 999px; background: var(--turn-accent); box-shadow: 0 0 5px rgba(82,201,239,.78); }
   .player-row.is-active::after { content: ""; position: absolute; top: 50%; left: 0; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--turn-accent); filter: drop-shadow(0 0 3px rgba(82,201,239,.72)); transform: translateY(-50%); }
   .player-row.is-active :global(.class-face), .player-row.is-active .class-fallback { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--turn-accent), 0 0 6px rgba(82,201,239,.72); }
@@ -446,11 +453,13 @@
   .metric-item { min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 2px; }
   .metric-icon { width: 13px; height: 13px; display: block; object-fit: contain; }
   .bar { position: relative; height: 14px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--metric-color) 17%, rgba(255,255,255,.075)); }
-  .bar-fill { position: absolute; inset: 0 auto 0 0; width: var(--value); height: 100%; border-radius: 999px; background: var(--metric-color); transition: width 160ms ease, background-color 120ms ease; }
-  .bar-value { position: absolute; top: 50%; right: 3px; z-index: 1; transform: translateY(-50%); color: white; font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
+  .bar-fill { position: absolute; inset: 0 auto 0 0; width: var(--value); height: 100%; border-radius: 999px; background: var(--metric-color); transition: width calc(400ms * var(--motion-scale)) ease; }
+  .bar-fill::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: min(16px, 100%); background: linear-gradient(90deg, var(--metric-color) 0 20%, transparent 20%), var(--metric-dither-2) left / 8px 8px; }
+  .bar-fill::before { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: min(16px, 100%); background: rgba(11,14,22,.85); }
+  .bar-value { position: absolute; top: 50%; right: 3px; z-index: 1; transform: translateY(-50%); color: white; font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
   .empty-state { min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; color: rgba(245,247,249,.72); font-size: 12px; }
   .state-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: rgba(245,247,249,.55); }
   .state-dot.warn { background: #d6a441; }
   .state-dot.error { background: #e34b3d; }
-  @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+
 </style>

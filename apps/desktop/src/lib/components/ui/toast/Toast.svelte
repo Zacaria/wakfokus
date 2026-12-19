@@ -4,23 +4,24 @@
   import { dismiss } from './store';
 
   export let toast: ToastMessage;
-
-  const variantClasses: Record<string, string> = {
-    default: 'bg-card text-card-foreground',
-    success: 'bg-emerald-500/90 text-white',
-    warning: 'bg-amber-500/90 text-white',
-    error: 'bg-destructive text-destructive-foreground',
-  };
 </script>
 
-<div class={cn('flex min-w-[280px] items-start gap-3 rounded-md p-4 shadow-lg', variantClasses[toast.variant ?? 'default'])}>
+<div role="status" class={cn('toast pointer-events-auto flex min-h-14 min-w-[280px] items-center gap-3 rounded-md py-2 pl-4 pr-2 shadow-lg', toast.variant === 'error' ? 'toast-error' : toast.variant === 'success' ? 'toast-success' : '')}>
   <div class="flex-1">
     <p class="text-sm font-semibold">{toast.title}</p>
     {#if toast.description}
       <p class="mt-1 text-sm opacity-90">{toast.description}</p>
     {/if}
   </div>
-  <button class="text-sm opacity-80 transition hover:opacity-100" on:click={() => dismiss(toast.id)}>
+  {#if toast.action}
+    <button class="min-h-[44px] rounded-md border border-current px-3 font-semibold" on:click={() => { toast.action?.run(); dismiss(toast.id); }}>{toast.action.label}</button>
+  {/if}
+  <button aria-label="Fermer" class="min-h-[44px] min-w-[44px] text-sm opacity-80 transition hover:opacity-100" on:click={() => dismiss(toast.id)}>
     ×
   </button>
 </div>
+<style>
+.toast { background: var(--panel); color: hsl(var(--foreground)); border: 1px solid var(--line); border-left: 3px solid var(--wakfu-accent); }
+.toast-success { border-left-color: var(--ok); }
+.toast-error { border-left-color: var(--danger); }
+</style>

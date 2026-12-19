@@ -88,8 +88,8 @@ test("metric toggles support grouped views while always retaining one metric", (
 });
 
 test("character history has a dedicated scalable Statistics tab", () => {
-  assert.match(appSource, /TabsTrigger value="statistics">Statistiques/);
-  assert.match(appSource, /value="statistics"/);
+  assert.match(appSource, /TabsTrigger value="statistiques">Statistiques/);
+  assert.match(appSource, /value="statistiques"/);
   assert.match(appSource, /placeholder="Rechercher un personnage"/);
   assert.match(appSource, /selectedStatisticsCharacters\.length >= 6/);
   assert.match(appSource, /KIKIMETER_COMPARISON_METRICS as metric/);

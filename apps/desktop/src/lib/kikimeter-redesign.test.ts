@@ -7,7 +7,6 @@ const overlaySource = readFileSync(new URL("../Kikimeter.svelte", import.meta.ur
 const headSource = readFileSync(new URL("../KikiHead.svelte", import.meta.url), "utf8");
 const kikimeterSource = readFileSync(new URL("./kikimeter.ts", import.meta.url), "utf8");
 const switchSource = readFileSync(new URL("./components/ui/switch/Switch.svelte", import.meta.url), "utf8");
-const checkboxSource = readFileSync(new URL("./components/ui/checkbox/Checkbox.svelte", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const nativeSource = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
 const typesSource = readFileSync(new URL("./types.ts", import.meta.url), "utf8");
@@ -43,7 +42,9 @@ test("compact Kikimeter shows all four live metrics in the approved ratio grid",
   assert.match(overlaySource, /class="metric-grid"/);
   assert.match(overlaySource, /class="metric-item"/);
   assert.match(overlaySource, /src=\{metric\.icon\}/);
-  assert.match(overlaySource, /formatter\.format\(metricValue\(player, metric\.id\)\)/);
+  assert.match(overlaySource, /\{@const value = metricValue\(player, metric\.id\)\}/);
+  assert.match(overlaySource, /use:countTo=\{\{ value, format: n => formatter\.format\(Math\.round\(n\)\) \}\}/);
+  assert.match(overlaySource, /formatter\.format\(value\)/);
   assert.match(overlaySource, /maximumMetricValues/);
   assert.match(overlaySource, /maximumValues\[metric\.id\]/);
   assert.match(
@@ -54,8 +55,8 @@ test("compact Kikimeter shows all four live metrics in the approved ratio grid",
   assert.doesNotMatch(overlaySource, /class="metric-icon-rail"/);
   assert.doesNotMatch(overlaySource, /chooseMetric/);
 
-  for (const color of ["#c9254b", "#e34b3d", "#45afc1", "#43b36b"]) {
-    assert.match(kikimeterSource, new RegExp(color));
+  for (const color of ["var(--dealt)", "var(--received)", "var(--healing)", "var(--shields)"]) {
+    assert.ok(kikimeterSource.includes(color));
   }
 });
 
@@ -122,11 +123,10 @@ test("settings reload authoritative Kikimeter state after a failed mutation", ()
   assert.match(appSource, /catch \(error\)[\s\S]*getKikimeterState\(\)/);
 });
 
-test("destructive character-total deletion requires named confirmation without rewriting fights", () => {
-  assert.match(
-    appSource,
-    /handleDeleteKikimeterCharacter\(name: string\)[\s\S]*confirm\(`Supprimer la fiche de "\$\{name\}" et ses totaux \? Les combats archivés resteront disponibles\.`\)/,
-  );
+test("character deletion is deferred with undo and hides the pending character", () => {
+  assert.match(appSource, /handleDeleteKikimeterCharacter\(name: string\)[\s\S]*?deferWithUndo\(\{ key: `character:\$\{name\}`/);
+  assert.match(appSource, /pendingRemovals\.has\(`character:\$\{character\.name\}`\)/);
+  assert.doesNotMatch(appSource, /\bconfirm\(/);
 });
 
 test("character classes are selected from an accessible face grid instead of a dropdown", () => {
@@ -158,13 +158,12 @@ test("Statistics history and actions use labelled icon controls", () => {
   assert.match(appSource, /aria-label="Détecter automatiquement le journal Wakfu"/);
   assert.match(appSource, /aria-label="Réinitialiser le combat en cours"/);
   assert.match(appSource, /<UiIcon name="trash"/);
-  assert.match(appSource, /ariaLabel="Afficher ou masquer le Kikimeter"/);
-  assert.match(appSource, /ariaLabel="Garder le Kikimeter au premier plan"/);
-  assert.match(appSource, /ariaLabel="Autoriser le clic au travers"/);
+  assert.match(appSource, /ariaLabel="Afficher le Kikimeter en jeu"/);
+  assert.match(appSource, /ariaLabel="Toujours au premier plan"/);
+  assert.match(appSource, /ariaLabel="Clic au travers"/);
   assert.match(switchSource, /aria-label=\{ariaLabel\}/);
-  assert.match(checkboxSource, /aria-label=\{ariaLabel\}/);
   assert.doesNotMatch(appSource, />\s*Reset\s*</);
-  assert.doesNotMatch(appSource, />\s*Supprimer\s*</);
+  assert.match(appSource, /on:click=\{\(\) => handleDeleteProfile\(profile\.name\)\}[\s\S]*?>\s*Supprimer\s*</);
 });
 
 test("next-client switching does not return focus to a WakFocus window", () => {
@@ -172,4 +171,11 @@ test("next-client switching does not return focus to a WakFocus window", () => {
     /fn focus_next_window[\s\S]*?\n}\n\n#\[tauri::command\]/,
   )?.[0] ?? "";
   assert.doesNotMatch(focusNext, /focus_auxiliary_window/);
+});
+
+test("profile and notification switches retain their field handlers", () => {
+  assert.doesNotMatch(appSource, /type="checkbox"/);
+  for (const [field, key] of [["showCheckFlash", "flash"], ["showFightFlag", "fight"], ["showPassFlag", "pass"], ["showPassSimilarity", "similarity"], ["showPassPreview", "preview"], ["showNameOcr", "name"], ["showOcrDebug", "ocr_debug"]]) {
+    assert.match(appSource, new RegExp(`checked=\\{${field}\\}[^\n]*handleAuxToggle\\('${key}', event\\.detail\\)`));
+  }
 });

@@ -2,7 +2,11 @@
   import { listen } from "@tauri-apps/api/event";
   import { appWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
-  import { focusNextWindow } from "$lib/api";
+  import { focusNextWindow, loadInitialState } from "$lib/api";
+  import { describeEvent } from "$lib/journal";
+  import { enter } from "$lib/motion";
+  let notification: HTMLElement;
+  let noticeError = "";
   import type {
     RuntimeSnapshot,
     TurnEventPayload,
@@ -34,6 +38,7 @@
   let showPassFlag = true;
   let showNameOcr = true;
   let showOcrDebug = false;
+  let showDetails = false;
   let ocrConfirmations = 5;
 
   function drawPreview(
@@ -79,12 +84,15 @@
   }
 
   onMount(() => {
+    enter([notification], { y: 10, duration: .35 });
     appWindow.isFocused().then((focused) => {
       isFocused = focused;
     });
 
-    listen<UserConfig>("config_updated", (event) => {
-      const ov = event.payload.overlay ?? {};
+    let configReceived = false;
+    function applyConfig(config: UserConfig) {
+      const ov = config.overlay ?? {};
+      showDetails = config.aux_window?.visible ?? false;
       showPassPreview = ov.show_pass_preview ?? true;
       showPassSimilarity = ov.show_pass_similarity ?? true;
       showCheckFlash = ov.show_check_flash ?? true;
@@ -92,9 +100,11 @@
       showPassFlag = ov.show_pass_flag ?? true;
       showNameOcr = ov.show_name_ocr ?? true;
       showOcrDebug = ov.show_ocr_debug ?? false;
-      const det = event.payload.detection as any;
+      const det = config.detection;
       ocrConfirmations = det?.ocr_confirmations ?? 5;
-    });
+    }
+    void listen<UserConfig>("config_updated", (event) => { configReceived = true; applyConfig(event.payload); });
+    void loadInitialState().then(value => { if (!configReceived) applyConfig(value.config); }).catch(() => {});
 
     listen<TurnEventPayload>("turn_event", (event) => {
       if (
@@ -186,43 +196,44 @@
   class="pointer-events-none flex h-screen w-screen items-end justify-end px-4 py-4"
 >
   <div
-    class={`pointer-events-auto w-full max-w-xs rounded-2xl border p-3 shadow-2xl transition-colors ${
+    bind:this={notification}
+    class={`notification pointer-events-auto w-full rounded-2xl border p-3 shadow-2xl transition-colors ${
       isFocused
-        ? "border-primary/70 bg-primary/15"
-        : "border-primary/30 bg-[rgba(6,9,15,0.9)]"
+        ? "border-primary/70 bg-[rgba(11,14,22,0.96)]"
+        : "border-primary/30 bg-[rgba(11,14,22,0.96)]"
     }`}
   >
-    <div class="flex items-center justify-between">
-      <p class="mt-1 text-lg font-semibold">{currentName}</p>
-      <div class="flex items-center gap-1">
+    <div class="flex items-center gap-2">
+      <p class="notice-title min-w-0 flex-1 truncate" title={currentName === "En attente…" ? "En attente du prochain tour" : describeEvent("player_turn", currentName)}>{currentName === "En attente…" ? "En attente du prochain tour" : describeEvent("player_turn", currentName)}</p>
+      <div class="flex shrink-0 items-center gap-1">
         <button
-          class="rounded-md bg-primary/30 px-2 py-1 text-[11px] text-primary hover:bg-primary/40"
-          on:click={() => focusNextWindow()}
+          class="notice-button"
+          on:click={() => void focusNextWindow().catch(error => noticeError = String(error))}
         >
-          Next
+          Fenêtre suivante
         </button>
         <div
           class="drag-handle inline-flex items-center gap-1 rounded-full bg-primary/20 px-2 py-1 text-[11px] text-primary shadow-sm"
           data-tauri-drag-region
+          aria-label="Déplacer la notification"
+          title="Déplacer la notification"
         >
           <span data-tauri-drag-region class="text-xs">::</span>
         </div>
       </div>
     </div>
 
-    {#if windowStates.length}
+    {#if noticeError}<p role="alert">Impossible de changer de fenêtre : {noticeError}</p>{/if}
+    {#if showDetails && windowStates.length}
       <div class="mt-2 space-y-1 text-[11px] text-muted-foreground">
+        <p>Détails techniques</p>
         {#each windowStates as win}
           <div
             class="flex flex-wrap items-center justify-between gap-1 rounded-md bg-black/20 px-2 py-1"
           >
             <div class="flex items-center gap-2">
-              {#if showCheckFlash && now - win.lastCheck < 180}
-                <span
-                  class={`h-2 w-2 rounded-full ${win.pass ? "bg-emerald-400" : "bg-gray-400"}`}
-                />
-              {:else}
-                <span class="h-2 w-2 rounded-full bg-transparent" />
+              {#if showCheckFlash}
+                <span class={`h-2 w-2 rounded-full ${win.pass ? "bg-emerald-400" : "bg-gray-400"}`} />
               {/if}
               <span class="truncate pr-2 text-foreground"
                 >{win.name.slice(0, 15)}</span
@@ -233,43 +244,43 @@
                 <span
                   class={`rounded px-1 ${win.fight ? "bg-emerald-500/30 text-emerald-100" : "bg-gray-600/40 text-gray-200"}`}
                 >
-                  Fight {win.fight ? "✓" : "·"}
+                  {win.fight ? "En combat" : "Hors combat"}
                 </span>
               {/if}
               {#if showPassFlag}
                 <span
                   class={`rounded px-1 ${win.pass ? "bg-amber-500/40 text-amber-100" : "bg-gray-600/40 text-gray-200"}`}
                 >
-                  Pass {win.pass ? "✓" : "·"}
+                  {win.pass ? "À jouer" : "En attente"}
                 </span>
               {/if}
               {#if showPassSimilarity && win.similarity !== undefined}
-                <span class="rounded px-1 text-[10px] text-muted-foreground">
-                  {(win.similarity ?? 0).toFixed(2)}
+                <span class="rounded px-1 text-[11px] text-muted-foreground">
+                  Ressemblance {(win.similarity ?? 0).toFixed(2).replace(".", ",")}
                 </span>
               {/if}
               {#if showOcrDebug && win.raw_name && !win.raw_confirmed}
-                <span class="rounded px-1 text-[10px] text-muted-foreground">
-                  {win.confirm_count ?? 0}/{ocrConfirmations}
+                <span class="rounded px-1 text-[11px] text-muted-foreground">
+                  Confirmations : {win.confirm_count ?? 0}/{ocrConfirmations}
                 </span>
               {/if}
               {#if showNameOcr && (win.accepted_name || win.raw_name)}
                 {#if win.accepted_name}
                   <span
-                    class="rounded px-1 text-[10px] text-foreground bg-white/10"
+                    class="rounded px-1 text-[11px] text-foreground bg-white/10"
                   >
-                    {win.accepted_name.slice(0, 10)}
+                    Nom lu : {win.accepted_name}
                   </span>
                 {/if}
-                {#if win.raw_name}
+                {#if win.raw_name && win.raw_name !== win.accepted_name}
                   <span
-                    class={`rounded px-1 text-[10px] ${
+                    class={`rounded px-1 text-[11px] ${
                       win.raw_confirmed
                         ? "bg-emerald-500/40 text-emerald-100"
                         : "bg-red-500/40 text-red-100"
                     }`}
                   >
-                    {win.raw_name.slice(0, 10)}
+                    {win.accepted_name ? "Lecture brute" : "Nom lu"} : {win.raw_name}
                   </span>
                 {/if}
               {/if}
@@ -290,3 +301,11 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .notification { position: relative; max-height: calc(100vh - 2rem); overflow-y: auto; color: #eef3fb; padding-left: 20px; }
+  .notification::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 7px; background: var(--dz-turn-2), #5aa9ff; }
+  .notice-title { font-family: var(--font-display), sans-serif; font-size: 15px; font-weight: 700; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notice-button { min-width: 44px; min-height: 44px; padding: 0 10px; color: #eef3fb; background: #222b3c; border: 1px solid #53627a; border-radius: 7px; font-size: 11px; }
+  .notice-button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+</style>

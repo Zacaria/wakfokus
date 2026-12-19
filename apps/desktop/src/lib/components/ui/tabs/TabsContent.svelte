@@ -13,7 +13,7 @@
 </script>
 
 {#if current === value}
-  <div class={cn('rounded-md border border-border p-4', className)}>
+  <div role="tabpanel" id={`panel-${value}`} aria-labelledby={`tab-${value}`} tabindex="0" class={cn('rounded-md border border-border p-4', className)}>
     <slot />
   </div>
 {/if}

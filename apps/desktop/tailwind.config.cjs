@@ -13,9 +13,25 @@ module.exports = {
     },
     extend: {
       fontFamily: {
-        sans: ['Inter', ...fontFamily.sans],
+        sans: ['Instrument Sans Variable', ...fontFamily.sans],
+        display: ['Bricolage Grotesque Variable', ...fontFamily.sans],
+        mono: ['JetBrains Mono Variable', ...fontFamily.mono],
       },
       colors: {
+        'stasis': 'var(--stasis)',
+        'turn': 'var(--turn)',
+        'dealt': 'var(--dealt)',
+        'healing': 'var(--healing)',
+        'shields': 'var(--shields)',
+        'received': 'var(--received)',
+        'ok': 'var(--ok)',
+        'warn': 'var(--warn)',
+        'danger': 'var(--danger)',
+        'panel': 'var(--panel)',
+        'panel-2': 'var(--panel-2)',
+        'win': 'var(--win)',
+        'line': 'var(--line)',
+
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',

@@ -101,7 +101,7 @@
     aria-controls={listId}
     on:click={() => open ? close() : show()}
     on:keydown={triggerKey}
-    class="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+    class="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-sm shadow-sm focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
   >
     <span class={cn('truncate', !selected && 'text-muted-foreground')}>{selected?.label ?? placeholder}</span>
     <svg aria-hidden="true" class={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
@@ -127,7 +127,7 @@
           aria-selected={option.value === value}
           on:mouseenter={() => active = index}
           on:click={() => choose(index)}
-          class={cn('flex min-h-8 cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5', active === index && 'bg-accent text-accent-foreground')}
+          class={cn('flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5', active === index && 'bg-accent text-accent-foreground')}
         >
           <span>{option.label}</span>
           {#if option.value === value}

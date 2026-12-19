@@ -1,3 +1,7 @@
+import '@fontsource-variable/instrument-sans';
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/jetbrains-mono';
+import { applyTheme, watchTheme } from './lib/theme';
 import './app.css';
 import App from './App.svelte';
 import Overlay from './Overlay.svelte';
@@ -18,6 +22,9 @@ if (mode === 'notify' || mode === 'calibrate' || mode === 'kikimeter' || mode ==
   document.body.classList.add('overlay-window');
   document.documentElement.classList.add('overlay-window');
   target.classList.add('overlay-window');
+  applyTheme('dark'); // windows drawn over the game stay dark in both themes
+} else {
+  void watchTheme();
 }
 
 const app =

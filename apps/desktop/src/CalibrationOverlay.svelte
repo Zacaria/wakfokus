@@ -36,6 +36,7 @@ import { appWindow } from '@tauri-apps/api/window';
   let queuedRegion: CaptureRegion | null = null;
   let lastCapture: RegionCapture | null = null;
   let saving = false;
+  let saveStatus = '';
   let errorMessage = '';
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
   let dragState:
@@ -115,20 +116,20 @@ import { appWindow } from '@tauri-apps/api/window';
   }
 
   function targetLabel(value: typeof target) {
-    if (value === 'pass') return 'PASS';
-    if (value === 'name') return 'Nom du joueur';
-    if (value === "timeline") return 'Timeline';
-    return 'PA/PM';
+    if (value === 'pass') return 'du bouton Passer';
+    if (value === 'name') return 'du nom du joueur';
+    if (value === "timeline") return 'd’initiative';
+    return 'des PA/PM';
   }
 
   function targetHelp(value: typeof target) {
-    if (value === 'pass') return 'Cadrez le bouton PASS en bas de l’interface.';
+    if (value === 'pass') return 'Cadrez le bouton Passer en bas de l’interface.';
     if (value === 'name') return 'Cadrez le nom du personnage actif en bas à droite.';
     if (value === "timeline") return 'Cadrez la colonne verticale des portraits d’initiative à droite.';
     return 'Cadrez uniquement les compteurs PA et PM en bas au centre.';
   }
 
-  $: activeRegion = regionForTarget(target);
+  $: activeRegion = target === 'pass' ? region : target === 'name' ? nameRegion : target === 'timeline' ? timelineRegion : paPmRegion;
 
   function clampRegion(next: CaptureRegion): CaptureRegion {
     if (!context) return next;
@@ -183,7 +184,8 @@ import { appWindow } from '@tauri-apps/api/window';
       lastCapture = capture;
       previewUrl = buildPreviewUrl(capture);
     } catch (err) {
-      toast({ title: `Impossible de capturer la zone: ${String(err)}`, variant: 'error' });
+      errorMessage = `Capture impossible : ${String(err)}`;
+      toast({ title: errorMessage, variant: 'error' });
     } finally {
       capturePending = false;
       if (queuedRegion) {
@@ -319,6 +321,7 @@ import { appWindow } from '@tauri-apps/api/window';
   async function handleSave() {
     if (!activeRegion || !context) return;
     saving = true;
+    saveStatus = 'Enregistrement en cours…';
     try {
       if (target === 'pass') {
         const colors = extractTopColors(lastCapture);
@@ -329,12 +332,14 @@ import { appWindow } from '@tauri-apps/api/window';
         toast({ title: 'Région NOM sauvegardée', description: formatRegion(activeRegion) });
       } else if (target === "timeline") {
         await saveTimelineRegion(activeRegion, context.window.handle);
-        toast({ title: 'Région TIMELINE sauvegardée', description: formatRegion(activeRegion) });
+        toast({ title: 'Région initiative sauvegardée', description: formatRegion(activeRegion) });
       } else {
         await savePaPmRegion(activeRegion, context.window.handle);
         toast({ title: 'Région PA/PM sauvegardée', description: formatRegion(activeRegion) });
       }
+      saveStatus = 'Zone enregistrée.';
     } catch (err) {
+      saveStatus = `Enregistrement impossible : ${String(err)}`;
       toast({ title: `Sauvegarde impossible: ${String(err)}`, variant: 'error' });
     } finally {
       saving = false;
@@ -402,52 +407,47 @@ import { appWindow } from '@tauri-apps/api/window';
     >
       <div class="absolute inset-0 rounded-lg border-2 border-primary/80 bg-primary/15 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]" />
       {#each handles as handle}
-        <span
-          class="absolute h-3 w-3 rounded-sm bg-primary"
+        <button
+          type="button"
+          class="selection-handle absolute h-3 w-3 rounded-sm bg-primary"
+          aria-label={`Redimensionner : ${handle.mode}`}
           style={`left:${handle.x};top:${handle.y};transform:translate(-50%,-50%);cursor:${handle.cursor};`}
-          on:pointerdown={(event) => startDrag(event, handle.mode)}
+          on:pointerdown|stopPropagation={(event) => startDrag(event, handle.mode)}
         />
       {/each}
     </div>
   {/if}
 
-  <div class="absolute right-4 top-4 w-[360px] rounded-2xl border border-border/60 bg-[rgba(10,12,20,0.92)] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.55)] backdrop-blur-sm">
+  <div class="calibration-panel absolute right-4 top-4 w-[360px] rounded-2xl border border-border/60 bg-[rgba(10,12,20,0.92)] p-4 shadow-[0_20px_80px_rgba(0,0,0,0.55)] backdrop-blur-sm">
     <div class="flex items-start justify-between gap-3">
-      <div>
+      <div class="min-w-0 flex-1">
         <p class="text-sm font-semibold">
           Calibrer la zone {targetLabel(target)}
         </p>
-        <p class="text-xs text-muted-foreground">{targetHelp(target)} Glissez le cadre puis sauvegardez.</p>
-        {#if context}
-          <p class="mt-1 text-[11px] text-muted-foreground">Fenêtre: {context.window.title}</p>
-        {/if}
-      </div>
+        </div>
       <Button size="sm" variant="ghost" on:click={() => appWindow.close()}>Fermer</Button>
     </div>
+    <ol class="calibration-steps text-xs text-muted-foreground">
+          <li>{targetHelp(target)}</li>
+          <li>Ajustez le cadre avec les poignées.</li>
+          <li>Enregistrez.</li>
+        </ol>
+    {#if context}
+      <p class="mt-1 text-[11px] text-muted-foreground">Fenêtre : {context.window.title}</p>
+    {/if}
 
     {#if errorMessage}
       <p class="mt-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">{errorMessage}</p>
     {/if}
 
     <div class="mt-3 space-y-2">
-      <div class="flex items-center gap-2">
-       <p class="text-xs uppercase tracking-wide text-muted-foreground">Coordonnées</p>
-       <div class="flex items-center gap-1 rounded-full bg-black/30 px-2 py-1 text-[11px] text-muted-foreground">
-          <button class={target === 'pass' ? 'text-primary' : ''} on:click={() => selectTarget('pass')}>
-            PASS
-          </button>
-          <span class="text-muted-foreground">|</span>
-          <button class={target === 'name' ? 'text-primary' : ''} on:click={() => selectTarget('name')}>
-            NOM
-          </button>
-          <span class="text-muted-foreground">|</span>
-          <button class={target === "timeline" ? 'text-primary' : ''} on:click={() => selectTarget("timeline")}>
-            TIMELINE
-          </button>
-          <span class="text-muted-foreground">|</span>
-          <button class={target === "pa_pm" ? 'text-primary' : ''} on:click={() => selectTarget("pa_pm")}>
-            PA/PM
-          </button>
+      <div>
+        <p class="text-xs uppercase tracking-wide text-muted-foreground">Coordonnées</p>
+        <div class="zone-tabs flex items-center gap-1" aria-label="Zone à calibrer">
+          <button aria-pressed={target === 'pass'} on:click={() => selectTarget('pass')}>Passer</button>
+          <button aria-pressed={target === 'name'} on:click={() => selectTarget('name')}>Nom</button>
+          <button aria-pressed={target === "timeline"} on:click={() => selectTarget("timeline")}>Initiative</button>
+          <button aria-pressed={target === "pa_pm"} on:click={() => selectTarget("pa_pm")}>PA/PM</button>
         </div>
       </div>
       <div class="grid grid-cols-2 gap-2">
@@ -502,7 +502,6 @@ import { appWindow } from '@tauri-apps/api/window';
           />
         </label>
       </div>
-      <p class="text-[11px] text-muted-foreground">{formatRegion(activeRegion)}</p>
     </div>
 
     <div class="mt-4 space-y-2">
@@ -518,13 +517,14 @@ import { appWindow } from '@tauri-apps/api/window';
         {:else if loading}
           <p class="text-xs text-muted-foreground">Chargement…</p>
         {:else}
-          <p class="text-xs text-muted-foreground">Déplacez le cadre pour générer un aperçu.</p>
+          <p class="text-xs text-muted-foreground">Aperçu indisponible</p>
         {/if}
       </div>
     </div>
 
+    {#if saveStatus}<p role="status" class="text-sm">{saveStatus}</p>{/if}
     <div class="mt-4 flex flex-wrap gap-2">
-      <Button size="sm" on:click={handleSave} disabled={saving || !activeRegion}>Sauvegarder</Button>
+      <Button size="sm" on:click={handleSave} disabled={saving || !activeRegion}>Enregistrer</Button>
       <Button size="sm" variant="secondary" on:click={handleReset} disabled={saving}>Réinitialiser</Button>
       <Button size="sm" variant="ghost" on:click={copyValues} disabled={!activeRegion}>Copier</Button>
     </div>
@@ -532,3 +532,15 @@ import { appWindow } from '@tauri-apps/api/window';
 </div>
 
 <Toaster />
+
+<style>
+  .calibration-steps { list-style: decimal; padding-left: 1.2em; }
+  .zone-tabs button { padding: 0 4px; border-bottom: 2px solid transparent; }
+  .zone-tabs button[aria-pressed="true"] { color: #52c9ef; border-bottom-color: #52c9ef; font-weight: 700; }
+  .selection-handle::before { content: ''; position: absolute; inset: -16px; }
+  .selection-handle:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+  .calibration-panel { max-height: calc(100vh - 2rem); overflow-y: auto; }
+  .calibration-panel button, .calibration-panel input { min-height: 44px; }
+  .calibration-panel button { min-width: 44px; }
+  .calibration-panel :global(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+</style>

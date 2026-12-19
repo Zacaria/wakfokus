@@ -8,6 +8,7 @@ export type ToastMessage = {
   description?: string;
   variant?: ToastVariant;
   duration?: number;
+  action?: { label: string; run: () => void };
 };
 
 const toasts = writable<ToastMessage[]>([]);
@@ -18,6 +19,7 @@ export function toast(message: Omit<ToastMessage, 'id'>) {
   const entry: ToastMessage = { id: ++counter, ...message, duration };
   toasts.update((items) => [...items, entry]);
   setTimeout(() => dismiss(entry.id), duration);
+  return entry.id;
 }
 
 export function dismiss(id: number) {
