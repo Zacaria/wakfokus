@@ -155,20 +155,31 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("wakfocus-stratfu-test-{}", std::process::id()));
         let mut state = StratfuState::new(&dir);
+        let has_wabbit = |state: &StratfuState| {
+            serde_json::to_value(state.payload()).unwrap()["monsters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["breed"] == 2604)
+        };
+        let mut seen_in_fight = false;
         for line in
             include_str!("../../../../crates/combat-meter/tests/fixtures/dungeon-womewo.log")
                 .lines()
         {
             state.process_line(line);
+            seen_in_fight |= has_wabbit(&state);
         }
+        assert!(seen_in_fight, "fight monsters reach the panel");
         let payload = serde_json::to_value(state.payload()).unwrap();
         assert_eq!(payload["dungeonSlug"], "womewo");
         assert_eq!(payload["manual"], false);
-        assert!(payload["monsters"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["breed"] == 2604));
+        if !state.fighting {
+            assert!(
+                !has_wabbit(&state),
+                "no monsters listed once the fight is over"
+            );
+        }
         state.manual = Some("nogord".into());
         assert_eq!(
             serde_json::to_value(state.payload()).unwrap()["dungeonSlug"],
