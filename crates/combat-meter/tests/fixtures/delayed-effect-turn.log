@@ -1,0 +1,14 @@
+ INFO 18:27:00,100 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT
+ INFO 18:27:00,120 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=1648089001 Ombre breed : 4 [101] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-85, -29, -20)}
+ INFO 18:27:00,130 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=1648089001 Sentinelle breed : 9 [102] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-84, -29, -20)}
+ INFO 18:27:00,140 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=1648089001 Larve Bleue breed : 123 [-1811995155023434] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (-80, -29, -20)}
+ INFO 18:27:35,044 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Ombre lance le sort Premier Sang
+ INFO 18:27:35,369 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: Hémorragie (+10 Niv.)
+ INFO 18:27:35,436 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -45 PV  (Feu)
+ INFO 18:27:35,460 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -1 PV  (Feu) (Hémorragie)
+ INFO 18:27:36,237 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] 0 seconde reportée pour le tour suivant.
+ INFO 18:27:36,500 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -34 PV  (Eau) (Hémorragie)
+ INFO 18:27:36,600 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -20 PV  (Feu)
+ INFO 18:27:42,916 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Sentinelle lance le sort Flèche perçante
+ INFO 18:27:43,452 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -109 PV  (Eau)
+ INFO 18:27:43,455 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -34 PV  (Eau) (Hémorragie)

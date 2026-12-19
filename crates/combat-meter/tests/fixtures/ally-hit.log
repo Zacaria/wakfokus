@@ -1,0 +1,12 @@
+ INFO 23:03:30,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT
+ INFO 23:03:30,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=1648090018 Roublarde breed : 13 [201] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-85, -30, -20)}
+ INFO 23:03:30,020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=1648090018 Sentinelle breed : 9 [202] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (-84, -30, -20)}
+ INFO 23:03:38,900 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Roublarde lance le sort Coup rapide
+ INFO 23:03:39,100 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Roublarde: Invoque un(e) Bombe Aveuglante 
+ INFO 23:03:39,120 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=1648090018 Bombe Aveuglante breed : 3795 [-1811995155013425] isControlledByAI=true obstacleId : 7 join the fight at {Point3 : (-85, -31, -20)}
+ INFO 23:03:41,000 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Roublarde lance le sort Détonation
+ INFO 23:03:41,300 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Sentinelle: -855 PV (Air) (Bombe aveuglante)
+ INFO 23:03:41,320 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Larve Bleue: -612 PV (Air) (Bombe aveuglante)
+ INFO 23:03:44,000 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Sentinelle lance le sort Flèche perçante
+ INFO 23:03:44,300 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Roublarde: -301 PV (Feu)
+ INFO 23:03:44,400 [AWT-EventQueue-0] (aOr:174) - [Information (combat)] Roublarde est KO !

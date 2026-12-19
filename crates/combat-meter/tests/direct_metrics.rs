@@ -52,6 +52,69 @@ fn delayed_summon_effect_credits_its_owner_instead_of_last_caster() {
     assert_eq!(players[1].damage_dealt, 0);
 }
 
+fn player<'a>(
+    snapshot: &'a wakfocus_combat_meter::EncounterSnapshot,
+    name: &str,
+) -> &'a wakfocus_combat_meter::PlayerStats {
+    snapshot.players.iter().find(|p| p.name == name).unwrap()
+}
+
+#[test]
+fn bleed_tick_after_turn_change_credits_the_sram_not_the_next_caster() {
+    let snapshot = replay_fixture("delayed-effect-turn.log").snapshot();
+    // 45 + 1 during the Sram's turn, then 34 after the turn change and 34 after the Cra's cast.
+    assert_eq!(player(&snapshot, "Ombre").damage_dealt, 45 + 1 + 34 + 34);
+    // The plain -20 right after the turn change has no known source: nobody gets it.
+    assert_eq!(player(&snapshot, "Sentinelle").damage_dealt, 109);
+}
+
+#[test]
+fn hit_on_an_ally_is_received_but_not_dealt() {
+    let snapshot = replay_fixture("ally-hit.log").snapshot();
+    let rogue = player(&snapshot, "Roublarde");
+    let cra = player(&snapshot, "Sentinelle");
+    assert_eq!(rogue.damage_dealt, 612);
+    assert_eq!(cra.damage_received, 855);
+    assert_eq!(cra.damage_dealt, 0);
+    assert_eq!(rogue.damage_received, 301);
+    assert_eq!(cra.eliminations, 0);
+}
+
+#[test]
+fn class_effect_without_seen_cast_goes_to_the_only_player_of_that_class() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Ombre breed : 4 [101] isControlledByAI=false",
+        "[_FL_] fightId=1 Sentinelle breed : 9 [102] isControlledByAI=false",
+        "[Information (combat)] Sentinelle lance le sort Flèche perçante",
+        "[Information (combat)] Larve: -34 PV (Eau) (Hémorragie)",
+    ] {
+        meter.process_line(line);
+    }
+    let snapshot = meter.snapshot();
+    assert_eq!(player(&snapshot, "Ombre").damage_dealt, 34);
+    assert_eq!(player(&snapshot, "Sentinelle").damage_dealt, 0);
+}
+
+#[test]
+fn effect_with_two_possible_casters_is_credited_to_nobody() {
+    let mut meter = CombatMeter::default();
+    for line in [
+        "CREATION DU COMBAT",
+        "[_FL_] fightId=1 Ombre breed : 4 [101] isControlledByAI=false",
+        "[_FL_] fightId=1 Lame breed : 4 [102] isControlledByAI=false",
+        "[Information (combat)] Ombre lance le sort Premier Sang",
+        "[Information (combat)] Lame lance le sort Premier Sang (Critiques)",
+        "[Information (combat)] Larve: -34 PV (Eau) (Hémorragie)",
+    ] {
+        meter.process_line(line);
+    }
+    let snapshot = meter.snapshot();
+    assert_eq!(player(&snapshot, "Ombre").damage_dealt, 0);
+    assert_eq!(player(&snapshot, "Lame").damage_dealt, 0);
+}
+
 #[test]
 fn gobgob_is_paired_with_next_ai_fighter() {
     assert_eq!(
@@ -69,7 +132,7 @@ fn summon_damage_heal_and_armor_credit_the_owner() {
         (alpha.damage_dealt, alpha.healing, alpha.shields),
         (120, 35, 40)
     );
-    assert_eq!(beta.damage_received, 120);
+    assert_eq!((beta.healing, beta.shields), (0, 0));
 }
 
 #[test]
@@ -84,7 +147,7 @@ fn negative_heal_is_life_lost() {
     let alpha = snapshot.players.iter().find(|p| p.name == "Alpha").unwrap();
     let beta = snapshot.players.iter().find(|p| p.name == "Beta").unwrap();
     assert_eq!(alpha.damage_dealt, 1234);
-    assert_eq!(beta.damage_received, 1234);
+    assert_eq!(beta.damage_received, 0);
     assert_eq!(alpha.healing, 0);
 }
 
@@ -689,7 +752,7 @@ fn parses_grouped_combat_amounts() {
         "[_FL_] join the fight at fightId=1 Nim-Aster breed : 8 [101] isControlledByAI=false",
         "[_FL_] join the fight at fightId=1 Fae-Lin breed : 7 [102] isControlledByAI=false",
         "[Information (combat)] Nim-Aster lance le sort Colère",
-        "[Information (combat)] Fae-Lin: -1 069 PV (Feu)",
+        "[Information (combat)] Bouftou: -1 069 PV (Feu)",
         "[Information (combat)] Fae-Lin: +2\u{202f}345 PV",
         "[Information (combat)] Fae-Lin: 3 210 Armure",
     ] {
@@ -710,7 +773,7 @@ fn parses_grouped_combat_amounts() {
     assert_eq!(nim.damage_dealt, 1_069);
     assert_eq!(nim.healing, 2_345);
     assert_eq!(nim.shields, 3_210);
-    assert_eq!(fae.damage_received, 1_069);
+    assert_eq!(fae.damage_received, 0);
 }
 
 #[test]

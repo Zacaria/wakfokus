@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+mod effect_hints;
 mod history;
 
 pub use history::{
@@ -67,6 +68,10 @@ static REGENERATION_POTION: LazyLock<Regex> = LazyLock::new(|| {
 static SHIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+([0-9][0-9 ]*)\s+Armure")
         .expect("valid shield regex")
+});
+static TURN_END: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[Information \(combat\)\]\s+\d+\s+secondes?\s+report[ée]+es?\s+pour\s+le\s+tour\s+suivant")
+        .expect("valid turn end regex")
 });
 static BERSERK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[Information \(combat\)\]\s+(.+?):\s+Berserk\s+\(Niv\.").unwrap()
@@ -167,6 +172,8 @@ pub struct CombatMeter {
     encounter_generation: u64,
     players: BTreeMap<String, PlayerStats>,
     current_caster: Option<String>,
+    /// Owners seen casting each spell this encounter, keyed by accent-folded spell name.
+    spell_casters: BTreeMap<String, Vec<String>>,
     summon_owners: BTreeMap<String, String>,
     pending_summoner: Option<(String, u32)>,
     recent_damage_sources: BTreeMap<String, String>,
@@ -306,12 +313,29 @@ impl CombatMeter {
             return;
         }
 
+        if TURN_END.is_match(&line) {
+            self.current_caster = None;
+            return;
+        }
+
         if let Some(captures) = SPELL_CAST.captures(&line) {
             self.ensure_encounter();
             self.recent_damage_sources.clear();
             let caster = normalize_entity(&captures[1]);
             if let Some(face) = self.faces.get_mut(&caster) {
                 face.knocked_out = false;
+            }
+            let spell = fold(&captures[2]);
+            let spell = spell
+                .strip_suffix("(critiques)")
+                .unwrap_or(&spell)
+                .trim_end();
+            let owner = self.summon_owner(&caster);
+            if self.spell_casters.len() < 512 || self.spell_casters.contains_key(spell) {
+                let owners = self.spell_casters.entry(spell.to_string()).or_default();
+                if !owners.contains(&owner) && owners.len() < 8 {
+                    owners.push(owner);
+                }
             }
             self.current_caster = Some(caster);
             return;
@@ -352,9 +376,8 @@ impl CombatMeter {
                 self.ignored_lines += 1;
                 return;
             };
-            let caster = self
-                .effect_summon(&line[captures.get(0).unwrap().end()..])
-                .or_else(|| self.current_caster.clone());
+            let caster =
+                self.effect_source(&line[captures.get(0).unwrap().end()..], EffectKind::Damage);
             if caster.as_ref() == Some(&target) {
                 self.recent_damage_sources.remove(&target);
                 return;
@@ -363,8 +386,11 @@ impl CombatMeter {
                 player.damage_received = player.damage_received.saturating_add(amount);
             }
             self.react(&target, FaceReaction::Hit);
-            if let Some(caster) = caster {
-                let caster = self.summon_owner(&caster);
+            // Friendly fire (a player or a player's summon hitting another one) is not damage dealt.
+            let on_ally = self.players.contains_key(&self.summon_owner(&target));
+            if let Some(caster) =
+                caster.filter(|caster| !(on_ally && self.players.contains_key(caster)))
+            {
                 self.recent_damage_sources
                     .insert(target.clone(), caster.clone());
                 if let Some(player) = self.players.get_mut(&caster) {
@@ -387,9 +413,7 @@ impl CombatMeter {
                 return;
             };
             let owner = self
-                .effect_summon(&line[captures.get(0).unwrap().end()..])
-                .or_else(|| self.current_caster.clone())
-                .map(|caster| self.summon_owner(&caster))
+                .effect_source(&line[captures.get(0).unwrap().end()..], EffectKind::Heal)
                 .unwrap_or(target.clone());
             if let Some(player) = self.players.get_mut(&owner) {
                 player.healing = player.healing.saturating_add(amount);
@@ -411,10 +435,8 @@ impl CombatMeter {
                 self.ignored_lines += 1;
                 return;
             };
-            if let Some(caster) = self
-                .effect_summon(&line[captures.get(0).unwrap().end()..])
-                .or_else(|| self.current_caster.clone())
-                .map(|caster| self.summon_owner(&caster))
+            if let Some(caster) =
+                self.effect_source(&line[captures.get(0).unwrap().end()..], EffectKind::Armor)
             {
                 if let Some(player) = self.players.get_mut(&caster) {
                     player.shields = player.shields.saturating_add(amount);
@@ -472,6 +494,57 @@ impl CombatMeter {
         })
     }
 
+    /// Who placed the effect behind a damage, heal or armor line, resolved to its owner.
+    /// A summon named in the qualifiers wins; then a known delayed effect (Stratf'Overlay's
+    /// table) goes to the only fighter seen casting one of its spells, else to the only player
+    /// of its class, else to nobody; any other line goes to the current caster.
+    fn effect_source(&self, detail: &str, kind: EffectKind) -> Option<String> {
+        if let Some(summon) = self.effect_summon(detail) {
+            return Some(self.summon_owner(&summon));
+        }
+        for capture in EFFECT_QUALIFIER.captures_iter(detail) {
+            let qualifier = fold(&capture[1]);
+            let mut hints = effect_hints::EFFECT_HINTS
+                .iter()
+                .filter(|(name, hint_kind, _, _)| *name == qualifier && *hint_kind == kind)
+                .peekable();
+            if hints.peek().is_none() {
+                continue;
+            }
+            let mut casters: Vec<&String> = Vec::new();
+            let mut breeds = Vec::new();
+            for (_, _, breed, spells) in hints {
+                breeds.push(*breed);
+                for owner in spells
+                    .split('|')
+                    .filter_map(|spell| self.spell_casters.get(spell))
+                    .flatten()
+                {
+                    if !casters.contains(&owner) {
+                        casters.push(owner);
+                    }
+                }
+            }
+            if let [only] = casters.as_slice() {
+                return Some((*only).clone());
+            }
+            if !casters.is_empty() {
+                return None;
+            }
+            let mut class = self
+                .players
+                .values()
+                .filter(|player| player.breed.is_some_and(|breed| breeds.contains(&breed)));
+            return match (class.next(), class.next()) {
+                (Some(only), None) => Some(only.name.clone()),
+                _ => None,
+            };
+        }
+        self.current_caster
+            .as_ref()
+            .map(|caster| self.summon_owner(caster))
+    }
+
     fn pair_pending_summon(&mut self, summon: &str) {
         let Some((owner, stamp)) = self.pending_summoner.clone() else {
             return;
@@ -499,6 +572,7 @@ impl CombatMeter {
 
     fn clear_current(&mut self) {
         self.summon_owners.clear();
+        self.spell_casters.clear();
         self.pending_summoner = None;
         self.status = EncounterStatus::Waiting;
         self.partial = false;
@@ -582,6 +656,7 @@ impl CombatMeter {
     fn ensure_encounter(&mut self) {
         if self.status == EncounterStatus::Ended {
             self.summon_owners.clear();
+            self.spell_casters.clear();
             self.pending_summoner = None;
             self.players.clear();
             self.faces.clear();
@@ -721,6 +796,33 @@ fn normalize_line(value: &str) -> String {
         previous_space = is_space;
     }
     normalized
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EffectKind {
+    Damage,
+    Heal,
+    Armor,
+}
+
+/// Lowercase without French accents, trimmed, to match spell and effect names.
+fn fold(value: &str) -> String {
+    value
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ÿ' => 'y',
+            'ç' => 'c',
+            '’' => '\'',
+            other => other,
+        })
+        .collect()
 }
 
 fn normalize_entity(value: &str) -> String {
