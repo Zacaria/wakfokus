@@ -15,3 +15,7 @@ Players need monster information and dungeon strategies alongside Wakfu without 
 - Affected code: desktop Rust and Svelte, new `wakfocus-dungeons` crate, existing combat-meter log watcher.
 - Network: catalog and version downloads from stratfu.fr; combat logs stay local.
 - The existing Kikimeter behavior must remain unchanged.
+
+## Approval
+
+Approved by Zacaria on 2026-12-19 through Kanban card t_3564c4d3 (« Réimplémenter les fenêtres monstres et donjons de Stratf'Overlay dans WakFocus »), which specifies this scope. Implementation may start.
