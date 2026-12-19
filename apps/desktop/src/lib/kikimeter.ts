@@ -363,3 +363,15 @@ export async function applyAuthoritativeMutation<T>(
     }
   }
 }
+/**
+ * Returns the stored value only when it differs from the last one seen, so a
+ * fresh snapshot carrying an unchanged setting leaves a slider being dragged alone.
+ */
+export function storedValueChanges<T>(): (stored: T | undefined) => T | undefined {
+  let last: T | undefined;
+  return (stored) => {
+    if (stored === undefined || stored === last) return undefined;
+    last = stored;
+    return stored;
+  };
+}

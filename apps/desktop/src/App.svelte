@@ -97,6 +97,7 @@
     newestEncounters,
     percentOfMax,
     rankPlayers,
+    storedValueChanges,
     toggleHistoryMetric,
     toggleHistorySelection,
   } from "$lib/kikimeter";
@@ -286,9 +287,16 @@
     showOcrDebug = $config.overlay.show_ocr_debug ?? false;
   }
 
-  $: if ($kikimeter?.config) {
-    kikimeterOpacity = $kikimeter.config.opacity;
-    kikimeterScale = $kikimeter.config.scale;
+  const opacityChange = storedValueChanges<number>();
+  const scaleChange = storedValueChanges<number>();
+  // Snapshots arrive during fights; only a changed stored value moves the sliders.
+  $: {
+    const opacity = opacityChange($kikimeter?.config?.opacity);
+    if (opacity !== undefined) kikimeterOpacity = opacity;
+  }
+  $: {
+    const scale = scaleChange($kikimeter?.config?.scale);
+    if (scale !== undefined) kikimeterScale = scale;
   }
 
   async function handleToggle(action: () => Promise<unknown>) {
