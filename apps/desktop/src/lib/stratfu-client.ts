@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/tauri';
 import { listen } from '@tauri-apps/api/event';
-import type { Catalog, StratfuState } from './stratfu';
+import type { Catalog, Monster, StratfuState } from './stratfu';
 
 const params = new URLSearchParams(location.search);
 export const demo = params.has('demo');
@@ -12,6 +12,10 @@ async function json<T>(url: string): Promise<T> {
 export async function loadCatalog(): Promise<Catalog> {
   if (demo) return json<Catalog>(params.get('catalog') || '/demo/stratfu-catalog.sample.json');
   return JSON.parse(await invoke<string>('get_dungeon_catalog')) as Catalog;
+}
+export async function loadMonsters(): Promise<{monsters: Record<string, Monster>}> {
+  if (demo) return json('/data/stratfu/monsters.json');
+  return JSON.parse(await invoke<string>('get_monster_sheets'));
 }
 export async function loadState(): Promise<StratfuState> {
   if (!demo) return invoke<StratfuState>('get_stratfu_state');

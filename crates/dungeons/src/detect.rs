@@ -1,4 +1,4 @@
-use crate::catalog::Catalog;
+use crate::{catalog::Catalog, monsters::MonsterData};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,10 +19,6 @@ pub struct PresentMonster {
     pub name: String,
     pub level: Option<u32>,
 }
-#[derive(Deserialize)]
-struct BreedPages {
-    dungeons: HashMap<String, Vec<u32>>,
-}
 fn norm(s: &str) -> String {
     s.nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -38,17 +34,16 @@ pub struct DungeonDetector {
     phase: Option<String>,
 }
 impl DungeonDetector {
-    pub fn new(catalog: &Catalog) -> Self {
-        let pages: BreedPages = serde_json::from_str(include_str!(
-            "../../../apps/desktop/public/data/stratfu/monsters.json"
-        ))
-        .expect("valid bundled breeds");
+    pub fn new(catalog: &Catalog, monsters: &MonsterData) -> Self {
         Self {
-            pages: pages.dungeons,
+            pages: monsters.dungeons.clone(),
             catalog: catalog.clone(),
             fighters: BTreeMap::new(),
             phase: None,
         }
+    }
+    pub fn set_monsters(&mut self, monsters: &MonsterData) {
+        self.pages = monsters.dungeons.clone();
     }
     pub fn set_catalog(&mut self, catalog: &Catalog) {
         self.catalog = catalog.clone();

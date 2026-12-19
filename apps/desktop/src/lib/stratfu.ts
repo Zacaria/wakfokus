@@ -26,9 +26,9 @@ export type Detail = { title?: string; label?: string; text?: string; warning?: 
 export type StrategyMonster = Detail & {id: number; name: string; portrait: string; elements: number[]; phases?: Detail[]; customSections?: Detail[]; items?: Detail[]};
 export type Dungeon = {slug: string; name: string; icon: string; bossName: string; mechanic?: Detail & {items?: Detail[]}; monsters: StrategyMonster[]};
 export type Catalog = {generatedAt: string; dungeons: Dungeon[]};
-export type StratfuState = {dungeonSlug: string | null; manual: boolean; monsters: {breed: number; name: string; level: number | null}[]; catalog: {version: string; generatedAt: string; fetchedAt: string | null; checkedAt: string | null; status: 'updated'|'unchanged'|'kept'|'seed'; message: string}};
+export type StratfuState = {dungeonSlug: string | null; manual: boolean; monsters: {breed: number; name: string; level: number | null}[]; monsterData: {generatedAt: string; fetchedAt: string | null; checkedAt: string | null; status: 'updated'|'unchanged'|'kept'|'seed'; message: string}; catalog: {version: string; generatedAt: string; fetchedAt: string | null; checkedAt: string | null; status: 'updated'|'unchanged'|'kept'|'seed'; message: string}};
 export type Monster = {name: string; level: number[]; hp: number[]; armor: number; pa: number; pm: number; mastery: Record<string, number>; resistances: Record<string, number[]>; spells: {name: string; pa: number; range: number[]; damage: {element: string; base: number; slope: number}[]; effects: string[]}[]};
-export const emptyState: StratfuState = {dungeonSlug: null, manual: false, monsters: [], catalog: {version:'', generatedAt:'', fetchedAt:'', checkedAt:'', status:'seed', message:''}};
+export const emptyState: StratfuState = {dungeonSlug: null, manual: false, monsters: [], monsterData: {generatedAt:'', fetchedAt:null, checkedAt:null, status:'seed', message:''}, catalog: {version:'', generatedAt:'', fetchedAt:'', checkedAt:'', status:'seed', message:''}};
 export const elements: Record<number, string> = {1:'Feu',2:'Eau',3:'Terre',4:'Air'};
 export const elementKeys: Record<string, string> = {Feu:'fire', Eau:'water', Terre:'earth', Air:'air'};
 export const dateFr = (value: string) => { const date = new Date(value); return Number.isNaN(date.getTime()) ? 'date inconnue' : date.toLocaleDateString('fr-FR'); };

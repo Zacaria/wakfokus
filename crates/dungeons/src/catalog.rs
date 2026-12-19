@@ -175,10 +175,17 @@ impl CatalogStore {
 }
 pub fn fetch(url: &str) -> Result<String, String> {
     ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
         .build()
         .get(url)
-        .set("User-Agent", "Mozilla/5.0 WakFocus/0.1")
+        .set(
+            "User-Agent",
+            concat!(
+                "WakFocus/",
+                env!("CARGO_PKG_VERSION"),
+                " (+https://github.com/Zacaria/wakfokus)"
+            ),
+        )
         .call()
         .map_err(|e| e.to_string())?
         .into_string()

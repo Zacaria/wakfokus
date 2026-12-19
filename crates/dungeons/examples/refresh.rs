@@ -31,4 +31,32 @@ fn main() {
         after.dungeons.len()
     );
     println!("meta:   {:?}", store.meta);
+    let mut monsters = wakfocus_dungeons::monsters::MonsterStore::new(&dir);
+    let before = monsters.load();
+    let count = |raw: &str| {
+        serde_json::from_str::<serde_json::Value>(raw).unwrap()["monsters"]
+            .as_object()
+            .unwrap()
+            .len()
+    };
+    println!(
+        "monsters before: generatedAt={} count={}",
+        before.generated_at,
+        count(&before.raw)
+    );
+    let result = monsters.refresh(&|url| {
+        if offline {
+            Err(format!("{url}: hors ligne (simulé)"))
+        } else {
+            fetch(url)
+        }
+    });
+    let after = monsters.load();
+    println!("monsters result: {result:?}");
+    println!(
+        "monsters after: generatedAt={} count={}",
+        after.generated_at,
+        count(&after.raw)
+    );
+    println!("monsters meta: {:?}", monsters.meta);
 }

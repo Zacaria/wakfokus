@@ -3,11 +3,14 @@ use std::path::Path;
 use wakfocus_dungeons::{
     catalog::{CatalogStore, CATALOG_URL, VERSION_URL},
     detect::{DungeonDetector, PresentMonster},
+    monsters::{MonsterData, MonsterStore},
 };
 
 pub struct StratfuState {
     pub store: CatalogStore,
     pub catalog: wakfocus_dungeons::catalog::Catalog,
+    pub monster_store: MonsterStore,
+    pub monster_data: MonsterData,
     detector: DungeonDetector,
     detected_slug: Option<String>,
     pub manual: Option<String>,
@@ -22,6 +25,7 @@ pub struct Payload {
     manual: bool,
     monsters: Vec<PresentMonster>,
     catalog: CatalogPayload,
+    monster_data: MonsterPayload,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,14 +37,27 @@ struct CatalogPayload {
     status: String,
     message: String,
 }
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MonsterPayload {
+    generated_at: String,
+    fetched_at: Option<String>,
+    checked_at: Option<String>,
+    status: String,
+    message: String,
+}
 impl StratfuState {
     pub fn new(dir: &Path) -> Self {
         let store = CatalogStore::new(dir);
         let catalog = store.load();
-        let detector = DungeonDetector::new(&catalog);
+        let monster_store = MonsterStore::new(dir);
+        let monster_data = monster_store.load();
+        let detector = DungeonDetector::new(&catalog, &monster_data);
         Self {
             store,
             catalog,
+            monster_store,
+            monster_data,
             detector,
             detected_slug: None,
             manual: None,
@@ -53,6 +70,13 @@ impl StratfuState {
             dungeon_slug: self.manual.clone().or_else(|| self.detected_slug.clone()),
             manual: self.manual.is_some(),
             monsters: self.detector.monsters(),
+            monster_data: MonsterPayload {
+                generated_at: self.monster_data.generated_at.clone(),
+                fetched_at: self.monster_store.meta.fetched_at.clone(),
+                checked_at: self.monster_store.meta.checked_at.clone(),
+                status: self.monster_store.status.clone(),
+                message: self.monster_store.message.clone(),
+            },
             catalog: CatalogPayload {
                 version: if self.store.meta.version.is_empty() {
                     serde_json::from_str::<serde_json::Value>(include_str!(
@@ -71,6 +95,12 @@ impl StratfuState {
                 message: self.store.message.clone(),
             },
         }
+    }
+    pub fn apply_monsters(&mut self, store: MonsterStore) {
+        self.monster_data = store.load();
+        self.detector.set_monsters(&self.monster_data);
+        self.detected_slug = self.detector.slug();
+        self.monster_store = store;
     }
     pub fn dungeon_available(&self) -> bool {
         self.picker_open || self.manual.is_some() || self.detected_slug.is_some()

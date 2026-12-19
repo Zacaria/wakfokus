@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import './stratfu.css';
-  import { subscribe, loadCatalog } from './lib/stratfu-client';
-  import { emptyState, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, damageAtLevel, stripMarkup, elementKeys, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
+  import { subscribe, loadCatalog, loadMonsters } from './lib/stratfu-client';
+  import { emptyState, dateFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, damageAtLevel, stripMarkup, elementKeys, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
 
   let state: StratfuState = emptyState;
   let catalog: Catalog = {generatedAt:'', dungeons:[]};
@@ -23,9 +23,12 @@
   function hideImage(event: Event) { (event.currentTarget as HTMLImageElement).style.display = 'none'; }
   onMount(() => {
     let unlisten: (() => void) | undefined; let disposed = false;
-    void subscribe(value => state = value).then(fn => { if (disposed) fn(); else unlisten = fn; }).catch(() => error = 'État du combat indisponible');
+    let fetchedAt: string | null | undefined;
+    let request = 0;
+    const reload = () => { const id = ++request; void loadMonsters().then(data => { if (!disposed && id === request) monsters = data.monsters; }).catch(() => { if (!disposed && id === request) error = 'Données des monstres indisponibles'; }); };
+    reload();
+    void subscribe(value => { state = value; const next = value.monsterData?.fetchedAt; if (next !== fetchedAt) { fetchedAt = next; reload(); } }).then(fn => { if (disposed) fn(); else unlisten = fn; }).catch(() => error = 'État du combat indisponible');
     void loadCatalog().then(value => catalog = value).catch(() => {});
-    void fetch('/data/stratfu/monsters.json').then(r => { if (!r.ok) throw Error(); return r.json(); }).then(data => monsters = data.monsters).catch(() => error = 'Données des monstres indisponibles');
     return () => { disposed = true; unlisten?.(); };
   });
 </script>
@@ -53,5 +56,5 @@
       {:else}<p class="muted">Statistiques indisponibles</p>{/if}
     </article>
   {/each}
-  <footer>Données Stratf'Overlay (stratfu.fr)</footer>
+  <footer>Données Stratf'Overlay (stratfu.fr) · {dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}</footer>
 </main>

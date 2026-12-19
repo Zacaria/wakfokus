@@ -8,7 +8,10 @@ fn seed_and_fixture_detection() {
     let tmp = tempfile::tempdir().unwrap();
     let store = CatalogStore::new(tmp.path());
     let catalog = store.load();
-    let mut detector = DungeonDetector::new(&catalog);
+    let mut detector = DungeonDetector::new(
+        &catalog,
+        &wakfocus_dungeons::monsters::MonsterStore::new(tmp.path()).load(),
+    );
     let mut meter = wakfocus_combat_meter::CombatMeter::default();
     for line in include_str!("../../combat-meter/tests/fixtures/dungeon-womewo.log").lines() {
         meter.process_line(line);
@@ -24,7 +27,10 @@ fn seed_and_fixture_detection() {
 fn phase_identifies_dungeon() {
     let tmp = tempfile::tempdir().unwrap();
     let catalog = CatalogStore::new(tmp.path()).load();
-    let mut detector = DungeonDetector::new(&catalog);
+    let mut detector = DungeonDetector::new(
+        &catalog,
+        &wakfocus_dungeons::monsters::MonsterStore::new(tmp.path()).load(),
+    );
     detector.process_line("[Information (combat)] Nogord: Protection Prismatique retirée");
     assert_eq!(detector.slug().as_deref(), Some("nogord"));
     detector.process_line("CREATION DU COMBAT");

@@ -11,7 +11,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         catalog.raw = raw.to_string();
         catalog
     };
-    let mut detector = DungeonDetector::new(&catalog);
+    let mut detector = DungeonDetector::new(
+        &catalog,
+        &wakfocus_dungeons::monsters::MonsterData::parse(include_str!(
+            "../../../apps/desktop/public/data/stratfu/monsters.json"
+        ))?,
+    );
     let mut meter = CombatMeter::default();
     for line in std::fs::read_to_string(path)?.lines() {
         meter.process_line(line);

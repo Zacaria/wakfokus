@@ -647,6 +647,7 @@ fn main() {
             get_kikimeter_state,
             get_stratfu_state,
             get_dungeon_catalog,
+            get_monster_sheets,
             refresh_dungeon_catalog,
             select_dungeon,
             set_stratfu_window_visible,
@@ -1880,7 +1881,10 @@ fn broadcast_stratfu(app: &AppHandle) -> stratfu::Payload {
     payload
 }
 
+static REFRESH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
+    let _guard = REFRESH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use wakfocus_dungeons::catalog::{fetch, CATALOG_URL, VERSION_URL};
     let version = fetch(VERSION_URL);
     let catalog = if version.is_ok() {
@@ -1892,6 +1896,10 @@ fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
         .stratfu
         .lock()
         .refresh(version, catalog);
+    let dir = app.state::<AppState>().stratfu.lock().store.dir.clone();
+    let mut store = wakfocus_dungeons::monsters::MonsterStore::new(dir);
+    store.refresh(&fetch);
+    app.state::<AppState>().stratfu.lock().apply_monsters(store);
     broadcast_stratfu(app)
 }
 
@@ -1903,6 +1911,11 @@ fn get_stratfu_state(state: State<'_, AppState>) -> stratfu::Payload {
 #[tauri::command]
 fn get_dungeon_catalog(state: State<'_, AppState>) -> String {
     state.stratfu.lock().catalog.raw.clone()
+}
+
+#[tauri::command]
+fn get_monster_sheets(state: State<'_, AppState>) -> String {
+    state.stratfu.lock().monster_data.raw.clone()
 }
 
 #[tauri::command]
