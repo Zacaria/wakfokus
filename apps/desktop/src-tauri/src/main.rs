@@ -580,8 +580,12 @@ fn main() {
             sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
             sync_kikimeter_window(&handle, &snapshot.kikimeter);
             configure_kikimeter_watcher(&handle);
+            // Automatic Stratfu check: at most once per 24 h, tried hourly while open.
             let refresh_handle = handle.clone();
-            thread::spawn(move || { refresh_stratfu(&refresh_handle); });
+            thread::spawn(move || loop {
+                refresh_stratfu(&refresh_handle, false);
+                thread::sleep(Duration::from_secs(3600));
+            });
             windows_initialized_for_setup.store(true, Ordering::Release);
 
             // Trace loaded URLs for debugging blank windows / devserver leaks.
@@ -1861,9 +1865,13 @@ fn broadcast_stratfu(app: &AppHandle) -> stratfu::Payload {
 
 static REFRESH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
+fn refresh_stratfu(app: &AppHandle, manual: bool) -> stratfu::Payload {
     let _guard = REFRESH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use wakfocus_dungeons::catalog::{fetch, stamp, CATALOG_URL, VERSION_URL};
+    let dir = app.state::<AppState>().stratfu.lock().store.dir.clone();
+    if !wakfocus_dungeons::daily::begin_check(&dir, Utc::now(), manual) {
+        return app.state::<AppState>().stratfu.lock().payload();
+    }
     let version = fetch(VERSION_URL);
     let catalog = if version.is_ok() {
         fetch(CATALOG_URL)
@@ -1874,7 +1882,6 @@ fn refresh_stratfu(app: &AppHandle) -> stratfu::Payload {
         .stratfu
         .lock()
         .refresh(version, catalog);
-    let dir = app.state::<AppState>().stratfu.lock().store.dir.clone();
     let mut store = wakfocus_dungeons::monsters::MonsterStore::new(dir);
     store.refresh(&fetch, &stamp);
     app.state::<AppState>().stratfu.lock().apply_monsters(store);
@@ -1898,7 +1905,7 @@ fn get_monster_sheets(state: State<'_, AppState>) -> String {
 
 #[tauri::command]
 async fn refresh_dungeon_catalog(app_handle: AppHandle) -> Result<stratfu::Payload, String> {
-    tauri::async_runtime::spawn_blocking(move || refresh_stratfu(&app_handle))
+    tauri::async_runtime::spawn_blocking(move || refresh_stratfu(&app_handle, true))
         .await
         .map_err(|e| e.to_string())
 }
