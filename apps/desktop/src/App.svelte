@@ -3,6 +3,7 @@
   import { deferWithUndo, pendingRemovals } from "$lib/undo";
   import { describeEvent, describeLogLine } from "$lib/journal";
   import { enter, countTo } from "$lib/motion";
+  import { buildLabel } from "$lib/build-version";
   import KikiHead from "./KikiHead.svelte";
   import { onMount, tick } from "svelte";
   import { open as openDialog } from "@tauri-apps/api/dialog";
@@ -731,7 +732,7 @@
             {/if}
           </section>
         {/if}
-        <TabsContent value="parametres" className="min-h-0 flex-1 space-y-4 overflow-y-auto border-none p-4">
+        <TabsContent value="parametres" className="min-h-0 flex-1 space-y-4 overflow-y-auto border-none px-4 pb-1 pt-4">
           <section class="now">
             <h2 class="section-title">Maintenant</h2>
             <div class="now-grid">
@@ -1709,6 +1710,7 @@
         </TabsContent>
       </Tabs>
     {/if}
+    <footer class="build-version num" title="Version de WakFocus" data-build-version>{buildLabel(__WAKFOCUS_VERSION__, __WAKFOCUS_COMMIT__)}</footer>
   </div>
 
   <Toaster />
@@ -1722,6 +1724,7 @@
 .title-btn:active { background:color-mix(in srgb, hsl(var(--foreground)) 18%, transparent); }
 .title-close:hover, .title-close:focus-visible { background:#e5484d; color:#fff; }
 .title-close:active { background:#c93d42; }
+.build-version { flex:none; padding:2px 14px; border-top:1px solid hsl(var(--border)); text-align:right; font-size:11px; line-height:13px; color:hsl(var(--muted-foreground)); user-select:text; -webkit-user-select:text; }
 .section-title { font-family: "Bricolage Grotesque", sans-serif; font-size:1rem; font-weight:700; margin-bottom:10px; }
 .now-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
 .fig, .settings-card { min-width:0; border:1px solid hsl(var(--border)); border-radius:10px; background:hsl(var(--card)); padding:14px; }
