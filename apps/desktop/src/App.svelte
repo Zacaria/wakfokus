@@ -1731,7 +1731,7 @@
 :global(.panel-cards > * + *) { margin-top:14px; }
 .setting-row { display:flex; min-height:58px; align-items:center; gap:16px; border-bottom:1px solid hsl(var(--border)); cursor:pointer; }
 .setting-row > span { flex:1; display:grid; gap:2px; font-size:14px; }
-.todo { padding:12px 14px 12px 25px; border:1px solid hsl(var(--border)); border-left:8px solid hsl(var(--primary)); border-radius:10px; background-image:var(--dz-stasis-1); }
+.todo { padding:12px 14px 12px 25px; border:1px solid hsl(var(--border)); border-left:8px solid hsl(var(--primary)); border-radius:10px; background:hsl(var(--card)); margin-top:12px; }
 .todo h2 { font-family:"Bricolage Grotesque",sans-serif; font-weight:700; margin-bottom:6px; }
 .todo > div { display:flex; gap:12px; align-items:center; justify-content:space-between; }
 .journal-list { display:grid; gap:4px; }
