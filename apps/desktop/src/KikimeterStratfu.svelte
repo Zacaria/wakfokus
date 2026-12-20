@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { demo, subscribe, loadCatalog, loadMonsters, loadState, selectDungeon, refreshCatalog } from './lib/stratfu-client';
+  import { panelMaxHeight, PANEL_MIN_HEIGHT } from './lib/panel-height';
   import { emptyState, dateFr, timeFr, findDungeon, imagePath, hpAtLevel, scaleLevel, resistancePercent, stripMarkup, elementKeys, monsterImages, stasisBonus, isInert, spellsByDanger, rangeLabel, type Monster, type Catalog, type StratfuState, type Curve } from './lib/stratfu';
 
   export let scale = 100;
   let panel: HTMLElement;
   let autoMax = 600;
+  /** Hauteur maximale choisie par le joueur ; le panneau reste à la taille du contenu en dessous. */
   let savedHeight: number | null = null;
   let drag: { y: number; height: number } | null = null;
   const heightKey = 'wakfocus.kikimeter.panelHeight';
@@ -14,10 +16,11 @@
     const overlay = panel.closest('.meter-overlay');
     const factor = Math.max(.01, scale / 100);
     const top = overlay ? (panel.getBoundingClientRect().top - overlay.getBoundingClientRect().top) / factor : 0;
-    autoMax = Math.max(120, window.screen.availHeight / factor - top - 24);
+    autoMax = Math.max(PANEL_MIN_HEIGHT, window.screen.availHeight / factor - top - 24);
   }
   $: if (scale) measure();
-  function bound(height: number) { return Math.min(autoMax, Math.max(120, height)); }
+  function bound(height: number) { return Math.min(autoMax, Math.max(PANEL_MIN_HEIGHT, height)); }
+  $: maxHeight = panelMaxHeight(autoMax, savedHeight);
   function save() { try { if (savedHeight !== null) localStorage.setItem(heightKey, String(savedHeight)); } catch {} }
   function startResize(event: PointerEvent) {
     if (event.button !== 0) return;
@@ -33,7 +36,7 @@
   function keyboardResize(event: KeyboardEvent) {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault(); event.stopPropagation();
-    savedHeight = bound((savedHeight ?? panel.getBoundingClientRect().height / Math.max(.01, scale / 100)) + (event.key === 'ArrowUp' ? -20 : 20)); save();
+    savedHeight = bound(panel.getBoundingClientRect().height / Math.max(.01, scale / 100) + (event.key === 'ArrowUp' ? -20 : 20)); save();
   }
   function resetHeight(event: MouseEvent) { event.stopPropagation(); savedHeight = null; try { localStorage.removeItem(heightKey); } catch {} }
   let state: StratfuState = emptyState;
@@ -120,7 +123,7 @@
     finally { busy = false; }
   }
   onMount(() => {
-    try { const value = Number(localStorage.getItem(heightKey)); if (Number.isFinite(value) && value >= 120) savedHeight = value; } catch {}
+    try { const value = Number(localStorage.getItem(heightKey)); if (Number.isFinite(value) && value >= PANEL_MIN_HEIGHT) savedHeight = value; } catch {}
     try { const saved = JSON.parse(localStorage.getItem(difficultyKey) || 'null'); if (saved && stasisLevels.includes(saved.stasis) && curves.some(c => c.value === saved.curve)) { stasis = saved.stasis; curve = saved.curve; } } catch {}
     measure();
     window.addEventListener('resize', measure);
@@ -145,7 +148,7 @@
 </script>
 
 <div class="panel-shell">
-<section class="panel" bind:this={panel} style:max-height={`${autoMax}px`} style:height={savedHeight === null ? 'auto' : `${bound(savedHeight)}px`} aria-label="Monstres et donjon">
+<section class="panel" bind:this={panel} style:max-height={`${maxHeight}px`} aria-label="Monstres et donjon">
   <div class="tabs" role="tablist" aria-label="Aide de combat">
     <button role="tab" aria-selected={tab === 'monsters'} tabindex={tab === 'monsters' ? 0 : -1} class:active={tab === 'monsters'} on:keydown={tabKeys} on:click={() => tab = 'monsters'}>Monstres</button>
     <button role="tab" aria-selected={tab === 'dungeon'} tabindex={tab === 'dungeon' ? 0 : -1} class:active={tab === 'dungeon'} on:keydown={tabKeys} on:click={() => tab = 'dungeon'}>Donjon</button>
@@ -207,21 +210,27 @@
   <footer><span title={`Stratégies Stratfu du ${dateFr(generated)} · vérifiées à ${timeFr(state.catalog.checkedAt)} · données Stratf'Overlay du ${dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}`}>{status}{state.catalog.checkedAt ? ` · vérifiées à ${timeFr(state.catalog.checkedAt)}` : ''} · source stratfu.fr</span><button class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></footer>
 </section>
 <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
-<div class="resize-grip" role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" title="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
+<div class="resize-grip" class:dragging={drag !== null} role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" title="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
 </div>
 
 <style>
   .panel { background: rgba(11,14,22,.96); border-radius: 8px; border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-  .resize-grip { height:44px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; }
-  .resize-grip span { width:24px; height:3px; border-radius:3px; background:rgba(255,255,255,.4); }
-  .resize-grip:focus-visible { outline:2px solid #52c9ef; }
+  /* Trait fin de 2 px ; la zone de saisie (16 px) déborde, invisible, sur le bas du panneau. */
+  .resize-grip { position:relative; z-index:1; height:8px; margin-top:-4px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; border-radius:4px; }
+  .resize-grip::before { content:''; position:absolute; inset:-4px 0; }
+  .resize-grip span { width:32px; height:2px; border-radius:1px; background:rgba(255,255,255,.22); transition:background .15s ease, width .15s ease; }
+  .resize-grip:hover span, .resize-grip.dragging span, .resize-grip:focus-visible span { width:48px; background:rgba(82,201,239,.85); }
+  .resize-grip:focus-visible { outline:1px solid #52c9ef; outline-offset:-1px; }
   .tabs,.row { display:flex; align-items:center; gap:5px; }
   button,input { font:inherit; color:inherit; } button { cursor:pointer; }
   button:focus-visible { outline:2px solid #52c9ef; outline-offset:1px; }
   .tabs button { min-height:44px; min-width:44px; background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.9); font-size:11px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
   .tabs button.active { color:#52c9ef; border-bottom-color:#52c9ef; font-weight:700; }
-  .tabs .difficulty { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 8px 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:13px; background:rgba(255,255,255,.06); color:rgba(245,247,249,.85); font-size:11px; letter-spacing:0; text-transform:none; }
-  .tabs .difficulty:hover, .tabs .difficulty[aria-expanded="true"] { background:rgba(82,201,239,.16); border-color:rgba(82,201,239,.45); }
+  /* Marge entre la ligne du personnage et le panneau Monstres. */
+  .panel-shell { margin-top:8px; }
+  /* Menu Stasis discret : texte + chevron, un fond léger seulement au survol ou ouvert. */
+  .tabs .difficulty { display:inline-flex; align-items:center; gap:5px; min-height:26px; min-width:0; padding:0 6px; border:0; border-bottom:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.78); font-size:11px; letter-spacing:0; text-transform:none; transition:background-color .15s ease, color .15s ease; }
+  .tabs .difficulty:hover, .tabs .difficulty[aria-expanded="true"] { background:rgba(255,255,255,.08); color:white; }
   .difficulty b { color:white; } .difficulty svg { transition:transform .15s ease; } .difficulty svg.open { transform:rotate(180deg); }
   .settings { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:6px 8px; padding:8px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
   .settings-label { color:rgba(245,247,249,.9); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }

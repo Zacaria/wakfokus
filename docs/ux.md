@@ -9,6 +9,8 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 - **Couleurs** : variables dans `apps/desktop/src/app.css` (`--dealt`, `--received`, `--healing`, `--shields`, `--turn`, `--panel`, `--line`…), exposées à Tailwind dans `tailwind.config.cjs`. Les couleurs des barres du Kikimeter lisent ces variables (`lib/kikimeter.ts`).
 - **Polices** : Bricolage Grotesque (titres), Instrument Sans (texte), JetBrains Mono (chiffres). Elles sont embarquées (`@fontsource-variable/*`) : l'interface s'affiche hors ligne.
 - **Trame** : dither de Bayer 4 × 4 dessiné dans un canvas (`lib/dither.ts`). Elle porte une information : le personnage dont c'est le tour, un bloc en attente. Jamais sur une jauge : les barres restent pleines pour que le chiffre se lise (retour du 20 décembre).
+- **Barre de titre** : la trame s'efface 24 px avant les boutons Réduire et Fermer, qui prennent un fond au survol (rouge pour Fermer). La fenêtre est transparente : seul le cadre arrondi se dessine, aucun coin carré ne dépasse.
+- **Menu Stasis du panneau Monstres** : texte et chevron seuls, sans cadre ; un fond léger n'apparaît qu'au survol ou menu ouvert.
 - **Mouvement** : Motion (`lib/motion.ts`). Les animations jouent aussi sous « Réduire les animations », 1,6 fois plus lentes, sans pulsation ni flash.
 - **Thèmes** : sombre par défaut, clair disponible dans Paramètres. Les fenêtres posées sur le jeu (Kikimeter, notification, pastille, calibrage) restent sombres dans les deux thèmes.
 
@@ -28,16 +30,18 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 | Règle | Référence | Dans WakFocus |
 | --- | --- | --- |
 | Vue d'ensemble d'abord | Shneiderman, « The Eyes Have It » | Paramètres s'ouvre sur « Maintenant » : fenêtres Wakfu, à qui le tour, combat en cours, état du journal. Les réglages viennent dessous. |
-| Détail à la demande | Nielsen Norman Group, progressive disclosure | Chaque réglage de détection s'explique sous « Comment c'est calculé », replié par défaut. |
+| Explication visible | Nielsen Norman Group, help and documentation | Chaque réglage de Profils et de Diagnostic porte sa phrase d'aide visible dessous : à quoi il sert et ce que change une valeur plus haute ou plus basse. Repliée, l'aide restait introuvable (« on comprend rien à comment régler les trucs », 20/12). |
 | Ce qui demande une action | NN/g, visibilité de l'état du système | Le bloc « En attente de vous » apparaît seulement quand l'app attend une action, depuis tous les onglets, avec un badge sur l'onglet concerné. |
 | Clavier | W3C ARIA APG, Tabs | Flèches, Début et Fin changent d'onglet. Le focus est toujours visible. |
 | États explicites | NN/g, heuristique 1 | Chargement, vide, erreur et succès ont chacun leur texte. Une valeur absente s'écrit « non mesuré », jamais 0. Un combat partiel le dit sur sa ligne. |
 | Mots concrets, un mot par chose | NN/g, cohérence et standards | Kikimeter, notification, journal, premier plan, tolérance, fenêtre Wakfu. Le journal écrit des phrases (« C'est le tour de … », `lib/journal.ts`). |
 | Annuler plutôt que confirmer | NN/g, contrôle et liberté | Supprimer et effacer agissent tout de suite, avec « Annuler » pendant 6 secondes (`lib/undo.ts`). Aucun `confirm()`. |
 | Une adresse par vue | Nielsen, « URL as UI » | Chaque onglet a son adresse (`#onglet=statistiques`) et le retour arrière fonctionne (`lib/route.ts`). |
-| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Tous les contrôles de la fenêtre principale font au moins 44 px. Le Kikimeter, posé sur le jeu, garde des boutons discrets de 26 px (au-dessus du minimum WCAG de 24 px) : à 44 px ils étaient « trop gros » et la poignée chevauchait « Combat suivant ». |
+| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Les contrôles principaux de la fenêtre principale restent à au moins 44 px. Les boutons de fenêtre de la barre de titre et les actions denses des personnages font 28 px, au-dessus du minimum WCAG 2.5.8 de 24 px : à 44 px le propriétaire les trouvait « trop gros » (20/12). Le Kikimeter posé sur le jeu garde des boutons de 26 px : à 44 px la poignée chevauchait « Combat suivant ». La poignée de hauteur du panneau Monstres est un trait de 2 px avec une zone de saisie invisible de 16 px sur toute la largeur (« trop épais » à 44 px) ; les flèches du clavier la remplacent. |
 | Contraste AA | WCAG 2.2, 1.4.3 | Aucun texte sous 4,5:1, dans les deux thèmes. |
 | Temps de réponse | NN/g, « Response Time Limits » | Non mesuré dans l'app native. |
+
+À 1040 × 720, Paramètres, Kikimeter, Statistiques, Diagnostic et Journal tiennent sans défilement de page ; dans Statistiques, la liste et le graphique défilent chacun dans leur boîte et les totaux restent visibles. Profils conserve son défilement de page pour son long formulaire.
 
 ## Vérifier
 
