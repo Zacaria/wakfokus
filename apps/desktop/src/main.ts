@@ -24,6 +24,11 @@ if (mode === 'notify' || mode === 'calibrate' || mode === 'kikimeter' || mode ==
   target.classList.add('overlay-window');
   applyTheme('dark'); // windows drawn over the game stay dark in both themes
 } else {
+  // The desktop window is transparent; only the rounded shell paints, so no square corner shows behind it.
+  if ('__TAURI_IPC__' in window) {
+    document.body.classList.add('app-window');
+    document.documentElement.classList.add('app-window');
+  }
   void watchTheme();
 }
 

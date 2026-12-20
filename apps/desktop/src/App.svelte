@@ -676,7 +676,7 @@
     class="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground"
   >
     <header
-      class="titlebar flex items-center justify-between px-4 py-1.5"
+      class="titlebar flex items-center justify-between py-1.5 pl-4 pr-2"
       data-tauri-drag-region
     >
       <div class="flex items-center gap-3">
@@ -693,9 +693,9 @@
           </p>
         </div>
       </div>
-      <div class="flex gap-2" data-tauri-drag-region={false} data-compact-targets>
-        <button type="button" class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-muted" aria-label="Réduire la fenêtre" on:click={() => appWindow.minimize()}><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6h8" /></svg></button>
-        <button type="button" class="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-red-500/80 hover:text-white" aria-label="Fermer la fenêtre" on:click={() => appWindow.close()}><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2l8 8M10 2L2 10" /></svg></button>
+      <div class="title-buttons flex gap-1" data-tauri-drag-region={false} data-compact-targets>
+        <button type="button" class="title-btn grid h-7 w-7 place-items-center rounded-md" aria-label="Réduire la fenêtre" on:click={() => appWindow.minimize()}><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6h8" /></svg></button>
+        <button type="button" class="title-btn title-close grid h-7 w-7 place-items-center rounded-md" aria-label="Fermer la fenêtre" on:click={() => appWindow.close()}><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2l8 8M10 2L2 10" /></svg></button>
       </div>
     </header>
 
@@ -1458,6 +1458,7 @@
 
               <div class="space-y-2">
                 <label class="text-sm font-medium" for="profile-list">Profils disponibles</label>
+                <p class="text-[11px] leading-4 text-muted-foreground">« Charger » remplace vos réglages de détection par ceux du profil. Un profil par écran ou par ordinateur évite de tout refaire.</p>
                 <div
                   id="profile-list"
                   class="space-y-2 rounded-lg border border-border/40 bg-win p-2 text-sm"
@@ -1501,8 +1502,8 @@
             class="settings-card space-y-3"
           >
             <h2 class="section-title">Détection</h2>
-            <label class="setting-row"><span><strong>Détecter le bouton Passer</strong></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></label>
-            <label class="setting-row"><span><strong>Lire le nom du personnage</strong></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></label>
+            <label class="setting-row"><span><strong>Détecter le bouton Passer</strong><small>Repère votre tour quand le bouton Passer apparaît en jeu. Désactivé, WakFocus ne vous prévient plus de votre tour.</small></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></label>
+            <label class="setting-row"><span><strong>Lire le nom du personnage</strong><small>Lit le nom affiché en combat pour dire quel personnage doit jouer. Désactivé, les alertes n'indiquent plus de nom.</small></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></label>
             <div class="grid gap-3 md:grid-cols-3">
               <div class="space-y-1">
                 <label class="text-xs font-medium" for="scan-interval">Intervalle de détection (ms)</label>
@@ -1515,6 +1516,7 @@
                   value={scanInterval}
                   on:change={(event) => handleScanIntervalChange(inputValue(event))}
                 />
+                <p class="text-[11px] leading-4 text-muted-foreground">Temps entre deux regards sur l'écran. Plus bas, l'alerte arrive plus vite mais le processeur travaille plus. Minimum 200 ms.</p>
               </div>
               <div class="space-y-1">
                 <label class="text-xs font-medium" for="name-interval">Fréquence de lecture du nom (ms)</label>
@@ -1529,6 +1531,7 @@
                     handleOcrSampleIntervalChange(inputValue(event))
                   }
                 />
+                <p class="text-[11px] leading-4 text-muted-foreground">Temps entre deux lectures du nom. Plus bas, le nom est reconnu plus vite, au prix de plus de calcul. Par défaut 100 ms.</p>
               </div>
               <div class="space-y-1">
                 <label class="text-xs font-medium" for="name-confirmations">Confirmations nécessaires</label>
@@ -1543,9 +1546,9 @@
                     handleOcrConfirmationsChange(inputValue(event))
                   }
                 />
+                <p class="text-[11px] leading-4 text-muted-foreground">Lectures identiques avant d'adopter un nouveau nom. Plus haut, moins d'erreurs de lecture mais un changement plus lent. Par défaut 5.</p>
               </div>
             </div>
-            <details class="text-xs text-muted-foreground"><summary class="flex min-h-11 cursor-pointer items-center">Comment c'est calculé</summary><p>Pause minimale entre deux cycles. Limite sûre&nbsp;: 200&nbsp;ms, sans rattrapage des cycles manqués.</p><p>Intervalle entre chaque lecture du nom (par défaut 100 ms).</p><p>Nombre de lectures identiques avant de valider un nouveau nom (par défaut 5).</p></details>
           </section>
 
           <section
@@ -1554,7 +1557,7 @@
             <div class="flex items-center justify-between gap-3">
               <div>
                 <h2 class="section-title">Tolérance</h2>
-                <details class="text-xs text-muted-foreground"><summary class="flex min-h-11 cursor-pointer items-center">Comment c'est calculé</summary><p>Ressemblance minimale pour reconnaître le bouton Passer (0 = strict, 1 = très tolérant).</p></details>
+                <p class="text-xs text-muted-foreground">Écart accepté entre l'écran et l'image enregistrée du bouton Passer, de 0 (identique) à 1 (très tolérant). Si WakFocus rate votre tour, montez-la un peu ; s'il vous prévient à tort, baissez-la.</p>
               </div>
             </div>
             <div class="flex flex-col gap-3 md:flex-row md:items-center">
@@ -1590,7 +1593,7 @@
             <div class="flex items-center justify-between gap-3">
               <div>
                 <h2 class="section-title">Taille du modèle du bouton Passer</h2>
-                <details class="text-xs text-muted-foreground"><summary class="flex min-h-11 cursor-pointer items-center">Comment c'est calculé</summary><p>Choisissez la taille de la capture du bouton Passer (recalibrée automatiquement).</p></details>
+                <p class="text-xs text-muted-foreground">Taille de l'image du bouton Passer gardée pour la comparaison. Petite, elle tolère mieux les petits changements d'affichage ; grande, elle est plus précise. Changer la taille recapture le bouton à l'écran : faites-le pendant votre tour, bouton Passer visible.</p>
               </div>
             </div>
             <div class="flex flex-col gap-3 md:flex-row md:items-center">
@@ -1676,6 +1679,7 @@
         >
           <section class="settings-card">
             <h2 class="section-title">Autorisations</h2>
+            <p class="mb-3 text-xs text-muted-foreground">WakFocus doit voir l'écran pour repérer votre tour, et piloter les fenêtres pour mettre Wakfu au premier plan.</p>
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex flex-wrap items-center gap-3"><strong>Accès à l’écran et accessibilité</strong><span class="rounded-full border px-3 py-1 text-xs font-semibold" style:color={!$runtime ? 'hsl(var(--muted-foreground))' : $runtime.permission === 'granted' ? 'var(--ok)' : 'var(--warn)'}>{$runtime ? ($runtime.permission === 'granted' ? 'Autorisé' : 'À autoriser') : 'non mesuré'}</span></div>
               {#if $runtime && $runtime.permission !== 'granted'}<Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button>{/if}
@@ -1683,15 +1687,15 @@
           </section>
           <section class="settings-card">
             <h2 class="section-title">Détails techniques dans la notification</h2>
-            <p class="text-xs text-muted-foreground">Choisissez ce que la notification affiche quand les détails techniques sont activés.</p>
+            <p class="text-xs text-muted-foreground">Pour régler la détection : activez « Détails techniques dans la notification » dans Paramètres, puis choisissez ici ce que la notification montre.</p>
             <div class="grid gap-x-4 md:grid-cols-2">
-              <label class="setting-row"><span><strong>Signal à chaque vérification</strong></span><Switch checked={showCheckFlash} ariaLabel="Signal à chaque vérification" on:change={(event) => handleAuxToggle('flash', event.detail)} /></label>
-              <label class="setting-row"><span><strong>En combat ou non</strong></span><Switch checked={showFightFlag} ariaLabel="En combat ou non" on:change={(event) => handleAuxToggle('fight', event.detail)} /></label>
-              <label class="setting-row"><span><strong>Bouton Passer visible ou non</strong></span><Switch checked={showPassFlag} ariaLabel="Bouton Passer visible ou non" on:change={(event) => handleAuxToggle('pass', event.detail)} /></label>
-              <label class="setting-row"><span><strong>Ressemblance mesurée</strong></span><Switch checked={showPassSimilarity} ariaLabel="Ressemblance mesurée" on:change={(event) => handleAuxToggle('similarity', event.detail)} /></label>
-              <label class="setting-row"><span><strong>Image du bouton Passer</strong></span><Switch checked={showPassPreview} ariaLabel="Image du bouton Passer" on:change={(event) => handleAuxToggle('preview', event.detail)} /></label>
-              <label class="setting-row"><span><strong>Nom lu</strong></span><Switch checked={showNameOcr} ariaLabel="Nom lu" on:change={(event) => handleAuxToggle('name', event.detail)} /></label>
-              <label class="setting-row"><span><strong>Nombre de lectures</strong></span><Switch checked={showOcrDebug} ariaLabel="Nombre de lectures" on:change={(event) => handleAuxToggle('ocr_debug', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Signal à chaque vérification</strong><small>Un clignotement à chaque regard sur l'écran : la détection tourne.</small></span><Switch checked={showCheckFlash} ariaLabel="Signal à chaque vérification" on:change={(event) => handleAuxToggle('flash', event.detail)} /></label>
+              <label class="setting-row"><span><strong>En combat ou non</strong><small>Hors combat, WakFocus ne cherche pas votre tour.</small></span><Switch checked={showFightFlag} ariaLabel="En combat ou non" on:change={(event) => handleAuxToggle('fight', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Bouton Passer visible ou non</strong><small>Dit si le bouton Passer est reconnu en ce moment.</small></span><Switch checked={showPassFlag} ariaLabel="Bouton Passer visible ou non" on:change={(event) => handleAuxToggle('pass', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Ressemblance mesurée</strong><small>Écart mesuré avec l'image enregistrée, à comparer à la tolérance de Profils.</small></span><Switch checked={showPassSimilarity} ariaLabel="Ressemblance mesurée" on:change={(event) => handleAuxToggle('similarity', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Image du bouton Passer</strong><small>La zone capturée, pour vérifier que le calibrage vise le bon endroit.</small></span><Switch checked={showPassPreview} ariaLabel="Image du bouton Passer" on:change={(event) => handleAuxToggle('preview', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Nom lu</strong><small>Le nom que WakFocus lit à l'écran.</small></span><Switch checked={showNameOcr} ariaLabel="Nom lu" on:change={(event) => handleAuxToggle('name', event.detail)} /></label>
+              <label class="setting-row"><span><strong>Nombre de lectures</strong><small>Lectures identiques déjà faites avant d'adopter le nom (voir Confirmations nécessaires dans Profils).</small></span><Switch checked={showOcrDebug} ariaLabel="Nombre de lectures" on:change={(event) => handleAuxToggle('ocr_debug', event.detail)} /></label>
             </div>
           </section>
         </TabsContent>
@@ -1711,7 +1715,13 @@
 </div>
 <style>
 .titlebar { position:relative; background:linear-gradient(90deg, color-mix(in srgb, var(--wakfu-accent) 15%, transparent), color-mix(in srgb, #a663db 14%, transparent)); }
-.titlebar::before { content:""; position:absolute; inset:0 76px 0 46%; pointer-events:none; background:var(--dz-accent-2) 0 0 / 8px 8px; mask:linear-gradient(90deg,transparent,#000); opacity:.5; }
+/* Le dither s'arrête 24 px avant les boutons de fenêtre (8 px de marge + 2 × 28 px + 4 px d'écart = 68 px). */
+.titlebar::before { content:""; position:absolute; inset:0 92px 0 46%; pointer-events:none; background:var(--dz-accent-2) 0 0 / 8px 8px; mask:linear-gradient(90deg,transparent,#000 70%,transparent); opacity:.5; }
+.title-btn { color:hsl(var(--muted-foreground)); transition:background-color .15s ease, color .15s ease; }
+.title-btn:hover, .title-btn:focus-visible { background:color-mix(in srgb, hsl(var(--foreground)) 12%, transparent); color:hsl(var(--foreground)); }
+.title-btn:active { background:color-mix(in srgb, hsl(var(--foreground)) 18%, transparent); }
+.title-close:hover, .title-close:focus-visible { background:#e5484d; color:#fff; }
+.title-close:active { background:#c93d42; }
 .section-title { font-family: "Bricolage Grotesque", sans-serif; font-size:1rem; font-weight:700; margin-bottom:10px; }
 .now-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
 .fig, .settings-card { min-width:0; border:1px solid hsl(var(--border)); border-radius:10px; background:hsl(var(--card)); padding:14px; }

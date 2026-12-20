@@ -226,8 +226,11 @@
   button:focus-visible { outline:2px solid #52c9ef; outline-offset:1px; }
   .tabs button { min-height:44px; min-width:44px; background:transparent; border:0; border-bottom:2px solid transparent; color:rgba(245,247,249,.9); font-size:11px; letter-spacing:.08em; text-transform:uppercase; padding:9px 5px 7px; }
   .tabs button.active { color:#52c9ef; border-bottom-color:#52c9ef; font-weight:700; }
-  .tabs .difficulty { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 8px 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:13px; background:rgba(255,255,255,.06); color:rgba(245,247,249,.85); font-size:11px; letter-spacing:0; text-transform:none; }
-  .tabs .difficulty:hover, .tabs .difficulty[aria-expanded="true"] { background:rgba(82,201,239,.16); border-color:rgba(82,201,239,.45); }
+  /* Marge entre la ligne du personnage et le panneau Monstres. */
+  .panel-shell { margin-top:8px; }
+  /* Menu Stasis discret : texte + chevron, un fond léger seulement au survol ou ouvert. */
+  .tabs .difficulty { display:inline-flex; align-items:center; gap:5px; min-height:26px; min-width:0; padding:0 6px; border:0; border-bottom:0; border-radius:6px; background:transparent; color:rgba(245,247,249,.78); font-size:11px; letter-spacing:0; text-transform:none; transition:background-color .15s ease, color .15s ease; }
+  .tabs .difficulty:hover, .tabs .difficulty[aria-expanded="true"] { background:rgba(255,255,255,.08); color:white; }
   .difficulty b { color:white; } .difficulty svg { transition:transform .15s ease; } .difficulty svg.open { transform:rotate(180deg); }
   .settings { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:6px 8px; padding:8px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
   .settings-label { color:rgba(245,247,249,.9); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }

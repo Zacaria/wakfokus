@@ -53,7 +53,9 @@ body {
 }
 
 body.overlay-window,
-html.overlay-window {
+html.overlay-window,
+body.app-window,
+html.app-window {
   background-color: transparent;
 }
 

@@ -9,6 +9,8 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 - **Couleurs** : variables dans `apps/desktop/src/app.css` (`--dealt`, `--received`, `--healing`, `--shields`, `--turn`, `--panel`, `--line`…), exposées à Tailwind dans `tailwind.config.cjs`. Les couleurs des barres du Kikimeter lisent ces variables (`lib/kikimeter.ts`).
 - **Polices** : Bricolage Grotesque (titres), Instrument Sans (texte), JetBrains Mono (chiffres). Elles sont embarquées (`@fontsource-variable/*`) : l'interface s'affiche hors ligne.
 - **Trame** : dither de Bayer 4 × 4 dessiné dans un canvas (`lib/dither.ts`). Elle porte une information : le personnage dont c'est le tour, un bloc en attente. Jamais sur une jauge : les barres restent pleines pour que le chiffre se lise (retour du 20 décembre).
+- **Barre de titre** : la trame s'efface 24 px avant les boutons Réduire et Fermer, qui prennent un fond au survol (rouge pour Fermer). La fenêtre est transparente : seul le cadre arrondi se dessine, aucun coin carré ne dépasse.
+- **Menu Stasis du panneau Monstres** : texte et chevron seuls, sans cadre ; un fond léger n'apparaît qu'au survol ou menu ouvert.
 - **Mouvement** : Motion (`lib/motion.ts`). Les animations jouent aussi sous « Réduire les animations », 1,6 fois plus lentes, sans pulsation ni flash.
 - **Thèmes** : sombre par défaut, clair disponible dans Paramètres. Les fenêtres posées sur le jeu (Kikimeter, notification, pastille, calibrage) restent sombres dans les deux thèmes.
 
@@ -28,7 +30,7 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 | Règle | Référence | Dans WakFocus |
 | --- | --- | --- |
 | Vue d'ensemble d'abord | Shneiderman, « The Eyes Have It » | Paramètres s'ouvre sur « Maintenant » : fenêtres Wakfu, à qui le tour, combat en cours, état du journal. Les réglages viennent dessous. |
-| Détail à la demande | Nielsen Norman Group, progressive disclosure | Chaque réglage de détection s'explique sous « Comment c'est calculé », replié par défaut. |
+| Explication visible | Nielsen Norman Group, help and documentation | Chaque réglage de Profils et de Diagnostic porte sa phrase d'aide visible dessous : à quoi il sert et ce que change une valeur plus haute ou plus basse. Repliée, l'aide restait introuvable (« on comprend rien à comment régler les trucs », 20/12). |
 | Ce qui demande une action | NN/g, visibilité de l'état du système | Le bloc « En attente de vous » apparaît seulement quand l'app attend une action, depuis tous les onglets, avec un badge sur l'onglet concerné. |
 | Clavier | W3C ARIA APG, Tabs | Flèches, Début et Fin changent d'onglet. Le focus est toujours visible. |
 | États explicites | NN/g, heuristique 1 | Chargement, vide, erreur et succès ont chacun leur texte. Une valeur absente s'écrit « non mesuré », jamais 0. Un combat partiel le dit sur sa ligne. |
