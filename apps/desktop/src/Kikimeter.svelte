@@ -310,17 +310,6 @@
     data-sort-metric={selectedMetric}
     aria-label={viewingHistory ? "Kikimeter combat archivé" : "Kikimeter combat en direct"}
   >
-    <button
-      class="overlay-drag-handle"
-      type="button"
-      aria-label="Déplacer le Kikimeter"
-      title="Glisser pour déplacer ; utiliser les flèches pour un déplacement précis."
-      on:keydown={moveWithKeyboard}
-      data-tauri-drag-region
-    >
-      <svg viewBox="0 0 24 8" aria-hidden="true"><circle cx="7" cy="2" r="1.2"/><circle cx="12" cy="2" r="1.2"/><circle cx="17" cy="2" r="1.2"/><circle cx="7" cy="6" r="1.2"/><circle cx="12" cy="6" r="1.2"/><circle cx="17" cy="6" r="1.2"/></svg>
-    </button>
-
     <div class="meter-toolbar">
       <div class="history-nav" aria-label="Navigation dans l'historique des combats">
         <button
@@ -346,6 +335,16 @@
           on:click={browseNewerFight}
         >›</button>
       </div>
+      <button
+        class="overlay-drag-handle"
+        type="button"
+        aria-label="Déplacer le Kikimeter"
+        title="Glisser pour déplacer ; utiliser les flèches pour un déplacement précis."
+        on:keydown={moveWithKeyboard}
+        data-tauri-drag-region
+      >
+        <svg viewBox="0 0 24 8" aria-hidden="true"><circle cx="7" cy="2" r="1.2"/><circle cx="12" cy="2" r="1.2"/><circle cx="17" cy="2" r="1.2"/><circle cx="7" cy="6" r="1.2"/><circle cx="12" cy="6" r="1.2"/><circle cx="17" cy="6" r="1.2"/></svg>
+      </button>
       <div class="toolbar-tail">
         {#if viewingHistory || state.error || localError || state.snapshot.partial || (state.snapshot.status !== "active" && state.snapshot.status !== "waiting")}
           <span class:warn={Boolean(selectedArchivedEncounter?.partial) || state.snapshot.status === "paused" || state.snapshot.partial} class:error={Boolean(state.error || localError)} class="state-dot" title={statusText}><span class="sr-only">{statusText}</span></span>
@@ -374,7 +373,7 @@
             {@const active = isActiveCharacter(player.name)}
             <div class="player-row" class:is-active={active} aria-current={active ? "true" : undefined}>
               {#if classAsset(breed)}
-                <KikiHead className="class-face" size={30} {breed} sex={character?.sex} hair={character?.hair_color} skin={character?.skin_color} expression={headExpression(state.faces?.[player.name], reactions?.[player.name], now, viewingHistory)} playKey={reactions?.[player.name]?.seq ?? 0} />
+                <KikiHead className="class-face" size={40} {breed} sex={character?.sex} hair={character?.hair_color} skin={character?.skin_color} expression={headExpression(state.faces?.[player.name], reactions?.[player.name], now, viewingHistory)} playKey={reactions?.[player.name]?.seq ?? 0} />
               {:else}
                 <span class="class-fallback" aria-hidden="true">{player.name.slice(0, 1)}</span>
               {/if}
@@ -384,7 +383,7 @@
                   {@const value = metricValue(player, metric.id)}
                   <div
                     class="metric-item"
-                    style={`--metric-color:var(--${metric.id});--metric-dither-2:var(--dz-${metric.id}-2);--metric-dither-1:var(--dz-${metric.id}-1);--motion-scale:${motionScale()}`}
+                    style={`--metric-color:var(--${metric.id});--motion-scale:${motionScale()}`}
                     aria-label={`${metric.label}: ${value == null ? 'non mesuré' : formatter.format(value)}`}
                   >
                     <img class="metric-icon" src={metric.icon} alt="" title={metric.label} />
@@ -423,39 +422,37 @@
   .meter-overlay { position: relative; width: 100%; padding: 5px 7px 7px; border-radius: 9px; background: rgba(11,14,22,var(--overlay-opacity)); border: 1px solid rgba(53,227,195,.3); box-shadow: 0 4px 16px rgba(0,0,0,.2); }
   .meter-overlay.is-paused { filter: saturate(.65); }
   .meter-overlay.is-history { box-shadow: inset 0 1px 0 rgba(99,205,236,.34), 0 4px 16px rgba(0,0,0,.2); }
-  .overlay-drag-handle, .next-window, .history-arrow { width: 44px; min-width: 44px; height: 44px; min-height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
-  .overlay-drag-handle { position: absolute; top: 6px; left: 50%; z-index: 3; transform: translateX(-50%); cursor: grab; }
+  .overlay-drag-handle, .next-window, .history-arrow { width: 26px; min-width: 26px; height: 26px; min-height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: rgba(245,247,249,.72); cursor: pointer; }
+  .overlay-drag-handle { justify-self: center; cursor: grab; }
   .overlay-drag-handle:hover, .next-window:hover, .history-arrow:hover:not(:disabled) { color: white; background: rgba(255,255,255,.09); }
-  .overlay-drag-handle svg { width: 17px; height: 8px; fill: currentColor; pointer-events: none; }
-  .meter-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: space-between; }
-  .history-nav { display: flex; align-items: center; gap: 1px; }
-  .history-arrow { width: 44px; min-width: 44px; color: rgba(245,247,249,.8); font-size: 21px; line-height: 1; }
+  .overlay-drag-handle svg { width: 15px; height: 7px; fill: currentColor; pointer-events: none; }
+  .meter-toolbar { min-height: 28px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 4px; margin-bottom: 2px; }
+  .history-nav { min-width: 0; display: flex; align-items: center; gap: 1px; }
+  .history-arrow { color: rgba(245,247,249,.8); font-size: 19px; line-height: 1; }
   .history-arrow:disabled { opacity: .24; cursor: default; }
   .history-marker { min-width: 36px; max-width: 120px; display: flex; align-items: center; justify-content: center; gap: 4px; overflow: hidden; color: white; font-size: 11px; font-weight: 760; letter-spacing: .08em; line-height: 1; text-transform: uppercase; white-space: nowrap; }
   .history-marker.is-history { color: #8ee3fa; letter-spacing: .01em; text-transform: none; }
   .history-marker svg { width: 12px; height: 12px; flex: 0 0 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .history-marker span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .toolbar-tail { display: flex; align-items: center; gap: 1px; }
-  .next-window svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .toolbar-tail { justify-self: end; display: flex; align-items: center; gap: 2px; }
+  .next-window svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .boar-dot { fill: currentColor; stroke: none; }
   .next-window[aria-expanded="true"] { color: #52c9ef; background: rgba(82,201,239,.1); }
   .ranked { padding: 0; }
   .player-list { display: grid; }
-  .player-row { position: relative; min-height: 33px; display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
+  .player-row { position: relative; min-height: 40px; display: flex; align-items: center; gap: 5px; padding: 0 2px; }
   .player-row.is-active::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: -2px; width: 2px; border-radius: 999px; background: var(--turn-accent); box-shadow: 0 0 5px rgba(82,201,239,.78); }
   .player-row.is-active::after { content: ""; position: absolute; top: 50%; left: 0; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--turn-accent); filter: drop-shadow(0 0 3px rgba(82,201,239,.72)); transform: translateY(-50%); }
   .player-row.is-active :global(.class-face), .player-row.is-active .class-fallback { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--turn-accent), 0 0 6px rgba(82,201,239,.72); }
   .player-row.is-active .metric-grid { border-radius: 5px; box-shadow: 0 0 0 1px rgba(164,236,255,.9), 0 0 6px rgba(82,201,239,.58); }
-  :global(.class-face), .class-fallback { width: 30px; height: 30px; flex: 0 0 30px; }
+  :global(.class-face), .class-fallback { width: 40px; height: 40px; flex: 0 0 40px; }
   .class-fallback { display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.14); color: white; font-weight: 700; font-size: 12px; }
-  .player-name { width: 86px; min-width: 0; overflow: hidden; color: white; font-size: 12px; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
+  .player-name { width: 78px; min-width: 0; overflow: hidden; color: white; font-size: 12px; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
   .metric-grid { min-width: 0; flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 7px; padding: 1px; }
   .metric-item { min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 2px; }
   .metric-icon { width: 13px; height: 13px; display: block; object-fit: contain; }
   .bar { position: relative; height: 14px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--metric-color) 17%, rgba(255,255,255,.075)); }
   .bar-fill { position: absolute; inset: 0 auto 0 0; width: var(--value); height: 100%; border-radius: 999px; background: var(--metric-color); transition: width calc(400ms * var(--motion-scale)) ease; }
-  .bar-fill::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: min(16px, 100%); background: linear-gradient(90deg, var(--metric-color) 0 20%, transparent 20%), var(--metric-dither-2) left / 8px 8px; }
-  .bar-fill::before { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: min(16px, 100%); background: rgba(11,14,22,.85); }
   .bar-value { position: absolute; top: 50%; right: 3px; z-index: 1; transform: translateY(-50%); color: white; font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
   .empty-state { min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; color: rgba(245,247,249,.72); font-size: 12px; }
   .state-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: rgba(245,247,249,.55); }

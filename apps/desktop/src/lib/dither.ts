@@ -18,7 +18,7 @@ export function ditherUrl(color: string, level: number, cell = 2): string {
 
 export function installDither(root: HTMLElement = document.documentElement): void {
   const computed = getComputedStyle(root);
-  for (const name of ['dealt', 'received', 'healing', 'shields', 'turn', 'accent', 'stasis']) {
+  for (const name of ['turn', 'accent', 'stasis']) {
     // `--accent` is a shadcn HSL triple in the app; the brand turquoise lives in `--wakfu-accent`.
     const color = computed.getPropertyValue(name === 'accent' ? '--wakfu-accent' : `--${name}`).trim();
     if (!color) continue;

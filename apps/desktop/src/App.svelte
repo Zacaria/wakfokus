@@ -1167,7 +1167,7 @@
                                 <div class="h-4 overflow-hidden rounded border border-border/25 bg-panel-2">
                                   <div
                                     class="history-bar h-full rounded-sm transition-[width] duration-200"
-                                    style={`width: ${width}%; --bar-color: var(--${historyColour(metric.id)}); --bar-dither: var(--dz-${historyColour(metric.id)}-2)`}
+                                    style={`width: ${width}%; --bar-color: var(--${historyColour(metric.id)})`}
                                   ></div>
                                 </div>
                                 <strong class="text-right text-[11px] num">{character.fights ? numberFormatter.format(value) : 'non mesuré'}</strong>
@@ -1737,7 +1737,6 @@
 .journal-list { display:grid; gap:4px; }
 .journal-list li { display:flex; gap:12px; padding:8px; border-left:2px solid hsl(var(--border)); overflow-wrap:anywhere; }
 .history-bar { position:relative; background:var(--bar-color); }
-.history-bar::after { content:""; position:absolute; right:0; top:0; bottom:0; width:min(24px, 100%); background:var(--bar-dither); }
 .journal-list time { color:hsl(var(--muted-foreground)); }
 :global(#panel-statistiques input:not([type=color])), :global(#panel-profils input:not([type=color])), :global(#panel-diagnostic input:not([type=color])) { min-height:46px; }
 :global(#panel-profils input[type=range]) { accent-color:var(--wakfu-accent); }

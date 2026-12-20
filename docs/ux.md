@@ -8,7 +8,7 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 
 - **Couleurs** : variables dans `apps/desktop/src/app.css` (`--dealt`, `--received`, `--healing`, `--shields`, `--turn`, `--panel`, `--line`…), exposées à Tailwind dans `tailwind.config.cjs`. Les couleurs des barres du Kikimeter lisent ces variables (`lib/kikimeter.ts`).
 - **Polices** : Bricolage Grotesque (titres), Instrument Sans (texte), JetBrains Mono (chiffres). Elles sont embarquées (`@fontsource-variable/*`) : l'interface s'affiche hors ligne.
-- **Trame** : dither de Bayer 4 × 4 dessiné dans un canvas (`lib/dither.ts`). Elle porte une information : le bout d'une barre, le personnage dont c'est le tour, un bloc en attente.
+- **Trame** : dither de Bayer 4 × 4 dessiné dans un canvas (`lib/dither.ts`). Elle porte une information : le personnage dont c'est le tour, un bloc en attente. Jamais sur une jauge : les barres restent pleines pour que le chiffre se lise (retour du 20 décembre).
 - **Mouvement** : Motion (`lib/motion.ts`). Les animations jouent aussi sous « Réduire les animations », 1,6 fois plus lentes, sans pulsation ni flash.
 - **Thèmes** : sombre par défaut, clair disponible dans Paramètres. Les fenêtres posées sur le jeu (Kikimeter, notification, pastille, calibrage) restent sombres dans les deux thèmes.
 
@@ -35,13 +35,13 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 | Mots concrets, un mot par chose | NN/g, cohérence et standards | Kikimeter, notification, journal, premier plan, tolérance, fenêtre Wakfu. Le journal écrit des phrases (« C'est le tour de … », `lib/journal.ts`). |
 | Annuler plutôt que confirmer | NN/g, contrôle et liberté | Supprimer et effacer agissent tout de suite, avec « Annuler » pendant 6 secondes (`lib/undo.ts`). Aucun `confirm()`. |
 | Une adresse par vue | Nielsen, « URL as UI » | Chaque onglet a son adresse (`#onglet=statistiques`) et le retour arrière fonctionne (`lib/route.ts`). |
-| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Tous les contrôles de la fenêtre principale font au moins 44 px. |
+| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Tous les contrôles de la fenêtre principale font au moins 44 px. Le Kikimeter, posé sur le jeu, garde des boutons discrets de 26 px (au-dessus du minimum WCAG de 24 px) : à 44 px ils étaient « trop gros » et la poignée chevauchait « Combat suivant ». |
 | Contraste AA | WCAG 2.2, 1.4.3 | Aucun texte sous 4,5:1, dans les deux thèmes. |
 | Temps de réponse | NN/g, « Response Time Limits » | Non mesuré dans l'app native. |
 
 ## Vérifier
 
-L'audit ouvre l'app servie par `pnpm dev` dans Chromium, avec un IPC Tauri simulé et des personnages fictifs. Il vérifie chaque onglet en sombre et en clair à 1280, 1040, 820 et 390 px (la fenêtre ne descend pas sous 820 ; 390 sert à relire sur téléphone), puis les fenêtres posées sur le jeu : cibles de 44 px, contraste, vocabulaire, débordement, clavier, états, animations sous les deux réglages de mouvement, aucune requête réseau.
+L'audit ouvre l'app servie par `pnpm dev` dans Chromium, avec un IPC Tauri simulé et des personnages fictifs. Il vérifie chaque onglet en sombre et en clair à 1280, 1040, 820 et 390 px (la fenêtre ne descend pas sous 820 ; 390 sert à relire sur téléphone), puis les fenêtres posées sur le jeu : cibles de 44 px (24 px pour le Kikimeter), contraste, vocabulaire, débordement, clavier, états, animations sous les deux réglages de mouvement, aucune requête réseau.
 
 ```sh
 cd apps/desktop && pnpm dev                 # http://127.0.0.1:1420

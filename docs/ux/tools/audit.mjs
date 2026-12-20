@@ -106,7 +106,7 @@ async function clickTab(page, label, delay = 900) {
   return semantic;
 }
 // Browser-side measurements: text contrast composites translucent ancestors over the page.
-async function measure(page) { return page.evaluate(() => {
+async function measure(page, minTarget = 44) { return page.evaluate((minTarget) => {
   const visible = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility === 'visible' && s.display !== 'none' && !e.closest('[aria-hidden="true"]'); };
   const small = [];
   for (const e of document.querySelectorAll('button,a[href],input,select,textarea,[role=tab],[role=switch],[role=checkbox],[role=option],summary,[tabindex]:not([tabindex="-1"])')) {
@@ -115,7 +115,7 @@ async function measure(page) { return page.evaluate(() => {
     const labels = [...(e.labels || []), ...(e.closest('label') ? [e.closest('label')] : [])];
     for (const l of labels) if (visible(l)) { const b = l.getBoundingClientRect(); w = Math.max(w,b.width); h = Math.max(h,b.height); }
     for (const pseudo of ['::before','::after']) { const s = getComputedStyle(e,pseudo); if (s.content === 'none' || s.content === 'normal' || s.position !== 'absolute' || s.visibility === 'hidden' || s.display === 'none') continue; const num = v => /^-?[\d.]+px$/.test(v) ? parseFloat(v) : null; let pw = num(s.width), ph = num(s.height), left = num(s.left), right = num(s.right), top = num(s.top), bottom = num(s.bottom); if (pw === null && left !== null && right !== null) pw = r.width-left-right; if (ph === null && top !== null && bottom !== null) ph = r.height-top-bottom; if (pw !== null) w = Math.max(w,pw); if (ph !== null) h = Math.max(h,ph); }
-    if (w < 44 || h < 44) small.push({ tag: e.tagName.toLowerCase(), text: (e.getAttribute('aria-label') || e.innerText || e.value || e.type || '').trim().slice(0,40), width: +w.toFixed(1), height: +h.toFixed(1) });
+    if (w < minTarget || h < minTarget) small.push({ tag: e.tagName.toLowerCase(), text: (e.getAttribute('aria-label') || e.innerText || e.value || e.type || '').trim().slice(0,40), width: +w.toFixed(1), height: +h.toFixed(1) });
   }
   const parse = c => { const m = c.match(/-?[\d.]+(?:e-?\d+)?/gi)?.map(Number); if (!m) return [0,0,0,0]; if (c.startsWith('color(')) return [m[0]*255,m[1]*255,m[2]*255,m[3] ?? 1]; return [m[0],m[1],m[2],m[3] ?? 1]; };
   const blend = (a,b) => [0,1,2].map(i => a[i]*a[3] + b[i]*(1-a[3])).concat(1);
@@ -132,9 +132,9 @@ async function measure(page) { return page.evaluate(() => {
     if (ratio < (big ? 3 : 4.5)) low.push({ tag:e.tagName.toLowerCase(), text:text.slice(0,40), ratio:+ratio.toFixed(2), threshold:big ? 3 : 4.5 });
   }
   return { small, contrast: low, jargon, overflow: { scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth } };
-}); }
-async function measurements(surface,page,includeJargon) {
-  let data; try { data = await measure(page); } catch (e) { for (const key of ['small','contrast','overflow',...(includeJargon ? ['jargon'] : [])]) surface.checks[key] = { pass:false, details:String(e) }; return; }
+}, minTarget); }
+async function measurements(surface,page,includeJargon,minTarget = 44) {
+  let data; try { data = await measure(page, minTarget); } catch (e) { for (const key of ['small','contrast','overflow',...(includeJargon ? ['jargon'] : [])]) surface.checks[key] = { pass:false, details:String(e) }; return; }
   for (const key of ['small','contrast',...(includeJargon ? ['jargon'] : [])]) surface.checks[key] = { pass:data[key].length === 0, details:data[key] };
   surface.checks.overflow = { pass:data.overflow.scrollWidth <= data.overflow.clientWidth + 1, details:data.overflow };
 }
@@ -185,7 +185,8 @@ try {
       await p.page.screenshot({path:path.join(out,'notify-turn-off.png')});
       await check(p.surface,'details-off', async () => ({pass:await p.page.getByText('Détails techniques').count() === 0,details:'Détails désactivés'}));
     }
-    await screenshot(p.surface,p.page,`${name}.png`); await measurements(p.surface,p.page,false);
+    // The Kikimeter sits on the game: discreet 24 px+ controls (WCAG 2.5.8 minimum), owner request 20/12.
+    await screenshot(p.surface,p.page,`${name}.png`); await measurements(p.surface,p.page,false,name.startsWith('kikimeter-') ? 24 : 44);
     if (name === 'kikimeter-handle') { const fills = await p.page.evaluate(() => { const controls = document.querySelectorAll('button'); const r = controls[0]?.getBoundingClientRect(); return controls.length === 1 && r && r.x === 0 && r.y === 0 && r.width === innerWidth && r.height === innerHeight; }); if (fills) p.surface.checks.small = {pass:true,details:'Unique contrôle : occupe toute la fenêtre 30 × 30.'}; }
     await finish(p,name);
   }
