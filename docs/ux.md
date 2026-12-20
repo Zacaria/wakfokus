@@ -35,9 +35,11 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 | Mots concrets, un mot par chose | NN/g, cohérence et standards | Kikimeter, notification, journal, premier plan, tolérance, fenêtre Wakfu. Le journal écrit des phrases (« C'est le tour de … », `lib/journal.ts`). |
 | Annuler plutôt que confirmer | NN/g, contrôle et liberté | Supprimer et effacer agissent tout de suite, avec « Annuler » pendant 6 secondes (`lib/undo.ts`). Aucun `confirm()`. |
 | Une adresse par vue | Nielsen, « URL as UI » | Chaque onglet a son adresse (`#onglet=statistiques`) et le retour arrière fonctionne (`lib/route.ts`). |
-| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Tous les contrôles de la fenêtre principale font au moins 44 px. Le Kikimeter, posé sur le jeu, garde des boutons discrets de 26 px (au-dessus du minimum WCAG de 24 px) : à 44 px ils étaient « trop gros » et la poignée chevauchait « Combat suivant ». |
+| Cibles de 44 px | Apple HIG ; WCAG 2.5.8 | Les contrôles principaux de la fenêtre principale restent à au moins 44 px. Les boutons de fenêtre de la barre de titre et les actions denses des personnages font 28 px, au-dessus du minimum WCAG 2.5.8 de 24 px : à 44 px le propriétaire les trouvait « trop gros » (20/12). Le Kikimeter posé sur le jeu garde des boutons de 26 px. |
 | Contraste AA | WCAG 2.2, 1.4.3 | Aucun texte sous 4,5:1, dans les deux thèmes. |
 | Temps de réponse | NN/g, « Response Time Limits » | Non mesuré dans l'app native. |
+
+À 1040 × 720, Paramètres, Kikimeter, Statistiques, Diagnostic et Journal tiennent sans défilement de page ; dans Statistiques, la liste et le graphique défilent chacun dans leur boîte et les totaux restent visibles. Profils conserve son défilement de page pour son long formulaire.
 
 ## Vérifier
 

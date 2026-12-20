@@ -18,9 +18,9 @@ test("configuration tabs keep bounded scrolling in the resizable window", () => 
     assert.match(appSource, content, `${value} must own vertical scrolling`);
   }
 
-  assert.match(
-    appSource,
-    /value="statistiques"[\s\S]*?grid h-full min-h-0[\s\S]*?overflow-y-auto[\s\S]*?overflow-y-auto/,
-    "the Statistics roster and comparison canvas must scroll independently",
-  );
+  const stats = appSource.slice(appSource.indexOf('value="statistiques"\n'), appSource.indexOf('value="profils"\n'));
+  assert.match(stats, /className="(?=[^"]*\bflex\b)(?=[^"]*\bflex-col\b)[^"]*"/);
+  assert.match(stats, /<div class="[^"]*overflow-y-auto[^"]*" data-compact-targets>/);
+  assert.ok(stats.indexOf('data-stats-chart') >= 0 && stats.indexOf('data-stats-chart') < stats.indexOf('data-stats-totals'));
+  assert.match(appSource, /data-compact-targets[\s\S]*?class="[^"]*h-7 w-7[^"]*"[\s\S]*?class="[^"]*h-7 w-7/);
 });

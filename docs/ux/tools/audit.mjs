@@ -21,7 +21,8 @@ const kiki = { config: kcfg, log_healthy: true, log_path: kcfg.log_path, encount
   history: { version: 2, characters: [
     { name: 'Nim-Aster', detected_breed: 8, sex: 'female', hair_color: '#3a7bd5', skin_color: '#8d5524', player_id: 101, damage_dealt: 61260, damage_received: 11370, healing: 980, shields: 7700, fights: 2, eliminations: 5, suffered_kos: 0 },
     { name: 'Fae-Lin', detected_breed: 7, player_id: 102, damage_dealt: 48280, damage_received: 16230, healing: 12390, shields: 3080, fights: 2, eliminations: 3, suffered_kos: 1 },
-    { name: 'Rook', detected_breed: 1, player_id: 103, damage_dealt: 0, damage_received: 0, healing: 0, shields: 0, fights: 0, eliminations: 0, suffered_kos: 0 }],
+    { name: 'Rook', detected_breed: 1, player_id: 103, damage_dealt: 0, damage_received: 0, healing: 0, shields: 0, fights: 0, eliminations: 0, suffered_kos: 0 },
+    ...['Aube-Claire','Brise-Lame','Cendrevive','Doux-Orage','Étoile-Sauge','Feuille-Rouge','Givre-Doré','Horizon-Bleu','Iris-Lune','Jade-Vif','Kora-Nuit','Lys-Azur','Mistral'].map((name, i) => ({ name, detected_breed: i + 2, player_id: 104 + i, damage_dealt: 1200 * (i + 1), damage_received: 450 * (i + 1), healing: 200 * i, shields: 80 * i, fights: i + 1, eliminations: i % 5, suffered_kos: i % 3 }))],
     encounters: [ { id: 1, completed_at_ms: now - 18 * 60000, partial: true, players: [P('Nim-Aster', 8, 101, 22140, 4120, 0, 3100, 2), P('Fae-Lin', 7, 102, 19820, 6890, 5270, 1200, 1)] }, { id: 2, completed_at_ms: now - 7 * 60000, partial: false, players: [P('Nim-Aster', 8, 101, 39120, 7250, 980, 4600, 3), P('Fae-Lin', 7, 102, 28460, 9340, 7120, 1880, 2, 1)] }] } };
 const det = { in_fight: true, boutique_match: false, pa_pm_match: true, timeline_pass: true, timeline_allies: true, timeline_opponents: true, pass_similarity: 0.93, name_ocr_text: 'Fae-Lin', name_ocr_confidence: 0.88, raw_name_ocr_text: 'Fae-Lin', raw_name_ocr_confirmed: true, raw_name_ocr_count: 5 };
 const config = { focus_application: true, notify_user: true, notify_user_end_turn: false, enable_song: true, notification_position: 'top_right', theme: 'dark', aux_window: { visible: true }, detection: { match_threshold: 0.85, pass_template_size: 48, pass_detection_enabled: true, ocr_enabled: true, scan_interval_ms: 200, ocr_sample_interval_ms: 100, ocr_confirmations: 5, pass_region: { x: 1630, y: 980, width: 48, height: 48 } }, detection_profiles: [{ name: 'Mac 1728', detection: {} }, { name: 'Tour 1440p', detection: {} }], active_profile: 'Mac 1728', overlay: { show_pass_preview: true, show_pass_similarity: true, show_fight_flag: true }, kikimeter: kcfg, stratfu: { expanded: true }, ui_defaults_version: 2 };
@@ -115,7 +116,8 @@ async function measure(page, minTarget = 44) { return page.evaluate((minTarget) 
     const labels = [...(e.labels || []), ...(e.closest('label') ? [e.closest('label')] : [])];
     for (const l of labels) if (visible(l)) { const b = l.getBoundingClientRect(); w = Math.max(w,b.width); h = Math.max(h,b.height); }
     for (const pseudo of ['::before','::after']) { const s = getComputedStyle(e,pseudo); if (s.content === 'none' || s.content === 'normal' || s.position !== 'absolute' || s.visibility === 'hidden' || s.display === 'none') continue; const num = v => /^-?[\d.]+px$/.test(v) ? parseFloat(v) : null; let pw = num(s.width), ph = num(s.height), left = num(s.left), right = num(s.right), top = num(s.top), bottom = num(s.bottom); if (pw === null && left !== null && right !== null) pw = r.width-left-right; if (ph === null && top !== null && bottom !== null) ph = r.height-top-bottom; if (pw !== null) w = Math.max(w,pw); if (ph !== null) h = Math.max(h,ph); }
-    if (w < minTarget || h < minTarget) small.push({ tag: e.tagName.toLowerCase(), text: (e.getAttribute('aria-label') || e.innerText || e.value || e.type || '').trim().slice(0,40), width: +w.toFixed(1), height: +h.toFixed(1) });
+    const threshold = e.closest('[data-compact-targets]') ? 24 : minTarget;
+    if (w < threshold || h < threshold) small.push({ tag: e.tagName.toLowerCase(), text: (e.getAttribute('aria-label') || e.innerText || e.value || e.type || '').trim().slice(0,40), width: +w.toFixed(1), height: +h.toFixed(1) });
   }
   const parse = c => { const m = c.match(/-?[\d.]+(?:e-?\d+)?/gi)?.map(Number); if (!m) return [0,0,0,0]; if (c.startsWith('color(')) return [m[0]*255,m[1]*255,m[2]*255,m[3] ?? 1]; return [m[0],m[1],m[2],m[3] ?? 1]; };
   const blend = (a,b) => [0,1,2].map(i => a[i]*a[3] + b[i]*(1-a[3])).concat(1);
@@ -148,6 +150,13 @@ try {
         const name = `main-${theme}-${w}-${id}`, s = report.surfaces[name] = { checks:{}, errors:p.surface.errors, calls:[], events:[], unstubbed:[] };
         await check(s,'tab',async () => { const semantic = await clickTab(p.page,label); return {pass:semantic,details:semantic ? label : `${label}: role=tab missing; clicked legacy button`}; });
         await check(s,'theme',async () => { const classes = await p.page.locator('html').getAttribute('class'); return {pass:(classes || '').split(/\s+/).includes(theme),details:{expected:theme,classes}}; });
+        if ([1040,1280].includes(w) && id !== 'profils') await check(s,'noscroll',() => p.page.evaluate((id) => {
+          const panel = document.querySelector('[role=tabpanel]:not([hidden])');
+          const totals = document.querySelector('[data-stats-totals]');
+          const rect = totals?.getBoundingClientRect();
+          const totalsVisible = id !== 'statistiques' || !!rect && rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
+          return {pass: !!panel && panel.scrollHeight <= panel.clientHeight + 1 && totalsVisible, details: {scrollHeight: panel?.scrollHeight, clientHeight: panel?.clientHeight, totalsVisible}};
+        }, id));
         await screenshot(s,p.page,`${name}.png`); await measurements(s,p.page,true); await check(s,'render',() => renderCheck(p.page));
         s.checks.errors = {pass:!s.errors.some(e => e.type === 'pageerror' || e.type === 'navigation'),details:s.errors};
         const audit = await p.page.evaluate(() => window.__audit).catch(() => null);
