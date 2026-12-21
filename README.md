@@ -26,7 +26,7 @@ There is no published binary yet: build it from source with Node.js 18+, pnpm an
 
 ## Features
 
-<img src="docs/img/demo.gif" alt="The Kikimeter during a replayed fight: bars filling, the ranking reordering and each character's head reacting to kills, hits and heals" width="100%">
+<p align="center"><img src="docs/img/demo.gif" alt="The Kikimeter during a replayed fight: bars filling, the ranking reordering and each character's head reacting to kills, hits and heals" width="520"></p>
 
 ### Know whose turn it is
 
