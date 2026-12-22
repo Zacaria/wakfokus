@@ -30,7 +30,7 @@ There is no published binary yet: build it from source with Node.js 18+, pnpm an
 
 ### Know whose turn it is
 
-WakFocus watches every Wakfu window, shows which character has to play and brings that window forward, with an optional sound. Detection profiles keep one setup per screen.
+WakFocus watches every Wakfu window, shows which character has to play and brings that window forward, with an optional sound. It reads the start of each turn in the game's own log, once you add the Java option WakFocus gives you to the Ankama Launcher. No game file is modified.
 
 <img src="docs/img/feature-turn.png" alt="The settings window with the turn notification for Fae-Lin" width="100%">
 
@@ -48,7 +48,7 @@ Statistics keeps per-character totals across fights, and the meter steps back th
 
 ### Tuned to your screens
 
-Profiles save each detection setup, and Diagnostic shows what WakFocus sees in each window when a turn is missed.
+Diagnostic shows which Wakfu windows WakFocus sees and whether the turn signal is received.
 
 <img src="docs/img/feature-profiles.png" alt="The Profiles and Diagnostic tabs" width="100%">
 

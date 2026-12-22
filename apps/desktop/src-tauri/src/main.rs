@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod stratfu;
+mod turn_follow;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use chrono::Utc;
@@ -24,21 +25,24 @@ use tokio::sync::broadcast;
 
 use wakfocus_audio::AudioEngine;
 use wakfocus_combat_meter::{
-    discover_log_file, freshest_related_log_file, is_related_log_path, CharacterHistorySnapshot,
-    CharacterHistoryStore, CombatMeter, EncounterSnapshot, EncounterStatus, FaceState, LogTailer,
+    discover_log_file, is_related_log_path, turns::TurnTracker, CharacterHistorySnapshot,
+    CharacterHistoryStore, CombatMeter, EncounterSnapshot, EncounterStatus, FaceState, LogFollower,
     MetricKind, PlayerStats,
 };
 use wakfocus_core::config::{
     ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, UserConfig,
     WindowPosition,
 };
-use wakfocus_core::events::{DetectionSnapshot, RuntimeSnapshot, TurnEvent, WindowSnapshot};
-use wakfocus_core::platform::{
-    CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
-};
-use wakfocus_core::rules;
+use wakfocus_core::events::{RuntimeSnapshot, TurnEvent, WindowSnapshot};
+#[cfg(test)]
+use wakfocus_core::platform::Rect;
+use wakfocus_core::platform::{PermissionState, Platform, WindowHandle, WindowInfo};
 use wakfocus_core::runtime::{FocusRuntime, FocusRuntimeHandle};
-use wakfocus_core::telemetry;
+use wakfocus_core::turn_log;
+
+use turn_follow::{
+    log_needed_for_turns, prepare_turn_log, split_batch, BatchFacts, TurnFollowPayload, TurnSignal,
+};
 
 #[cfg(windows)]
 type PlatformImpl = wakfocus_platform_win::WindowsPlatform;
@@ -66,6 +70,9 @@ struct AppState {
     combat: Arc<RwLock<CombatRuntime>>,
     combat_watcher: Arc<Mutex<Option<KikimeterWatcher>>>,
     stratfu: Arc<Mutex<stratfu::StratfuState>>,
+    journal: Mutex<VecDeque<String>>,
+    turn_signal: Mutex<TurnSignal>,
+    turn_follow_sent: Mutex<Option<TurnFollowPayload>>,
     kikimeter_content_height: Mutex<f64>,
     kikimeter_programmatic_position: Mutex<Option<PhysicalPosition<i32>>>,
     kikimeter_unsaved_anchor: Mutex<Option<PhysicalPosition<i32>>>,
@@ -260,7 +267,9 @@ impl Drop for KikimeterWatcher {
 struct CombatRuntime {
     meter: CombatMeter,
     stratfu_recovery: Option<Vec<String>>,
-    tailer: Option<LogTailer>,
+    follower: Option<LogFollower>,
+    turns: TurnTracker,
+    network_seen: bool,
     log_path: Option<PathBuf>,
     error: Option<String>,
     history: Option<CharacterHistoryStore>,
@@ -291,7 +300,9 @@ impl CombatRuntime {
         Self {
             meter: CombatMeter::default(),
             stratfu_recovery: None,
-            tailer: None,
+            follower: None,
+            turns: TurnTracker::default(),
+            network_seen: false,
             log_path: None,
             error: None,
             history,
@@ -380,7 +391,7 @@ struct FrontendWindowSnapshot {
     character_name: String,
     is_player_turn: bool,
     last_update: String,
-    detection: DetectionSnapshot,
+    in_fight: bool,
 }
 
 #[derive(Serialize)]
@@ -435,33 +446,6 @@ struct KikimeterLivePayload {
     error: Option<String>,
 }
 
-#[derive(Serialize)]
-struct CalibrationWindow {
-    handle: u64,
-    title: String,
-    bounds: Rect,
-}
-
-#[derive(Serialize)]
-struct CalibrationContext {
-    window: CalibrationWindow,
-    pass_region: CaptureRegion,
-    pass_custom_region: Option<CaptureRegion>,
-    name_region: CaptureRegion,
-    name_custom_region: Option<CaptureRegion>,
-    timeline_region: CaptureRegion,
-    timeline_custom_region: Option<CaptureRegion>,
-    pa_pm_region: CaptureRegion,
-    pa_pm_custom_region: Option<CaptureRegion>,
-}
-
-#[derive(Serialize)]
-struct RegionCapture {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
-
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -480,18 +464,15 @@ fn main() {
 
     let platform: SharedPlatform = Arc::new(PlatformImpl::new());
     let config = Arc::new(ConfigStore::load().expect("Failed to load config"));
-    let kikimeter_config = config.snapshot().kikimeter;
-    if kikimeter_config.enabled && kikimeter_config.log_path.is_none() {
+    let startup_config = config.snapshot();
+    if log_needed(&startup_config) && startup_config.kikimeter.log_path.is_none() {
         if let Some(log_path) = discover_log_file() {
             tracing::info!(path = %log_path.display(), "discovered Wakfu combat log");
             config.set_kikimeter_log_path(Some(log_path));
         }
     }
     let initial_aux_visible = config.snapshot().aux_window.visible;
-    let runtime = Arc::new(FocusRuntime::spawn(
-        Arc::clone(&platform),
-        Arc::clone(&config),
-    ));
+    let runtime = Arc::new(FocusRuntime::spawn(Arc::clone(&platform)));
     let audio = AudioController::spawn(config.paths().clone());
 
     let aux_visible = Arc::new(AtomicBool::new(initial_aux_visible));
@@ -518,6 +499,9 @@ fn main() {
             combat: Arc::clone(&combat),
             combat_watcher: Arc::clone(&combat_watcher),
             stratfu: Arc::clone(&stratfu),
+            journal: Mutex::new(VecDeque::new()),
+            turn_signal: Mutex::new(TurnSignal::new(turn_log::java_option(&turn_log_directory()))),
+            turn_follow_sent: Mutex::new(None),
             kikimeter_content_height: Mutex::new(260.0),
             kikimeter_programmatic_position: Mutex::new(None),
             kikimeter_unsaved_anchor: Mutex::new(None),
@@ -580,6 +564,9 @@ fn main() {
             sync_aux_window_visibility(&handle, snapshot.aux_window.visible, &state.aux_visible);
             sync_kikimeter_window(&handle, &snapshot.kikimeter);
             configure_kikimeter_watcher(&handle);
+            if log_needed_for_turns(&snapshot) {
+                prepare_turn_signal(&state);
+            }
             // Automatic Stratfu check: at most once per 24 h, tried hourly while open.
             let refresh_handle = handle.clone();
             thread::spawn(move || loop {
@@ -626,31 +613,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
-            get_calibration_context,
-            capture_calibration_region,
-            save_pass_region,
-            save_player_name_region,
-            save_timeline_region,
-            save_pa_pm_region,
-            set_match_threshold,
-            set_pass_detection_enabled,
-            set_scan_interval,
-            set_ocr_sample_interval,
-            set_ocr_confirmations,
-            set_template_size,
-            set_ocr_enabled,
-            set_show_pass_preview,
-            set_show_pass_similarity,
-            set_show_check_flash,
-            set_show_fight_flag,
-            set_show_pass_flag,
-            set_show_name_ocr,
-            set_show_ocr_debug,
-            save_profile,
-            load_profile,
-            delete_profile,
             focus_next_window,
-            toggle_focus,
+            set_follow_turn,
+            get_turn_follow,
             toggle_notify,
             toggle_notify_end,
             toggle_sound,
@@ -705,6 +670,9 @@ fn start_runtime_tasks(handle: AppHandle) {
             match rx.recv().await {
                 Ok(event) => {
                     let payload = serialize_turn_event(&event);
+                    if let Some(line) = journal_event(&payload) {
+                        push_journal(&turn_handle.state::<AppState>().journal, line);
+                    }
                     let _ = turn_handle.emit_to("main", "turn_event", &payload);
                     let _ = turn_handle.emit_to("notify", "turn_event", &payload);
                     let active_character = {
@@ -743,13 +711,28 @@ fn start_runtime_tasks(handle: AppHandle) {
             interval.tick().await;
             let payload = RuntimeBroadcast {
                 runtime: serialize_runtime(runtime_snapshots.snapshot()),
-                logs: telemetry::read_recent(200),
+                logs: snapshot_handle
+                    .state::<AppState>()
+                    .journal
+                    .lock()
+                    .iter()
+                    .cloned()
+                    .collect(),
             };
             let main_result = snapshot_handle.emit_to("main", "runtime_snapshot", &payload);
             let notify_result = snapshot_handle.emit_to("notify", "runtime_snapshot", &payload);
             if main_result.is_err() && notify_result.is_err() {
                 break;
             }
+        }
+    });
+
+    let signal_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(15));
+        loop {
+            interval.tick().await;
+            broadcast_turn_follow(&signal_handle);
         }
     });
 
@@ -785,48 +768,34 @@ fn process_turn_event(
         TurnEvent::ActiveCharacterObserved { .. } | TurnEvent::ActiveCharacterCleared { .. } => {}
         TurnEvent::PlayerTurn {
             window,
-            character_name,
+            character_name: _,
             timestamp: _,
         } => {
             if snapshot.enable_song {
                 audio.play();
             }
 
-            if snapshot.focus_application {
-                let previous = {
-                    let guard = last_focused.read();
-                    *guard
-                };
-                let needs_switch = previous.is_none() || previous != Some(window.handle);
-
-                if needs_switch {
-                    tracing::debug!(
-                        handle = window.handle.0,
-                        title = %window.title,
-                        character = %character_name,
-                        previous_focus = ?previous.as_ref().map(|h| h.0),
-                        "auto focus attempt for player turn (focus main then target window)"
+            match follow_player_turn(
+                &**platform,
+                snapshot.follow_turn,
+                window.handle,
+                last_focused,
+            ) {
+                Ok(true) => push_journal(
+                    &handle.state::<AppState>().journal,
+                    format!("Fenêtre activée : {}", window.character_name()),
+                ),
+                Ok(false) => {}
+                Err(err) => {
+                    push_journal(
+                        &handle.state::<AppState>().journal,
+                        format!("Impossible de focus la fenêtre : {err}"),
                     );
-                    focus_main_window(handle);
-                    match platform.focus_window(window.handle) {
-                        Ok(_) => {
-                            let mut guard = last_focused.write();
-                            *guard = Some(window.handle);
-                        }
-                        Err(err) => {
-                            tracing::warn!(%err, "auto focus failed");
-                            emit_status(
-                                handle,
-                                &format!("Impossible de focus la fenêtre: {err}"),
-                                "error",
-                            );
-                        }
-                    }
-                } else {
-                    tracing::debug!(
-                        handle = window.handle.0,
-                        title = %window.title,
-                        "auto focus skipped (already focused)"
+                    tracing::warn!(%err, "auto focus failed");
+                    emit_status(
+                        handle,
+                        &format!("Impossible de focus la fenêtre: {err}"),
+                        "error",
                     );
                 }
             }
@@ -854,11 +823,11 @@ fn process_turn_event(
         TurnEvent::PermissionRequired(state) => {
             let message = match state {
                 PermissionState::ScreenRecordingRequired => {
-                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran."
+                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran pour lire le nom des fenêtres."
                         .to_string()
                 }
                 PermissionState::AccessibilityRequired => {
-                    "Autorisez WakFocus dans Confidentialité > Accessibilité.".to_string()
+                    "Autorisez WakFocus dans Confidentialité > Accessibilité pour changer de fenêtre.".to_string()
                 }
                 PermissionState::Unknown | PermissionState::Granted => {
                     "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran et Accessibilité."
@@ -872,6 +841,22 @@ fn process_turn_event(
             emit_status(handle, "Permissions restaurées.", "success");
         }
     }
+}
+
+fn follow_player_turn(
+    platform: &dyn Platform,
+    follow: bool,
+    handle: WindowHandle,
+    last_focused: &RwLock<Option<WindowHandle>>,
+) -> Result<bool, String> {
+    if !follow {
+        return Ok(false);
+    }
+    platform
+        .focus_window(handle)
+        .map_err(|error| error.to_string())?;
+    *last_focused.write() = Some(handle);
+    Ok(true)
 }
 
 fn is_actionable_runtime_event(event: &TurnEvent) -> bool {
@@ -1029,6 +1014,26 @@ fn canonicalize_kikimeter_name(value: &str) -> String {
             normalized.is_alphanumeric().then_some(normalized)
         })
         .collect()
+}
+
+fn push_journal(journal: &Mutex<VecDeque<String>>, line: String) {
+    let mut entries = journal.lock();
+    entries.push_front(line);
+    entries.truncate(100);
+}
+
+fn journal_event(payload: &TurnEventPayload) -> Option<String> {
+    let detail = match payload.kind {
+        "player_turn" | "end_turn" => payload.character_name.clone().unwrap_or_default(),
+        "permission_required" => format!("{:?}", payload.permission?),
+        _ => return None,
+    };
+    Some(format!(
+        "{}\t{}\t{}",
+        payload.timestamp,
+        payload.kind,
+        detail.replace(['\t', '\n', '\r'], " ")
+    ))
 }
 
 fn serialize_turn_event(event: &TurnEvent) -> TurnEventPayload {
@@ -1322,58 +1327,113 @@ fn kikimeter_event_matches(event: &NotifyEvent, log_path: &Path) -> bool {
         })
 }
 
-fn should_process_kikimeter_log(enabled: bool) -> bool {
-    enabled
+/// The game log feeds the Kikimeter and everything announced at the start of a turn.
+fn log_needed(config: &UserConfig) -> bool {
+    config.kikimeter.enabled || log_needed_for_turns(config)
 }
 
 fn install_kikimeter_log_source(
     runtime: &mut CombatRuntime,
     log_path: &Path,
+    meter_enabled: bool,
 ) -> Result<(), String> {
-    let (tailer, recovered_lines) =
-        LogTailer::tail_current_encounter(log_path).map_err(|error| error.to_string())?;
-    if !recovered_lines.is_empty() {
-        runtime.meter.reset();
+    let (follower, opening) = LogFollower::open(log_path).map_err(|error| error.to_string())?;
+    let mut turns = TurnTracker::default();
+    for line in &opening.joins {
+        turns.learn(line);
     }
+    turns.resume(&opening.recovery);
+    runtime.turns = turns;
+    runtime.network_seen |= opening.network_seen_recently;
     runtime.active_entity = None;
     runtime.active_character = None;
     runtime.log_path = Some(log_path.to_path_buf());
-    runtime.tailer = Some(tailer);
-    runtime.stratfu_recovery = Some(recovered_lines.clone());
-    apply_kikimeter_recovery(runtime, recovered_lines);
+    runtime.follower = Some(follower);
+    if meter_enabled {
+        if !opening.recovery.is_empty() {
+            runtime.meter.reset();
+        }
+        runtime.stratfu_recovery = Some(opening.recovery.clone());
+        apply_kikimeter_recovery(runtime, opening.recovery);
+    }
     runtime.error = None;
     Ok(())
 }
 
-fn refresh_kikimeter_log_source(
-    runtime: &mut CombatRuntime,
-    configured_path: &Path,
-) -> Result<bool, String> {
-    if !matches!(
-        runtime.meter.snapshot().status,
-        EncounterStatus::Waiting | EncounterStatus::Ended
-    ) {
-        return Ok(false);
-    }
-    let Some(freshest_path) = freshest_related_log_file(configured_path) else {
-        return Ok(false);
-    };
-    if runtime.log_path.as_deref() == Some(freshest_path.as_path()) {
-        return Ok(false);
-    }
-
-    install_kikimeter_log_source(runtime, &freshest_path)?;
-    Ok(true)
+/// What one read of the game log changed.
+#[derive(Default)]
+struct LogRead {
+    /// `None` when the log could not be read.
+    facts: Option<BatchFacts>,
+    /// Whether the Kikimeter has something new to show.
+    meter_changed: bool,
 }
 
-fn refresh_ended_kikimeter_log_source(
+fn read_combat_log(
     runtime: &mut CombatRuntime,
     configured_path: &Path,
-) -> Result<bool, String> {
-    if runtime.meter.snapshot().status != EncounterStatus::Ended {
-        return Ok(false);
+    meter_enabled: bool,
+) -> LogRead {
+    let previous_error = runtime.error.clone();
+    let mut installed = false;
+    if runtime.follower.is_none() {
+        if let Err(error) = install_kikimeter_log_source(runtime, configured_path, meter_enabled) {
+            runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
+            return LogRead {
+                facts: None,
+                meter_changed: meter_enabled && previous_error != runtime.error,
+            };
+        }
+        installed = true;
     }
-    refresh_kikimeter_log_source(runtime, configured_path)
+    let Some(read) = runtime.follower.as_mut().map(LogFollower::read) else {
+        return LogRead::default();
+    };
+    let batch = match read {
+        Ok(batch) => batch,
+        Err(error) => {
+            runtime.error = Some(format!("Unable to follow Wakfu log: {error}"));
+            return LogRead {
+                facts: None,
+                meter_changed: meter_enabled && previous_error != runtime.error,
+            };
+        }
+    };
+    runtime.error = None;
+    let facts = split_batch(&mut runtime.turns, batch.lines);
+    runtime.network_seen |= facts.network_seen;
+
+    // The game writes network lines several times a second: alone, they change nothing here.
+    let only_network = facts.network_seen && facts.combat_lines.is_empty();
+    let retry_history = !only_network
+        && (!runtime.pending_history.is_empty()
+            || !runtime.pending_detected_players.is_empty()
+            || runtime.history_error.is_some());
+    let meter_changed = meter_enabled
+        && (installed
+            || batch.dropped_data
+            || !facts.combat_lines.is_empty()
+            || previous_error.is_some()
+            || retry_history);
+    if meter_changed {
+        for line in &facts.combat_lines {
+            runtime.meter.process_line(line);
+        }
+        queue_detected_characters(runtime);
+        if batch.dropped_data {
+            runtime.meter.mark_partial();
+            runtime.error = Some(
+                "Le journal Wakfu a dépassé la limite de lecture sûre ; les données de combat concernées peuvent être incomplètes"
+                    .to_string(),
+            );
+        }
+        persist_kikimeter_history(runtime);
+        sync_active_identity_with_meter(runtime);
+    }
+    LogRead {
+        facts: Some(facts),
+        meter_changed,
+    }
 }
 
 fn handle_kikimeter_log_event(
@@ -1383,20 +1443,14 @@ fn handle_kikimeter_log_event(
     configured_path: &Path,
     event: notify::Result<NotifyEvent>,
 ) {
-    let meter_config = config.snapshot().kikimeter;
-    if !should_process_kikimeter_log(meter_config.enabled)
-        || meter_config.log_path.as_deref() != Some(configured_path)
-    {
+    let snapshot = config.snapshot();
+    let meter_config = &snapshot.kikimeter;
+    if !log_needed(&snapshot) || meter_config.log_path.as_deref() != Some(configured_path) {
         return;
     }
 
-    let before_stratfu = {
-        let state = app.state::<AppState>();
-        let stratfu = state.stratfu.lock();
-        serde_json::to_value(stratfu.payload()).ok()
-    };
-    let mut stratfu_changed = false;
-    let (live_payload, main_payload) = match event {
+    let state = app.state::<AppState>();
+    let (payloads, stratfu_recovery, facts, network_seen, in_fight) = match event {
         Ok(event) if kikimeter_event_matches(&event, configured_path) => {
             let mut runtime = combat.write();
             let previous_error = runtime.error.clone();
@@ -1405,116 +1459,149 @@ fn handle_kikimeter_log_event(
                 .history
                 .as_ref()
                 .map(CharacterHistoryStore::revision);
-            let (source_changed, source_refresh_failed) =
-                match refresh_kikimeter_log_source(&mut runtime, configured_path) {
-                    Ok(changed) => (changed, false),
-                    Err(error) => {
-                        runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
-                        (false, true)
-                    }
-                };
-            let read_result = runtime
-                .tailer
-                .as_mut()
-                .map(LogTailer::read_bounded_available);
-            match read_result {
-                Some(Ok(batch)) => {
-                    if !source_refresh_failed {
-                        runtime.error = None;
-                    }
-                    if batch.lines.is_empty()
-                        && !batch.dropped_data
-                        && !source_changed
-                        && !source_refresh_failed
-                        && previous_error.is_none()
-                        && runtime.pending_history.is_empty()
-                        && runtime.pending_detected_players.is_empty()
-                        && runtime.history_error.is_none()
-                    {
-                        return;
-                    }
-                    if let Some(lines) = runtime.stratfu_recovery.take() {
-                        app.state::<AppState>().stratfu.lock().recover(&lines);
-                        stratfu_changed = true;
-                    }
-                    if !batch.lines.is_empty() {
-                        let state = app.state::<AppState>();
-                        let mut stratfu = state.stratfu.lock();
-                        for line in &batch.lines {
-                            stratfu.process_line(line);
-                        }
-                        stratfu_changed = true;
-                    }
-                    for line in batch.lines {
-                        runtime.meter.process_line(&line);
-                    }
-                    queue_detected_characters(&mut runtime);
-                    if batch.dropped_data {
-                        runtime.meter.mark_partial();
-                        runtime.error = Some(
-                            "Le journal Wakfu a dépassé la limite de lecture sûre ; les données de combat concernées peuvent être incomplètes"
-                                .to_string(),
-                        );
-                    }
-                    persist_kikimeter_history(&mut runtime);
-                    match refresh_ended_kikimeter_log_source(&mut runtime, configured_path) {
-                        Ok(_) => {}
-                        Err(error) => {
-                            runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
-                        }
-                    }
-                    if let Some(lines) = runtime.stratfu_recovery.take() {
-                        app.state::<AppState>().stratfu.lock().recover(&lines);
-                        stratfu_changed = true;
-                    }
-                    sync_active_identity_with_meter(&mut runtime);
-                }
-                Some(Err(error)) => {
-                    runtime.error = Some(format!("Unable to follow Wakfu log: {error}"));
-                }
-                None if !source_refresh_failed => return,
-                None => {}
-            };
-            let history_changed = previous_history_revision
-                != runtime
-                    .history
-                    .as_ref()
-                    .map(CharacterHistoryStore::revision);
-            let health_changed =
-                previous_error != runtime.error || previous_history_error != runtime.history_error;
-            let notify_main = history_changed || health_changed;
+            let read = read_combat_log(&mut runtime, configured_path, meter_config.enabled);
+            let payloads = read.meter_changed.then(|| {
+                let history_changed = previous_history_revision
+                    != runtime
+                        .history
+                        .as_ref()
+                        .map(CharacterHistoryStore::revision);
+                let health_changed = previous_error != runtime.error
+                    || previous_history_error != runtime.history_error;
+                (
+                    kikimeter_live_payload(&runtime, history_changed),
+                    (history_changed || health_changed)
+                        .then(|| kikimeter_payload(meter_config, &runtime)),
+                )
+            });
             (
-                kikimeter_live_payload(&runtime, history_changed),
-                notify_main.then(|| kikimeter_payload(&meter_config, &runtime)),
+                payloads,
+                runtime.stratfu_recovery.take(),
+                read.facts,
+                std::mem::take(&mut runtime.network_seen),
+                runtime.turns.in_fight(),
             )
         }
         Ok(_) => return,
         Err(error) => {
             let mut runtime = combat.write();
             runtime.error = Some(format!("Unable to watch Wakfu log: {error}"));
-            (
-                kikimeter_live_payload(&runtime, false),
-                Some(kikimeter_payload(&meter_config, &runtime)),
-            )
+            let payloads = meter_config.enabled.then(|| {
+                (
+                    kikimeter_live_payload(&runtime, false),
+                    Some(kikimeter_payload(meter_config, &runtime)),
+                )
+            });
+            let in_fight = runtime.turns.in_fight();
+            (payloads, None, None, false, in_fight)
         }
     };
 
-    if stratfu_changed {
-        let after = {
-            let state = app.state::<AppState>();
-            let stratfu = state.stratfu.lock();
-            serde_json::to_value(stratfu.payload()).ok()
+    // The window comes first: everything below is only display.
+    if let Some(facts) = &facts {
+        state.runtime.set_in_fight(in_fight);
+        if let Some(turn) = &facts.last_turn {
+            state
+                .runtime
+                .turn_started(turn.name.clone(), turn.controlled_by_ai);
+        }
+    }
+    let turns = facts.as_ref().map_or(&[][..], |facts| &facts.turns);
+    if network_seen || !turns.is_empty() {
+        {
+            let mut signal = state.turn_signal.lock();
+            signal.network_seen(Instant::now());
+            for turn in turns {
+                signal.turn_read(turn, Instant::now(), Utc::now());
+            }
+        }
+        broadcast_turn_follow(app);
+    }
+
+    let combat_lines = facts
+        .as_ref()
+        .filter(|_| meter_config.enabled)
+        .map_or(&[][..], |facts| &facts.combat_lines);
+    if stratfu_recovery.is_some() || !combat_lines.is_empty() {
+        let stratfu_changed = {
+            let mut stratfu = state.stratfu.lock();
+            let before = serde_json::to_value(stratfu.payload()).ok();
+            if let Some(lines) = stratfu_recovery {
+                stratfu.recover(&lines);
+            }
+            for line in combat_lines {
+                stratfu.process_line(line);
+            }
+            before != serde_json::to_value(stratfu.payload()).ok()
         };
-        if before_stratfu != after {
+        if stratfu_changed {
             broadcast_stratfu(app);
         }
     }
-    if meter_config.visible {
-        let _ = app.emit_to("kikimeter", "kikimeter_snapshot", &live_payload);
+    if let Some((live_payload, main_payload)) = payloads {
+        if meter_config.visible {
+            let _ = app.emit_to("kikimeter", "kikimeter_snapshot", &live_payload);
+        }
+        if let Some(payload) = main_payload {
+            let _ = app.emit_to("main", "kikimeter_snapshot", &payload);
+        }
     }
-    if let Some(payload) = main_payload {
-        let _ = app.emit_to("main", "kikimeter_snapshot", &payload);
+}
+
+/// WakFocus's own log settings, outside the game's directory.
+fn turn_log_directory() -> PathBuf {
+    turn_log::turn_log_dir(&home_directory().unwrap_or_default())
+}
+
+fn home_directory() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+fn prepare_turn_signal(state: &AppState) {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let candidates = turn_log::game_log_config_candidates(
+        home_directory().as_deref(),
+        local_app_data.as_deref(),
+    );
+    let error = prepare_turn_log(&candidates, &turn_log_directory());
+    state.turn_signal.lock().set_error(error);
+}
+
+fn turn_follow_payload(state: &AppState) -> TurnFollowPayload {
+    let config = state.config.snapshot();
+    state.turn_signal.lock().payload(
+        config.follow_turn,
+        log_needed_for_turns(&config),
+        Instant::now(),
+    )
+}
+
+fn broadcast_turn_follow(app: &AppHandle) -> TurnFollowPayload {
+    let state = app.state::<AppState>();
+    let payload = turn_follow_payload(&state);
+    let changed = state
+        .turn_follow_sent
+        .lock()
+        .replace(payload.clone())
+        .as_ref()
+        != Some(&payload);
+    if changed {
+        let _ = app.emit_to("main", "turn_follow", &payload);
     }
+    payload
+}
+
+/// Applies a change to one of the settings that depend on the start of a turn.
+fn refresh_turn_settings(app: &AppHandle, state: &AppState) -> UserConfig {
+    let config = state.config.snapshot();
+    if log_needed(&config) != state.combat_watcher.lock().is_some() {
+        configure_kikimeter_watcher(app);
+    }
+    if log_needed_for_turns(&config) {
+        prepare_turn_signal(state);
+    }
+    broadcast_turn_follow(app);
+    broadcast_config(app, &state.config)
 }
 
 fn apply_kikimeter_recovery(runtime: &mut CombatRuntime, recovered_lines: Vec<String>) {
@@ -1610,37 +1697,26 @@ where
 fn configure_kikimeter_runtime_source(
     runtime: &mut CombatRuntime,
     configured_path: &Path,
-) -> PathBuf {
-    let log_path =
-        freshest_related_log_file(configured_path).unwrap_or_else(|| configured_path.to_path_buf());
-    let current_source_is_related = runtime.tailer.is_some()
+    meter_enabled: bool,
+) {
+    let already_followed = runtime.follower.is_some()
         && runtime
             .log_path
             .as_deref()
             .is_some_and(|path| is_related_log_path(configured_path, path));
-    let result = if current_source_is_related {
-        refresh_kikimeter_log_source(runtime, configured_path).map(|_| ())
-    } else {
-        install_kikimeter_log_source(runtime, &log_path)
-    };
-
-    if let Err(error) = result {
-        let current_source_is_retryable = runtime.tailer.is_some()
-            && runtime
-                .log_path
-                .as_deref()
-                .is_some_and(|path| is_related_log_path(configured_path, path));
-        if !current_source_is_retryable {
-            runtime.log_path = None;
-            runtime.tailer = None;
-            runtime.active_entity = None;
-            runtime.active_character = None;
-            runtime.meter.reset();
-        }
+    if already_followed {
+        runtime.log_path = Some(configured_path.to_path_buf());
+        return;
+    }
+    if let Err(error) = install_kikimeter_log_source(runtime, configured_path, meter_enabled) {
+        runtime.log_path = None;
+        runtime.follower = None;
+        runtime.turns = TurnTracker::default();
+        runtime.active_entity = None;
+        runtime.active_character = None;
+        runtime.meter.reset();
         runtime.error = Some(format!("Unable to read Wakfu log: {error}"));
     }
-
-    log_path
 }
 
 fn start_kikimeter_watcher<F>(
@@ -1775,11 +1851,13 @@ where
 
 fn configure_kikimeter_watcher(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let meter_config = state.config.snapshot().kikimeter;
+    let config = state.config.snapshot();
+    let meter_config = &config.kikimeter;
 
-    if !meter_config.enabled {
+    if !log_needed(&config) {
         state.combat_watcher.lock().take();
-        state.combat.write().tailer = None;
+        state.combat.write().follower = None;
+        state.runtime.set_in_fight(false);
         return;
     }
 
@@ -1787,7 +1865,7 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
         state.combat_watcher.lock().take();
         let mut runtime = state.combat.write();
         runtime.log_path = None;
-        runtime.tailer = None;
+        runtime.follower = None;
         runtime.error = Some("Unable to locate the Wakfu combat log".to_string());
         return;
     };
@@ -1802,12 +1880,19 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
         runtime.error = Some("Wakfu combat log has no parent directory".to_string());
         return;
     };
-    let log_path = {
+    let (recovery, network_seen, in_fight) = {
         let mut runtime = state.combat.write();
-        configure_kikimeter_runtime_source(&mut runtime, &configured_path)
+        configure_kikimeter_runtime_source(&mut runtime, &configured_path, meter_config.enabled);
+        (
+            runtime.stratfu_recovery.take(),
+            std::mem::take(&mut runtime.network_seen),
+            runtime.turns.in_fight(),
+        )
     };
-
-    let recovery = state.combat.write().stratfu_recovery.take();
+    state.runtime.set_in_fight(in_fight);
+    if network_seen {
+        state.turn_signal.lock().network_seen(Instant::now());
+    }
     if let Some(lines) = recovery {
         state.stratfu.lock().recover(&lines);
         broadcast_stratfu(app);
@@ -1816,7 +1901,7 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
     let event_config = Arc::clone(&state.config);
     let event_combat = Arc::clone(&state.combat);
     let event_path = configured_path.clone();
-    let watcher = start_kikimeter_watcher(parent, log_path, move |event| {
+    let watcher = start_kikimeter_watcher(parent, configured_path, move |event| {
         handle_kikimeter_log_event(&event_app, &event_config, &event_combat, &event_path, event);
         event_combat
             .read()
@@ -1832,7 +1917,7 @@ fn configure_kikimeter_watcher(app: &AppHandle) {
         Err(error) => {
             state.combat_watcher.lock().take();
             let mut runtime = state.combat.write();
-            runtime.tailer = None;
+            runtime.follower = None;
             runtime.error = Some(format!("Unable to watch Wakfu log: {error}"));
         }
     }
@@ -2173,147 +2258,6 @@ fn compute_overlay_position(
     }
 }
 
-fn frame_to_rgba(frame: FrameBuffer) -> RegionCapture {
-    let expected = frame.width as usize * frame.height as usize * 4;
-    let mut packed = Vec::with_capacity(expected);
-    let row_bytes = frame.width as usize * 4;
-    let height = frame.height as usize;
-    let stride = if height > 0 {
-        frame.pixels.len() / height
-    } else {
-        row_bytes
-    };
-
-    for row in 0..height {
-        let start = row * stride;
-        if start >= frame.pixels.len() {
-            break;
-        }
-        let end = (start + stride).min(frame.pixels.len());
-        let slice = &frame.pixels[start..end];
-        if slice.len() >= row_bytes {
-            packed.extend_from_slice(&slice[..row_bytes]);
-        } else {
-            packed.extend_from_slice(slice);
-            packed.resize(packed.len() + (row_bytes - slice.len()), 0);
-        }
-    }
-
-    packed.resize(expected, 0);
-
-    for chunk in packed.chunks_exact_mut(4) {
-        chunk.swap(0, 2);
-        chunk[3] = 255;
-    }
-    RegionCapture {
-        width: frame.width,
-        height: frame.height,
-        rgba: packed,
-    }
-}
-
-fn resolved_pass_region(
-    bounds: &Rect,
-    config: &UserConfig,
-) -> (CaptureRegion, Option<CaptureRegion>) {
-    let custom = config
-        .detection
-        .pass_region
-        .map(|region| region.clamp(bounds));
-    let active = custom.unwrap_or_else(|| rules::pass_region(bounds).clamp(bounds));
-    (active, custom)
-}
-
-fn resolved_player_name_region(
-    bounds: &Rect,
-    config: &UserConfig,
-) -> (CaptureRegion, Option<CaptureRegion>) {
-    let custom = config
-        .detection
-        .player_name_region
-        .map(|region| region.clamp(bounds));
-    let active = custom.unwrap_or_else(|| rules::player_name_region(bounds).clamp(bounds));
-    (active, custom)
-}
-
-fn resolved_timeline_region(
-    bounds: &Rect,
-    config: &UserConfig,
-) -> (CaptureRegion, Option<CaptureRegion>) {
-    let custom = config
-        .detection
-        .timeline_region
-        .map(|region| region.clamp(bounds));
-    let active = custom.unwrap_or_else(|| rules::timeline_region(bounds).clamp(bounds));
-    (active, custom)
-}
-
-fn resolved_pa_pm_region(
-    bounds: &Rect,
-    config: &UserConfig,
-) -> (CaptureRegion, Option<CaptureRegion>) {
-    let custom = config
-        .detection
-        .pa_pm_region
-        .map(|region| region.clamp(bounds));
-    let active = custom.unwrap_or_else(|| rules::pa_pm_region(bounds).clamp(bounds));
-    (active, custom)
-}
-
-fn select_wakfu_window(
-    platform: &SharedPlatform,
-    preferred: Option<u64>,
-) -> Result<WindowInfo, String> {
-    let windows = platform
-        .enumerate_windows()
-        .map_err(|err| err.to_string())?;
-    if windows.is_empty() {
-        return Err("Aucune fenêtre détectée".into());
-    }
-
-    let candidates: Vec<WindowInfo> = windows
-        .iter()
-        .filter(|win| {
-            let t = win.title.to_lowercase();
-            !(t.contains("wakfocus") || t.contains("calibration"))
-        })
-        .cloned()
-        .collect();
-
-    let mut wakfu: Vec<WindowInfo> = candidates
-        .iter()
-        .filter(|win| win.title.to_lowercase().contains("wakfu"))
-        .cloned()
-        .collect();
-
-    if wakfu.is_empty() {
-        wakfu = if candidates.is_empty() {
-            windows.clone()
-        } else {
-            candidates
-        };
-    }
-
-    choose_wakfu_window(wakfu, preferred)
-}
-
-fn choose_wakfu_window(
-    mut windows: Vec<WindowInfo>,
-    preferred: Option<u64>,
-) -> Result<WindowInfo, String> {
-    if let Some(target) = preferred {
-        return windows
-            .into_iter()
-            .find(|window| window.handle.0 == target)
-            .ok_or_else(|| "La fenêtre Wakfu calibrée n'est plus disponible.".to_string());
-    }
-
-    windows
-        .drain(..)
-        .next()
-        .ok_or_else(|| "Aucune fenêtre Wakfu détectée".to_string())
-}
-
 fn broadcast_config(app: &AppHandle, config: &Arc<ConfigStore>) -> UserConfig {
     let snapshot = config.snapshot();
     let _ = app.emit_all("config_updated", &snapshot);
@@ -2351,13 +2295,6 @@ fn focus_auxiliary_window(app: &AppHandle) {
     }
 }
 
-fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
 fn serialize_runtime(snapshot: RuntimeSnapshot) -> FrontendRuntimeSnapshot {
     FrontendRuntimeSnapshot {
         permission: snapshot.permission,
@@ -2372,155 +2309,8 @@ fn serialize_window(window: WindowSnapshot) -> FrontendWindowSnapshot {
         character_name: window.character_name,
         is_player_turn: window.is_player_turn,
         last_update: window.last_update.to_rfc3339(),
-        detection: window.detection,
+        in_fight: window.in_fight,
     }
-}
-
-#[tauri::command]
-fn get_calibration_context(state: State<'_, AppState>) -> Result<CalibrationContext, String> {
-    let window = select_wakfu_window(&state.platform, None)?;
-    let snapshot = state.config.snapshot();
-    let (pass_region, pass_custom_region) = resolved_pass_region(&window.bounds, &snapshot);
-    let (name_region, name_custom_region) = resolved_player_name_region(&window.bounds, &snapshot);
-    let (timeline_region, timeline_custom_region) =
-        resolved_timeline_region(&window.bounds, &snapshot);
-    let (pa_pm_region, pa_pm_custom_region) = resolved_pa_pm_region(&window.bounds, &snapshot);
-
-    Ok(CalibrationContext {
-        window: CalibrationWindow {
-            handle: window.handle.0,
-            title: window.title,
-            bounds: window.bounds,
-        },
-        pass_region,
-        pass_custom_region,
-        name_region,
-        name_custom_region,
-        timeline_region,
-        timeline_custom_region,
-        pa_pm_region,
-        pa_pm_custom_region,
-    })
-}
-
-#[tauri::command]
-fn capture_calibration_region(
-    handle: Option<u64>,
-    region: CaptureRegion,
-    state: State<'_, AppState>,
-) -> Result<RegionCapture, String> {
-    let window = select_wakfu_window(&state.platform, handle)?;
-    let frame = state
-        .platform
-        .capture_region(window.handle, region.clamp(&window.bounds))
-        .map_err(|err| err.to_string())?;
-    Ok(frame_to_rgba(frame))
-}
-
-#[tauri::command]
-fn save_pass_region(
-    region: Option<CaptureRegion>,
-    pass_colors: Option<Vec<[u8; 3]>>,
-    window_handle: Option<u64>,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    let (stored_region, pass_template) = if let Some(region) = region {
-        let window = select_wakfu_window(&state.platform, window_handle)?;
-        let clamped_region = region.clamp(&window.bounds);
-        let template_size = state.config.snapshot().detection.pass_template_size;
-        let pass_template = state
-            .platform
-            .capture_region(window.handle, clamped_region)
-            .ok()
-            .and_then(|frame| {
-                wakfocus_core::config::PassTemplate::from_frame_with_size(&frame, template_size)
-            });
-        (Some(clamped_region), pass_template)
-    } else {
-        (None, None)
-    };
-
-    state.config.set_pass_region(stored_region);
-    state.config.set_pass_colors(pass_colors.map(|colors| {
-        colors
-            .into_iter()
-            .map(|c| wakfocus_core::config::PassColor {
-                r: c[0],
-                g: c[1],
-                b: c[2],
-            })
-            .collect()
-    }));
-    state.config.set_pass_template(pass_template);
-
-    let snapshot = broadcast_config(&app_handle, &state.config);
-    let message = if snapshot.detection.pass_region.is_some() {
-        "Région PASS enregistrée."
-    } else {
-        "Région PASS réinitialisée."
-    };
-    emit_status(&app_handle, message, "success");
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn save_player_name_region(
-    region: Option<CaptureRegion>,
-    window_handle: Option<u64>,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    let stored_region = if let Some(region) = region {
-        let window = select_wakfu_window(&state.platform, window_handle)?;
-        Some(region.clamp(&window.bounds))
-    } else {
-        None
-    };
-    state.config.set_player_name_region(stored_region);
-
-    let snapshot = broadcast_config(&app_handle, &state.config);
-    let message = if snapshot.detection.player_name_region.is_some() {
-        "Région du nom enregistrée."
-    } else {
-        "Région du nom réinitialisée."
-    };
-    emit_status(&app_handle, message, "success");
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn save_timeline_region(
-    region: Option<CaptureRegion>,
-    window_handle: Option<u64>,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    let stored_region = if let Some(region) = region {
-        let window = select_wakfu_window(&state.platform, window_handle)?;
-        Some(region.clamp(&window.bounds))
-    } else {
-        None
-    };
-    state.config.set_timeline_region(stored_region);
-    Ok(broadcast_config(&app_handle, &state.config))
-}
-
-#[tauri::command]
-fn save_pa_pm_region(
-    region: Option<CaptureRegion>,
-    window_handle: Option<u64>,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    let stored_region = if let Some(region) = region {
-        let window = select_wakfu_window(&state.platform, window_handle)?;
-        Some(region.clamp(&window.bounds))
-    } else {
-        None
-    };
-    state.config.set_pa_pm_region(stored_region);
-    Ok(broadcast_config(&app_handle, &state.config))
 }
 
 #[tauri::command]
@@ -2533,33 +2323,44 @@ fn get_initial_state(state: State<'_, AppState>, app_handle: AppHandle) -> Initi
     InitialState {
         config: snapshot,
         runtime: serialize_runtime(state.runtime.snapshot()),
-        logs: telemetry::read_recent(200),
+        logs: state.journal.lock().iter().cloned().collect(),
         aux_visible,
     }
 }
 
 #[tauri::command]
-fn toggle_focus(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
-    state.config.toggle_focus_application();
-    broadcast_config(&app_handle, &state.config)
+fn set_follow_turn(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> TurnFollowPayload {
+    state.config.set_follow_turn(enabled);
+    refresh_turn_settings(&app_handle, &state);
+    turn_follow_payload(&state)
+}
+
+#[tauri::command]
+fn get_turn_follow(state: State<'_, AppState>) -> TurnFollowPayload {
+    prepare_turn_signal(&state);
+    turn_follow_payload(&state)
 }
 
 #[tauri::command]
 fn toggle_notify(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
     state.config.toggle_notify_user();
-    broadcast_config(&app_handle, &state.config)
+    refresh_turn_settings(&app_handle, &state)
 }
 
 #[tauri::command]
 fn toggle_notify_end(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
     state.config.toggle_notify_user_end_turn();
-    broadcast_config(&app_handle, &state.config)
+    refresh_turn_settings(&app_handle, &state)
 }
 
 #[tauri::command]
 fn toggle_sound(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
     state.config.toggle_enable_song();
-    broadcast_config(&app_handle, &state.config)
+    refresh_turn_settings(&app_handle, &state)
 }
 
 #[tauri::command]
@@ -2578,216 +2379,6 @@ fn set_notification_position(
 fn set_theme(theme: Theme, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
     state.config.set_theme(theme);
     broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_match_threshold(
-    value: f32,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_match_threshold(value);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_pass_detection_enabled(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_pass_detection_enabled(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_scan_interval(value: u64, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
-    state.config.set_scan_interval_ms(value);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_ocr_sample_interval(
-    value: u64,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_ocr_sample_interval_ms(value);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_ocr_confirmations(
-    value: u32,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_ocr_confirmations(value);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_template_size(
-    value: u32,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    let size = state.config.set_pass_template_size(value);
-
-    // Try to regenerate template with new size using current region.
-    let snapshot = state.config.snapshot();
-    let window = select_wakfu_window(&state.platform, None)?;
-    let (region, _) = resolved_pass_region(&window.bounds, &snapshot);
-    let pass_template = state
-        .platform
-        .capture_region(window.handle, region)
-        .ok()
-        .and_then(|frame| wakfocus_core::config::PassTemplate::from_frame_with_size(&frame, size));
-    state.config.set_pass_template(pass_template);
-
-    let snapshot = broadcast_config(&app_handle, &state.config);
-    emit_status(
-        &app_handle,
-        &format!("Taille du template PASS définie sur {size}px"),
-        "success",
-    );
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn set_ocr_enabled(enabled: bool, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
-    state.config.set_ocr_enabled(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_pass_preview(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_pass_preview(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_pass_similarity(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_pass_similarity(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_check_flash(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_check_flash(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_fight_flag(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_fight_flag(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_pass_flag(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_pass_flag(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_name_ocr(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_name_ocr(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn set_show_ocr_debug(
-    enabled: bool,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> UserConfig {
-    state.config.set_show_ocr_debug(enabled);
-    broadcast_config(&app_handle, &state.config)
-}
-
-#[tauri::command]
-fn save_profile(
-    name: String,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    if name.trim().is_empty() {
-        return Err("Nom du profil requis".into());
-    }
-    state.config.save_detection_profile(name.clone());
-    let snapshot = broadcast_config(&app_handle, &state.config);
-    emit_status(
-        &app_handle,
-        &format!("Profil \"{}\" enregistré.", name.trim()),
-        "success",
-    );
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn load_profile(
-    name: String,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    if name.trim().is_empty() {
-        return Err("Nom du profil requis".into());
-    }
-    state
-        .config
-        .load_detection_profile(name.clone())
-        .map_err(|err| err.to_string())?;
-    let snapshot = broadcast_config(&app_handle, &state.config);
-    emit_status(
-        &app_handle,
-        &format!("Profil \"{}\" chargé.", name.trim()),
-        "success",
-    );
-    Ok(snapshot)
-}
-
-#[tauri::command]
-fn delete_profile(
-    name: String,
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
-) -> Result<UserConfig, String> {
-    if name.trim().is_empty() {
-        return Err("Nom du profil requis".into());
-    }
-    state.config.delete_detection_profile(name.clone());
-    let snapshot = broadcast_config(&app_handle, &state.config);
-    emit_status(
-        &app_handle,
-        &format!("Profil \"{}\" supprimé.", name.trim()),
-        "success",
-    );
-    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -3140,58 +2731,89 @@ fn open_permission_settings(
 }
 
 #[cfg(test)]
-mod calibration_tests {
-    use super::*;
-
-    #[test]
-    fn calibration_context_uses_detection_specific_region_fallbacks() {
-        let bounds = Rect {
-            x: 0,
-            y: 0,
-            width: 3486,
-            height: 1461,
-        };
-        let config = UserConfig::default();
-
-        assert_eq!(
-            resolved_player_name_region(&bounds, &config).0,
-            rules::player_name_region(&bounds).clamp(&bounds)
-        );
-        assert_eq!(
-            resolved_timeline_region(&bounds, &config).0,
-            rules::timeline_region(&bounds).clamp(&bounds)
-        );
-        assert_eq!(
-            resolved_pa_pm_region(&bounds, &config).0,
-            rules::pa_pm_region(&bounds).clamp(&bounds)
-        );
-    }
-
-    #[test]
-    fn stale_calibration_handle_is_rejected_instead_of_selecting_another_window() {
-        let windows = vec![WindowInfo {
-            handle: WindowHandle(7),
-            title: "Client - WAKFU".to_string(),
-            bounds: Rect {
-                x: 0,
-                y: 0,
-                width: 1920,
-                height: 1080,
-            },
-        }];
-
-        let error = choose_wakfu_window(windows, Some(99)).unwrap_err();
-
-        assert!(error.contains("n'est plus disponible"));
-    }
-}
-
-#[cfg(test)]
 mod kikimeter_window_tests {
     use super::*;
+
+    struct FakePlatform {
+        calls: Mutex<Vec<WindowHandle>>,
+        fail: bool,
+    }
+    impl Platform for FakePlatform {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+        fn foreground_identity(&self) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+        fn enumerate_windows(&self) -> anyhow::Result<Vec<WindowInfo>> {
+            Ok(Vec::new())
+        }
+        fn focus_window(&self, handle: WindowHandle) -> anyhow::Result<()> {
+            self.calls.lock().push(handle);
+            if self.fail {
+                anyhow::bail!("focus failed");
+            }
+            Ok(())
+        }
+    }
+    #[test]
+    fn follow_turn_focuses_only_when_enabled_and_repeats_same_handle() {
+        let platform = FakePlatform {
+            calls: Mutex::new(Vec::new()),
+            fail: false,
+        };
+        let last = RwLock::new(None);
+        let handle = WindowHandle(42);
+        assert_eq!(follow_player_turn(&platform, true, handle, &last), Ok(true));
+        assert_eq!(*platform.calls.lock(), vec![handle]);
+        assert_eq!(*last.read(), Some(handle));
+        assert_eq!(
+            follow_player_turn(&platform, false, handle, &last),
+            Ok(false)
+        );
+        assert_eq!(*platform.calls.lock(), vec![handle]);
+        assert_eq!(follow_player_turn(&platform, true, handle, &last), Ok(true));
+        assert_eq!(*platform.calls.lock(), vec![handle, handle]);
+    }
+    #[test]
+    fn follow_turn_failure_preserves_last_focused() {
+        let platform = FakePlatform {
+            calls: Mutex::new(Vec::new()),
+            fail: true,
+        };
+        let last = RwLock::new(Some(WindowHandle(7)));
+        assert!(follow_player_turn(&platform, true, WindowHandle(42), &last).is_err());
+        assert_eq!(*platform.calls.lock(), vec![WindowHandle(42)]);
+        assert_eq!(*last.read(), Some(WindowHandle(7)));
+    }
+
     use std::io::Write;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
     use tauri::PhysicalSize;
+
+    #[test]
+    fn journal_keeps_latest_hundred_and_formats_turns() {
+        let journal = Mutex::new(VecDeque::new());
+        for n in 0..101 {
+            push_journal(&journal, n.to_string());
+        }
+        let entries = journal.lock();
+        assert_eq!(entries.len(), 100);
+        assert_eq!(entries.front().unwrap(), "100");
+        assert_eq!(entries.back().unwrap(), "1");
+        let payload = TurnEventPayload {
+            kind: "player_turn",
+            character_name: Some("Nim-Aster".into()),
+            timestamp: "2026-12-22T12:00:00Z".into(),
+            window_handle: None,
+            window_title: None,
+            permission: None,
+        };
+        assert_eq!(
+            journal_event(&payload).as_deref(),
+            Some("2026-12-22T12:00:00Z\tplayer_turn\tNim-Aster")
+        );
+    }
 
     #[test]
     fn automatic_visibility_preserves_the_user_preference() {
@@ -3202,9 +2824,19 @@ mod kikimeter_window_tests {
     }
 
     #[test]
-    fn kikimeter_history_collection_stays_enabled_while_backgrounded() {
-        assert!(should_process_kikimeter_log(true));
-        assert!(!should_process_kikimeter_log(false));
+    fn the_log_is_read_for_the_kikimeter_or_any_turn_setting() {
+        let mut config = UserConfig::default();
+        config.kikimeter.enabled = false;
+        config.follow_turn = false;
+        config.notify_user = false;
+        config.notify_user_end_turn = false;
+        config.enable_song = false;
+        assert!(!log_needed(&config));
+        config.follow_turn = true;
+        assert!(log_needed(&config));
+        config.follow_turn = false;
+        config.kikimeter.enabled = true;
+        assert!(log_needed(&config));
     }
 
     #[test]
@@ -3221,301 +2853,284 @@ mod kikimeter_window_tests {
         assert!(!kikimeter_event_matches(&unrelated, &watched));
     }
 
+    struct GameLog {
+        directory: PathBuf,
+        path: PathBuf,
+    }
+
+    impl GameLog {
+        fn new(label: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "wakfocus-{label}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("wakfu.log");
+            std::fs::write(&path, "").unwrap();
+            Self { directory, path }
+        }
+
+        fn numbered(&self) -> PathBuf {
+            self.directory.join("wakfu.log.1")
+        }
+
+        fn append(&self, path: &Path, lines: &[String]) {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+
+        fn runtime(&self) -> CombatRuntime {
+            CombatRuntime::new(self.directory.join("history.json"))
+        }
+    }
+
+    impl Drop for GameLog {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    fn join_line(second: u32, id: i64, name: &str, ai: bool) -> String {
+        format!("INFO 15:12:{second:02},000 [AWT-EventQueue-0] - [_FL_] fightId=9001 {name} breed : 8 [{id}] isControlledByAI={ai} obstacleId : 1")
+    }
+
+    fn turn_line(second: u32, id: i64) -> String {
+        format!("DEBUG 15:12:{second:02},100 [Net] (io.netty.channel.DefaultChannelPipeline:1131) - Discarded inbound message aB@4b4b{{x={id}, y=66500, z=5, w=-1, v=9001, handler=cD@21c4}} that reached at the tail of the pipeline.")
+    }
+
+    fn idle_network_line(second: u32) -> String {
+        format!("DEBUG 15:12:{second:02},200 [Net] (io.netty.channel.DefaultChannelPipeline:1131) - Discarded inbound message aB@4b4b{{x=1}} that reached at the tail of the pipeline.")
+    }
+
+    fn hit(second: u32, name: &str, damage: u32) -> Vec<String> {
+        vec![
+            format!("INFO 15:12:{second:02},300 [AWT-EventQueue-0] - [Information (combat)] {name} lance le sort Impact"),
+            format!("INFO 15:12:{second:02},400 [AWT-EventQueue-0] - [Information (combat)] Ennemi: -{damage} PV (Air)"),
+        ]
+    }
+
     #[test]
-    fn waiting_kikimeter_switches_to_the_fresh_numbered_log_and_recovers_its_fight() {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock should follow the Unix epoch")
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "wakfocus-numbered-log-{}-{suffix}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&directory).expect("temporary log directory should exist");
-        let primary = directory.join("wakfu.log");
-        let numbered = directory.join("wakfu.log.1");
-        std::fs::write(&primary, b"[FIGHT] End fight with id 1\n")
-            .expect("primary log should be writable");
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(
-            &numbered,
-            b"[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false\n[Information (combat)] Nim-Aster lance le sort Impact\n[Information (combat)] Ennemi: -70 PV (Air)\n",
-        )
-        .expect("numbered log should be writable");
+    fn a_turn_in_the_log_is_reported_once_with_the_character_name() {
+        let log = GameLog::new("turn");
+        let mut runtime = log.runtime();
+        assert!(read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .is_some());
+        log.append(
+            &log.path,
+            &[
+                join_line(1, -1001, "Nim-Aster", false),
+                join_line(1, -2002, "Rook", true),
+                turn_line(2, -2002),
+                turn_line(9, -1001),
+                turn_line(9, -1001),
+            ],
+        );
 
-        let mut runtime = CombatRuntime::new(directory.join("history.json"));
-        runtime.log_path = Some(primary.clone());
-        runtime.tailer = Some(LogTailer::tail_new(&primary).expect("primary log should open"));
+        let facts = read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .unwrap();
 
-        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
-        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
+        assert_eq!(facts.turns.len(), 2);
+        let turn = facts.last_turn.expect("only the latest turn is followed");
+        assert_eq!(turn.name, "Nim-Aster");
+        assert!(!turn.controlled_by_ai);
+        assert!(facts.in_fight);
+    }
+
+    #[test]
+    fn network_lines_alone_leave_the_kikimeter_untouched() {
+        let log = GameLog::new("network");
+        let mut runtime = log.runtime();
+        read_combat_log(&mut runtime, &log.path, true);
+        log.append(&log.path, &[idle_network_line(3), idle_network_line(4)]);
+
+        let read = read_combat_log(&mut runtime, &log.path, true);
+
+        assert!(!read.meter_changed);
+        assert!(read.facts.unwrap().network_seen);
+        assert!(runtime.network_seen);
+    }
+
+    #[test]
+    fn turns_are_read_while_the_kikimeter_is_off() {
+        let log = GameLog::new("meter-off");
+        let mut runtime = log.runtime();
+        read_combat_log(&mut runtime, &log.path, false);
+        let waiting = runtime.meter.snapshot();
+        let mut lines = vec![join_line(1, -1001, "Nim-Aster", false), turn_line(2, -1001)];
+        lines.extend(hit(3, "Nim-Aster", 70));
+        log.append(&log.path, &lines);
+
+        let read = read_combat_log(&mut runtime, &log.path, false);
+
+        assert_eq!(read.facts.unwrap().last_turn.unwrap().name, "Nim-Aster");
+        assert!(!read.meter_changed);
+        assert_eq!(runtime.meter.snapshot(), waiting);
+    }
+
+    #[test]
+    fn opening_mid_fight_recovers_the_damage_without_replaying_a_turn() {
+        let log = GameLog::new("recovery");
+        let mut lines = vec![join_line(1, -1001, "Nim-Aster", false), turn_line(2, -1001)];
+        lines.extend(hit(3, "Nim-Aster", 70));
+        log.append(&log.numbered(), &lines);
+        let mut runtime = log.runtime();
+
+        let facts = read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .unwrap();
+
+        assert!(facts.turns.is_empty());
+        assert!(facts.in_fight);
         assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Partial);
         assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 70);
 
-        std::fs::remove_dir_all(directory).expect("temporary log directory should be removed");
+        log.append(&log.path, &[turn_line(20, -1001)]);
+        let facts = read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .unwrap();
+        assert_eq!(facts.last_turn.unwrap().name, "Nim-Aster");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn failed_sibling_open_keeps_the_previous_source_and_retries() {
-        use std::os::unix::fs::PermissionsExt;
+    fn rotation_mid_fight_loses_neither_damage_nor_turn() {
+        let log = GameLog::new("rotation");
+        let mut runtime = log.runtime();
+        read_combat_log(&mut runtime, &log.path, true);
+        let mut lines = vec![join_line(1, -1001, "Nim-Aster", false)];
+        lines.extend(hit(2, "Nim-Aster", 70));
+        log.append(&log.path, &lines);
+        read_combat_log(&mut runtime, &log.path, true);
 
-        let directory = std::env::temp_dir().join(format!(
-            "wakfocus-source-retry-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        let primary = directory.join("wakfu.log");
-        let numbered = directory.join("wakfu.log.1");
-        std::fs::write(&primary, "").unwrap();
+        // One client rotates the file, the other one keeps writing in the renamed file.
+        log.append(&log.path, &hit(3, "Nim-Aster", 20));
+        std::fs::rename(&log.path, log.numbered()).unwrap();
+        log.append(&log.path, &hit(5, "Nim-Aster", 9));
+        log.append(&log.numbered(), &[turn_line(4, -1001)]);
 
-        let mut runtime = CombatRuntime::new(directory.join("history.json"));
-        runtime.log_path = Some(primary.clone());
-        runtime.tailer = Some(LogTailer::tail_new(&primary).unwrap());
+        let facts = read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .unwrap();
 
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(
-            &numbered,
-            "[_FL_] fightId=9 Nim-Aster breed : 8 [101] isControlledByAI=false\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&numbered, std::fs::Permissions::from_mode(0o000)).unwrap();
-
-        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).is_err());
-        assert_eq!(runtime.log_path.as_deref(), Some(primary.as_path()));
-        assert!(runtime.tailer.is_some());
-
-        std::fs::set_permissions(&numbered, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
-        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
-
-        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(facts.last_turn.unwrap().name, "Nim-Aster");
+        assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 99);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn failed_startup_open_keeps_the_source_retryable() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = std::env::temp_dir().join(format!(
-            "wakfocus-startup-retry-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        let log_path = directory.join("wakfu.log");
-        std::fs::write(
-            &log_path,
-            "[_FL_] fightId=9 Nova breed : 3 [202] isControlledByAI=false\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&log_path, std::fs::Permissions::from_mode(0o000)).unwrap();
-
-        let mut runtime = CombatRuntime::new(directory.join("history.json"));
-        assert!(install_kikimeter_log_source(&mut runtime, &log_path).is_err());
-        assert!(runtime.log_path.is_none());
-        assert!(runtime.tailer.is_none());
-
-        std::fs::set_permissions(&log_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(refresh_kikimeter_log_source(&mut runtime, &log_path).unwrap());
-        assert_eq!(runtime.log_path.as_deref(), Some(log_path.as_path()));
-        assert!(runtime.tailer.is_some());
-
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn failed_reconfiguration_preserves_the_active_same_family_source() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = std::env::temp_dir().join(format!(
-            "wakfocus-reconfiguration-retry-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        let primary = directory.join("wakfu.log");
-        let numbered = directory.join("wakfu.log.1");
-        std::fs::write(
-            &primary,
-            "[_FL_] fightId=9 Nova breed : 3 [202] isControlledByAI=false\n[Information (combat)] Nova lance le sort Pelle\n[Information (combat)] Ennemi: -90 PV (Eau)\n",
-        )
-        .unwrap();
-
-        let mut runtime = CombatRuntime::new(directory.join("history.json"));
-        install_kikimeter_log_source(&mut runtime, &primary).unwrap();
-        let before = runtime.meter.snapshot();
-        assert_eq!(before.status, EncounterStatus::Partial);
-
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(&numbered, "newer but temporarily unreadable\n").unwrap();
-        std::fs::set_permissions(&numbered, std::fs::Permissions::from_mode(0o000)).unwrap();
-
-        let selected_path = configure_kikimeter_runtime_source(&mut runtime, &primary);
-
-        assert_eq!(selected_path, numbered);
-        assert_eq!(runtime.log_path.as_deref(), Some(primary.as_path()));
-        assert!(runtime.tailer.is_some());
-        assert_eq!(runtime.meter.snapshot(), before);
-        assert!(runtime.error.is_none());
-
-        runtime
-            .meter
-            .process_line("INFO 15:12:00,000 [AWT-EventQueue-0] - on quitte le monde 527");
-        let ended = runtime.meter.snapshot();
-        assert_eq!(ended.status, EncounterStatus::Ended);
-
-        let retried_path = configure_kikimeter_runtime_source(&mut runtime, &primary);
-
-        assert_eq!(retried_path, selected_path);
-        assert_eq!(runtime.log_path.as_deref(), Some(primary.as_path()));
-        assert!(runtime.tailer.is_some());
-        assert_eq!(runtime.meter.snapshot(), ended);
+    fn a_missing_log_is_retried_and_then_recovers() {
+        let log = GameLog::new("missing");
+        std::fs::remove_file(&log.path).unwrap();
+        let mut runtime = log.runtime();
+        configure_kikimeter_runtime_source(&mut runtime, &log.path, true);
+        assert!(runtime.follower.is_none());
         assert!(runtime.error.is_some());
 
-        std::fs::set_permissions(&selected_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
+        assert!(read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .is_none());
+        assert!(runtime.error.is_some());
+
+        log.append(&log.path, &[join_line(1, -1001, "Nim-Aster", false)]);
+        let read = read_combat_log(&mut runtime, &log.path, true);
+        assert!(read.facts.unwrap().in_fight);
+        assert!(read.meter_changed);
+        assert!(runtime.error.is_none());
+        assert_eq!(runtime.log_path.as_deref(), Some(log.path.as_path()));
     }
 
     #[test]
-    fn idle_source_rotation_keeps_ended_fight_until_the_next_fight_starts() {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "wakfocus-ended-fight-retention-{}-{suffix}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        let primary = directory.join("wakfu.log");
-        let numbered = directory.join("wakfu.log.1");
-        std::fs::write(&primary, "existing\n").unwrap();
+    fn a_failed_read_keeps_the_current_fight() {
+        let log = GameLog::new("failed-read");
+        let mut runtime = log.runtime();
+        read_combat_log(&mut runtime, &log.path, true);
+        let mut lines = vec![join_line(1, -1001, "Nim-Aster", false)];
+        lines.extend(hit(2, "Nim-Aster", 70));
+        log.append(&log.path, &lines);
+        read_combat_log(&mut runtime, &log.path, true);
+        let before = runtime.meter.snapshot();
 
-        let mut runtime = CombatRuntime::new(directory.join("history.json"));
-        runtime.log_path = Some(primary.clone());
-        runtime.tailer = Some(LogTailer::tail_new(&primary).unwrap());
-        for line in [
-            "CREATION DU COMBAT",
-            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false",
-            "[Information (combat)] Nim-Aster lance le sort Impact",
-            "[Information (combat)] Ennemi: -70 PV (Air)",
-            "[FIGHT] End fight with id 2",
-        ] {
-            runtime.meter.process_line(line);
-        }
+        let away = log.directory.join("away");
+        std::fs::rename(&log.path, &away).unwrap();
+        assert!(read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .is_none());
+        assert_eq!(runtime.meter.snapshot(), before);
+        assert!(runtime.follower.is_some());
+
+        std::fs::rename(&away, &log.path).unwrap();
+        log.append(&log.path, &hit(3, "Nim-Aster", 5));
+        assert!(read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .is_some());
+        assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 75);
+        assert!(runtime.error.is_none());
+    }
+
+    #[test]
+    fn an_ended_fight_stays_displayed_until_the_next_one() {
+        let log = GameLog::new("ended");
+        let mut runtime = log.runtime();
+        read_combat_log(&mut runtime, &log.path, true);
+        let mut lines = vec![join_line(1, -1001, "Nim-Aster", false)];
+        lines.extend(hit(2, "Nim-Aster", 70));
+        lines.push(turn_line(3, -1001));
+        lines.push("INFO 15:12:04,000 [AWT-EventQueue-0] - [FIGHT] End fight with id 9001".into());
+        log.append(&log.path, &lines);
+
+        let facts = read_combat_log(&mut runtime, &log.path, true)
+            .facts
+            .unwrap();
+        assert!(!facts.in_fight);
+        assert!(
+            facts.last_turn.is_none(),
+            "a finished fight moves no window"
+        );
         let ended = runtime.meter.snapshot();
         assert_eq!(ended.status, EncounterStatus::Ended);
-        assert_eq!(ended.players[0].damage_dealt, 70);
 
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(&numbered, "idle log line\n").unwrap();
-
-        assert!(refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
-        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
+        log.append(&log.path, &["INFO 15:12:05,000 - idle".to_string()]);
+        read_combat_log(&mut runtime, &log.path, true);
         assert_eq!(runtime.meter.snapshot(), ended);
 
-        let mut numbered_writer = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&numbered)
-            .unwrap();
-        for line in [
-            "CREATION DU COMBAT",
-            "[_FL_] fightId=3 Nova breed : 3 [202] isControlledByAI=false",
-        ] {
-            writeln!(numbered_writer, "{line}").unwrap();
-        }
-        numbered_writer.flush().unwrap();
-        let batch = runtime
-            .tailer
-            .as_mut()
-            .unwrap()
-            .read_bounded_available()
-            .unwrap();
-        for line in batch.lines {
-            runtime.meter.process_line(&line);
-        }
-
-        let next_fight = runtime.meter.snapshot();
-        assert_eq!(next_fight.status, EncounterStatus::Active);
-        assert_eq!(next_fight.players.len(), 1);
-        assert_eq!(next_fight.players[0].name, "Nova");
-
-        std::fs::remove_dir_all(directory).unwrap();
+        log.append(
+            &log.path,
+            &[
+                "INFO 15:13:00,000 [AWT-EventQueue-0] - CREATION DU COMBAT".to_string(),
+                "INFO 15:13:00,100 [AWT-EventQueue-0] - [_FL_] fightId=9002 Fae-Lin breed : 3 [-3003] isControlledByAI=false obstacleId : 1".to_string(),
+            ],
+        );
+        read_combat_log(&mut runtime, &log.path, true);
+        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Active);
+        assert_eq!(runtime.meter.snapshot().players[0].name, "Fae-Lin");
     }
 
     #[test]
-    fn ended_source_switches_to_a_fresher_sibling_in_the_same_event_batch() {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "wakfocus-coalesced-log-{}-{suffix}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        let primary = directory.join("wakfu.log");
-        let numbered = directory.join("wakfu.log.1");
-        std::fs::write(
-            &primary,
-            "[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false\n",
-        )
-        .unwrap();
+    fn reconfiguring_the_same_log_keeps_the_current_fight() {
+        let log = GameLog::new("reconfigure");
+        let mut lines = vec![join_line(1, -1001, "Nim-Aster", false)];
+        lines.extend(hit(2, "Nim-Aster", 70));
+        log.append(&log.path, &lines);
+        let mut runtime = log.runtime();
+        configure_kikimeter_runtime_source(&mut runtime, &log.path, true);
+        let before = runtime.meter.snapshot();
+        log.append(&log.path, &hit(3, "Nim-Aster", 5));
 
-        let mut runtime = CombatRuntime::new(directory.join("history.json"));
-        runtime
-            .meter
-            .process_line("[_FL_] fightId=2 Nim-Aster breed : 8 [101] isControlledByAI=false");
-        runtime.log_path = Some(primary.clone());
-        runtime.tailer = Some(LogTailer::tail_new(&primary).unwrap());
+        configure_kikimeter_runtime_source(&mut runtime, &log.path, true);
 
-        let mut primary_writer = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&primary)
-            .unwrap();
-        writeln!(
-            primary_writer,
-            "INFO 15:12:00,000 [AWT-EventQueue-0] - on quitte le monde 527"
-        )
-        .unwrap();
-        primary_writer.flush().unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(
-            &numbered,
-            "[_FL_] fightId=3 Nova breed : 3 [202] isControlledByAI=false\n[Information (combat)] Nova lance le sort Pelle\n[Information (combat)] Ennemi: -90 PV (Eau)\n",
-        )
-        .unwrap();
-
-        assert!(!refresh_kikimeter_log_source(&mut runtime, &primary).unwrap());
-        let batch = runtime
-            .tailer
-            .as_mut()
-            .unwrap()
-            .read_bounded_available()
-            .unwrap();
-        for line in batch.lines {
-            runtime.meter.process_line(&line);
-        }
-        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Ended);
-
-        assert!(refresh_ended_kikimeter_log_source(&mut runtime, &primary).unwrap());
-        assert_eq!(runtime.log_path.as_deref(), Some(numbered.as_path()));
-        assert_eq!(runtime.meter.snapshot().status, EncounterStatus::Partial);
-        assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 90);
-
-        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(runtime.meter.snapshot(), before);
+        read_combat_log(&mut runtime, &log.path, true);
+        assert_eq!(runtime.meter.snapshot().players[0].damage_dealt, 75);
     }
 
     #[test]
@@ -3942,7 +3557,7 @@ mod kikimeter_window_tests {
         .unwrap();
         let mut runtime = CombatRuntime::new(directory.join("kikimeter-history.json"));
 
-        install_kikimeter_log_source(&mut runtime, &log_path).unwrap();
+        install_kikimeter_log_source(&mut runtime, &log_path, true).unwrap();
 
         let snapshot = runtime.meter.snapshot();
         assert_eq!(

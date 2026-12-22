@@ -1,6 +1,6 @@
 import { readable } from 'svelte/store';
 
-export const tabIds = ['parametres', 'kikimeter', 'statistiques', 'profils', 'diagnostic', 'journal'] as const;
+export const tabIds = ['parametres', 'kikimeter', 'statistiques', 'diagnostic', 'journal'] as const;
 export type TabId = typeof tabIds[number];
 export type Route = { tab: TabId; combat?: number };
 

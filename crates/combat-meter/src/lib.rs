@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::{self, File, Metadata};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -9,7 +8,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 mod effect_hints;
+pub mod follower;
 mod history;
+pub mod turns;
+
+pub use follower::{FollowerOpening, LogFollower};
 
 pub use history::{
     CharacterHistory, CharacterHistorySnapshot, CharacterHistoryStore, EncounterHistory, Sex,
@@ -845,203 +848,10 @@ fn should_skip_line(value: &str) -> bool {
         || trimmed.starts_with("Exception")
 }
 
-#[derive(Debug)]
-pub struct LogTailer {
-    path: PathBuf,
-    offset: u64,
-    carry: Vec<u8>,
-    discarding_oversized_line: bool,
-    identity: Option<u128>,
-}
-
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct LogReadBatch {
     pub lines: Vec<String>,
     pub dropped_data: bool,
-}
-
-impl LogTailer {
-    pub fn from_start(path: impl AsRef<Path>) -> std::io::Result<Self> {
-        let path = path.as_ref().to_path_buf();
-        let metadata = fs::metadata(&path)?;
-        Ok(Self {
-            identity: Some(file_identity(&metadata)),
-            path,
-            offset: 0,
-            carry: Vec::new(),
-            discarding_oversized_line: false,
-        })
-    }
-
-    pub fn tail_new(path: impl AsRef<Path>) -> std::io::Result<Self> {
-        let path = path.as_ref().to_path_buf();
-        let metadata = fs::metadata(&path)?;
-        Ok(Self {
-            identity: Some(file_identity(&metadata)),
-            offset: metadata.len(),
-            path,
-            carry: Vec::new(),
-            discarding_oversized_line: false,
-        })
-    }
-
-    pub fn tail_current_encounter(path: impl AsRef<Path>) -> std::io::Result<(Self, Vec<String>)> {
-        let path = path.as_ref().to_path_buf();
-        let metadata = fs::metadata(&path)?;
-        let end = metadata.len();
-        let start = end.saturating_sub(MAX_READ_BYTES as u64);
-        let mut file = File::open(&path)?;
-        file.seek(SeekFrom::Start(start))?;
-        let mut bytes = Vec::with_capacity((end - start) as usize);
-        file.take(end - start).read_to_end(&mut bytes)?;
-
-        let data_start = if start == 0 {
-            0
-        } else {
-            bytes
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(bytes.len(), |index| index + 1)
-        };
-        let complete_end = bytes
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(data_start, |index| index + 1)
-            .max(data_start);
-        let lines: Vec<String> = String::from_utf8_lossy(&bytes[data_start..complete_end])
-            .lines()
-            .map(|line| line.trim_end_matches('\r').to_string())
-            .collect();
-        let last_end = lines.iter().rposition(|line| {
-            line.contains("[FIGHT] End fight")
-                || line.contains("Combat terminé")
-                || line.contains("NetInFight Removed")
-                || line.contains("on quitte le monde")
-        });
-        let recovery_start = lines
-            .iter()
-            .enumerate()
-            .skip(last_end.map_or(0, |index| index + 1))
-            .find_map(|(index, line)| {
-                (line.contains("CREATION DU COMBAT") || PLAYER_JOIN.is_match(line)).then_some(index)
-            });
-        let recovered = recovery_start
-            .map(|index| lines[index..].to_vec())
-            .unwrap_or_default();
-
-        let mut carry = bytes[complete_end..].to_vec();
-        let discarding_oversized_line =
-            start > 0 && data_start == bytes.len() || carry.len() > MAX_LINE_BYTES;
-        if discarding_oversized_line {
-            carry.clear();
-        }
-        Ok((
-            Self {
-                identity: Some(file_identity(&metadata)),
-                path,
-                offset: end,
-                carry,
-                discarding_oversized_line,
-            },
-            recovered,
-        ))
-    }
-
-    pub fn read_available(&mut self) -> std::io::Result<Vec<String>> {
-        let metadata = fs::metadata(&self.path)?;
-        let identity = file_identity(&metadata);
-        if self.identity.is_some_and(|current| current != identity) || metadata.len() < self.offset
-        {
-            self.offset = 0;
-            self.carry.clear();
-            self.discarding_oversized_line = false;
-        }
-        self.identity = Some(identity);
-
-        let mut file = File::open(&self.path)?;
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut bytes = Vec::new();
-        file.by_ref()
-            .take(MAX_READ_BYTES as u64)
-            .read_to_end(&mut bytes)?;
-        self.offset += bytes.len() as u64;
-
-        if bytes.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let bytes = if self.discarding_oversized_line {
-            let Some(line_end) = bytes.iter().position(|byte| *byte == b'\n') else {
-                return Ok(Vec::new());
-            };
-            self.discarding_oversized_line = false;
-            &bytes[line_end + 1..]
-        } else {
-            &bytes
-        };
-
-        self.carry.extend(bytes);
-        let mut lines = Vec::new();
-        let mut start = 0;
-        for index in 0..self.carry.len() {
-            if self.carry[index] != b'\n' {
-                continue;
-            }
-            let mut end = index;
-            if end > start && self.carry[end - 1] == b'\r' {
-                end -= 1;
-            }
-            if end - start <= MAX_LINE_BYTES {
-                lines.push(String::from_utf8_lossy(&self.carry[start..end]).into_owned());
-            }
-            start = index + 1;
-        }
-        if start > 0 {
-            self.carry.drain(..start);
-        }
-        if self.carry.len() > MAX_LINE_BYTES {
-            self.carry.clear();
-            self.discarding_oversized_line = true;
-        }
-        Ok(lines)
-    }
-
-    pub fn read_bounded_available(&mut self) -> std::io::Result<LogReadBatch> {
-        let mut lines = Vec::new();
-        for _ in 0..MAX_READ_BATCHES_PER_EVENT {
-            lines.extend(self.read_available()?);
-            if !self.has_unread_data()? {
-                return Ok(LogReadBatch {
-                    lines,
-                    dropped_data: false,
-                });
-            }
-        }
-
-        self.skip_to_end()?;
-        Ok(LogReadBatch {
-            lines,
-            dropped_data: true,
-        })
-    }
-
-    fn has_unread_data(&self) -> std::io::Result<bool> {
-        let metadata = fs::metadata(&self.path)?;
-        let identity = file_identity(&metadata);
-        Ok(
-            self.identity.is_some_and(|current| current != identity)
-                || metadata.len() > self.offset,
-        )
-    }
-
-    fn skip_to_end(&mut self) -> std::io::Result<()> {
-        let metadata = fs::metadata(&self.path)?;
-        self.identity = Some(file_identity(&metadata));
-        self.offset = metadata.len();
-        self.carry.clear();
-        self.discarding_oversized_line = false;
-        Ok(())
-    }
 }
 
 #[cfg(unix)]
@@ -1102,26 +912,6 @@ pub fn is_related_log_path(configured_path: &Path, candidate_path: &Path) -> boo
             .is_some_and(|suffix| {
                 !suffix.is_empty() && suffix.chars().all(|value| value.is_ascii_digit())
             })
-}
-
-pub fn freshest_related_log_file(configured_path: &Path) -> Option<PathBuf> {
-    let root = log_family_root(configured_path);
-    let parent = root.parent()?;
-    fs::read_dir(parent)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && is_related_log_path(&root, path))
-        .filter_map(|path| {
-            let modified = fs::metadata(&path).ok()?.modified().ok()?;
-            Some((modified, path))
-        })
-        .max_by(|(left_modified, left_path), (right_modified, right_path)| {
-            left_modified
-                .cmp(right_modified)
-                .then_with(|| left_path.cmp(right_path))
-        })
-        .map(|(_, path)| path)
 }
 
 pub fn candidate_log_paths(home: Option<&Path>, app_data: Option<&Path>) -> Vec<PathBuf> {

@@ -14,11 +14,11 @@ while (args.length) {
 if (!out) { console.error('Missing output directory'); process.exit(2); }
 fs.mkdirSync(out, { recursive: true });
 const pw = (await import(process.env.PW_MODULE ?? 'playwright')).default;
-const tabs = [['Paramètres','parametres'],['Kikimeter','kikimeter'],['Statistiques','statistiques'],['Profils','profils'],['Diagnostic','diagnostic'],['Journal','journal']];
+const tabs = [['Paramètres','parametres'],['Kikimeter','kikimeter'],['Statistiques','statistiques'],['Diagnostic','diagnostic'],['Journal','journal']];
 const report = { base, surfaces: {}, offline: { pass: true, details: [] }, unstubbed: [], events: [], errors: [] };
 const external = new Set(), allowedExternal = new Set(), unknown = new Set(), events = new Set();
 const browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
-async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false } = {}) {
+async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false, signal = 'waiting' } = {}) {
   const surface = report.surfaces[name] = { checks: {}, errors: [], calls: [], events: [], unstubbed: [] };
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'fr-FR', reducedMotion: motion });
   const page = await ctx.newPage();
@@ -26,7 +26,7 @@ async function open(name, width, height, { theme = 'dark', empty = false, query 
   if (name === 'kikimeter-stratfu') await page.route('**/*', route => { const url = new URL(route.request().url()); return !['127.0.0.1','localhost'].includes(url.hostname) && route.request().resourceType() === 'image' ? route.abort() : route.continue(); });
   page.on('pageerror', e => { surface.errors.push({ type: 'pageerror', message: e.message }); });
   page.on('console', msg => { if (msg.type() === 'error') surface.errors.push({ type: 'console', message: msg.text() }); });
-  await installMock(page, { s: fixture(theme, empty), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
+  await installMock(page, { s: fixture(theme, empty, signal), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
   try { await page.goto(`${base}/index.html${query ? '?' + query : ''}`, { waitUntil: 'domcontentloaded', timeout: 15000 }); await page.waitForTimeout(1000); }
   catch (e) { surface.errors.push({ type: 'navigation', message: String(e) }); }
   return { page, ctx, surface };
@@ -106,7 +106,7 @@ try {
         const name = `main-${theme}-${w}-${id}`, s = report.surfaces[name] = { checks:{}, errors:p.surface.errors, calls:[], events:[], unstubbed:[] };
         await check(s,'tab',async () => { const semantic = await clickTab(p.page,label); return {pass:semantic,details:semantic ? label : `${label}: role=tab missing; clicked legacy button`}; });
         await check(s,'theme',async () => { const classes = await p.page.locator('html').getAttribute('class'); return {pass:(classes || '').split(/\s+/).includes(theme),details:{expected:theme,classes}}; });
-        if ([1040,1280].includes(w) && id !== 'profils') await check(s,'noscroll',() => p.page.evaluate((id) => {
+        if ([1040,1280].includes(w)) await check(s,'noscroll',() => p.page.evaluate((id) => {
           const panel = document.querySelector('[role=tabpanel]:not([hidden])');
           const totals = document.querySelector('[data-stats-totals]');
           const rect = totals?.getBoundingClientRect();
@@ -123,6 +123,21 @@ try {
       }
       await finish(p, `main-${theme}-${w}`);
     }
+    for (const signal of ['off', 'missing', 'waiting', 'received']) for (const theme of ['dark', 'light']) {
+      const p = await open(`signal-${signal}-${theme}`,1040,720,{theme,signal});
+      if (signal === 'missing') await check(p.surface, 'instructions', async () => {
+        const closedAtLaunch = await p.page.getByRole('dialog').count() === 0;
+        await p.page.getByRole('button', {name:"Ajouter l'option dans le lanceur"}).click();
+        await screenshot(p.surface,p.page,`signal-instructions-${theme}.png`);
+        await p.page.getByRole('button', {name:'Fermer', exact:true}).click();
+        return {pass: closedAtLaunch, details:{closedAtLaunch}};
+      });
+      await screenshot(p.surface,p.page,`signal-${signal}-${theme}.png`);
+      if (signal === 'missing') await check(p.surface, 'folded-noscroll', async () => {
+        return p.page.evaluate(() => { const panel = document.querySelector('[role=tabpanel]:not([hidden])'); return {pass: !!panel && panel.scrollHeight <= panel.clientHeight + 1, details:{scrollHeight:panel?.scrollHeight, clientHeight:panel?.clientHeight}}; });
+      });
+      await finish(p, `signal-${signal}-${theme}`);
+    }
     const p = await open('keyboard',1280,800);
     await check(p.surface,'keyboard',async () => {
       const steps = []; const record = async (step,id) => { const v = await p.page.evaluate(() => ({ hash:location.hash, selected:document.querySelector('[role=tab][aria-selected=true]')?.textContent?.trim(), focused:document.activeElement?.textContent?.trim(), focusedRole:document.activeElement?.getAttribute('role') })); const label = tabs.find(t=>t[1]===id)[0]; steps.push({step,expected:id,...v,pass:v.hash===`#onglet=${id}` && (label==='Journal' ? /^(Journal|Logs)$/.test(v.selected||'') : v.selected===label) && (step==='back' || v.focused===v.selected && v.focusedRole==='tab')}); };
@@ -138,17 +153,13 @@ try {
     await finish(empty,'states');
     for (const motion of ['reduce','no-preference']) { const p = await open(`motion-${motion}`,1280,800,{motion}); await check(p.surface,'motion',async () => { await clickTab(p.page,'Kikimeter',0); const samples=await p.page.evaluate(async () => { const result=[], until=performance.now()+600; do { const a=document.getAnimations(); result.push({count:a.length,durations:a.map(x=>x.effect?.getComputedTiming().duration)}); await new Promise(r=>setTimeout(r,30)); } while(performance.now()<until); return result; }); return {pass:samples.some(x=>x.count>0),details:{max:Math.max(...samples.map(x=>x.count)),durations:[...new Set(samples.flatMap(x=>x.durations))]}}; }); await finish(p,`motion-${motion}`); }
   }
-  if (only !== 'main') for (const [name,w,h,query] of [['kikimeter-demo-420',420,260,'window=kikimeter&demo'],['kikimeter-demo-390',390,260,'window=kikimeter&demo'],['notify',420,180,'window=notify'],['notify-turn',420,220,'window=notify'],['calibrate',1280,800,'window=calibrate'],['kikimeter-stratfu',420,800,'window=kikimeter&demo&stratfu'],['kikimeter-light',420,260,'window=kikimeter&demo'],['kikimeter-handle',30,30,'window=kikimeter-handle']]) {
+  if (only !== 'main') for (const [name,w,h,query] of [['kikimeter-demo-420',420,260,'window=kikimeter&demo'],['kikimeter-demo-390',390,260,'window=kikimeter&demo'],['notify',420,180,'window=notify'],['notify-turn',420,220,'window=notify'],['kikimeter-stratfu',420,800,'window=kikimeter&demo&stratfu'],['kikimeter-light',420,260,'window=kikimeter&demo'],['kikimeter-handle',30,30,'window=kikimeter-handle']]) {
     const p=await open(name,w,h,{query,overlay:true,theme:name === 'kikimeter-light' ? 'light' : 'dark'});
     if (name === 'notify-turn') {
       await p.page.evaluate(({runtime, config}) => { window.__emitAudit('config_updated', {...config, aux_window:{visible:true}}); window.__emitAudit('turn_event', {kind:'player_turn', character_name:'Fae-Lin', timestamp:new Date().toISOString()}); window.__emitAudit('runtime_snapshot', {runtime}); }, {runtime,config});
       await p.page.waitForTimeout(100);
       await screenshot(p.surface,p.page,'notify-turn-on.png');
-      await check(p.surface,'details-on', async () => ({pass:await p.page.getByText('Détails techniques').isVisible(),details:'Détails activés'}));
-      await p.page.evaluate(config => window.__emitAudit('config_updated', {...config, aux_window:{visible:false}}),config);
-      await p.page.waitForTimeout(100);
-      await p.page.screenshot({path:path.join(out,'notify-turn-off.png')});
-      await check(p.surface,'details-off', async () => ({pass:await p.page.getByText('Détails techniques').count() === 0,details:'Détails désactivés'}));
+      await check(p.surface,'windows', async () => ({pass:await p.page.getByText('Fae-Lin', {exact:true}).isVisible(),details:'Liste des fenêtres'}));
     }
     // The Kikimeter sits on the game: discreet 24 px+ controls (WCAG 2.5.8 minimum), owner request 20/12.
     await screenshot(p.surface,p.page,`${name}.png`); await measurements(p.surface,p.page,false,name.startsWith('kikimeter-') ? 24 : 44);

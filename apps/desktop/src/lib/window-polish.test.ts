@@ -32,17 +32,8 @@ test("Kikimeter keeps air under the character and a discreet Stasis menu", () =>
   assert.match(stratfu, /\.tabs \.difficulty:hover[^{]*\{[^}]*background:/);
 });
 
-test("every Profils and Diagnostic setting carries a help sentence", () => {
-  const profils = app.slice(app.indexOf('value="profils"\n'), app.indexOf('value="diagnostic"\n'));
-  const diagnostic = app.slice(app.indexOf('value="diagnostic"\n'), app.indexOf('value="journal"'));
-  for (const section of [profils, diagnostic]) {
-    for (const row of section.match(/<label class="setting-row">[\s\S]*?<\/label>/g) ?? []) {
-      assert.match(row, /<small>[^<]{20,}<\/small>/, `setting without help: ${row.slice(0, 90)}`);
-    }
-  }
-  for (const id of ["scan-interval", "name-interval", "name-confirmations"]) {
-    const field = profils.slice(profils.indexOf(`for="${id}"`));
-    assert.match(field, /^[\s\S]*?\/>\s*<p class="[^"]*text-muted-foreground[^"]*">[^<]{30,}<\/p>/, `${id} has no help`);
-  }
-  assert.doesNotMatch(profils, /Comment c'est calculé/, "help is visible, not folded");
+test("turn setting and permissions carry explanations", () => {
+  assert.match(app, /Amène au premier plan la fenêtre du personnage/);
+  assert.match(app, /pour lire le nom des fenêtres/);
+  assert.match(app, /pour changer de fenêtre/);
 });

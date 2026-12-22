@@ -7,7 +7,6 @@ members = [
     "crates/platform-mac",
     "crates/audio",
     "apps/desktop/src-tauri",
-    "tools/capture-pass"
 ]
 resolver = "2"
 
@@ -28,4 +27,3 @@ chrono = { version = "0.4", features = ["serde"] }
 directories = "5.0"
 regex = "1.12"
 notify = { version = "6.1", features = ["macos_kqueue"] }
-rayon = "1.11"

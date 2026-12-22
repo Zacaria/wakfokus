@@ -9,7 +9,7 @@ run:
 	set -euo pipefail
 	cargo run -p wakfocus-desktop
 
-# Build and run the desktop app in release mode (for faster OCR/compute paths)
+# Build and run the desktop app in release mode
 run-release:
 	set -euo pipefail
 	pnpm --dir apps/desktop build
@@ -32,14 +32,6 @@ bundle-macos-open:
 	just bundle-macos
 	open "{{APP_BUNDLE}}"
 
-# Build with capture-debug feature, bundle, and open the macOS app
-bundle-macos-debug:
-	set -euo pipefail
-	cargo build -p wakfocus-desktop --release --features wakfocus-core/dump-captures
-	./bundle/macos/create_app.sh
-	echo "Debug app bundle (with dump-captures) created at {{APP_BUNDLE}}"
-	open "{{APP_BUNDLE}}"
-
 # Build, sign with Developer ID, and open the macOS app
 bundle-macos-signed:
 	set -euo pipefail
@@ -52,8 +44,3 @@ bundle-macos-signed:
 		"/Applications/WakFocus.app"
 	echo "Signed app bundle at /Applications/WakFocus.app"
 	open "/Applications/WakFocus.app"
-
-# Export the current PASS template from config to a PGM file (use Preview to view).
-export-pass-template dest="/tmp/wakfocus-pass-template.pgm":
-	set -euo pipefail
-	tools/export_pass_template.sh "{{dest}}"

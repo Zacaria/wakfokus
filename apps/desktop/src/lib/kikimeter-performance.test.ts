@@ -20,7 +20,7 @@ test("Kikimeter avoids live backdrop effects over the game", () => {
 test("Kikimeter follows the combat log through file-change notifications", () => {
   assert.match(nativeSource, /RecommendedWatcher/);
   assert.match(nativeSource, /Watcher::new/);
-  assert.match(nativeSource, /read_bounded_available/);
+  assert.match(nativeSource, /LogFollower::read/);
   assert.doesNotMatch(nativeSource, /KIKIMETER_POLL_INTERVAL/);
   assert.match(
     nativeSource,
@@ -31,7 +31,7 @@ test("Kikimeter follows the combat log through file-change notifications", () =>
 test("hidden Kikimeter keeps history monitoring while the module stays enabled", () => {
   assert.match(
     nativeSource,
-    /if !meter_config\.enabled \{[\s\S]*combat_watcher\.lock\(\)\.take\(\)/,
+    /if !log_needed\(&config\) \{[\s\S]*combat_watcher\.lock\(\)\.take\(\)/,
   );
   assert.doesNotMatch(
     nativeSource,
@@ -50,7 +50,7 @@ test("log-path reconfiguration delegates runtime changes to the transactional wa
     nativeSource.indexOf("fn set_kikimeter_opacity"),
   );
   assert.match(pathCommand, /configure_kikimeter_watcher/);
-  assert.doesNotMatch(pathCommand, /runtime\.(log_path|tailer|meter)/);
+  assert.doesNotMatch(pathCommand, /runtime\.(log_path|follower|meter)/);
 });
 
 test("Focus runtime events do not fan out into Kikimeter webviews", () => {
@@ -59,14 +59,10 @@ test("Focus runtime events do not fan out into Kikimeter webviews", () => {
 });
 
 test("combat-log updates only refresh the main settings window when history or health changes", () => {
-  assert.match(nativeSource, /let \(live_payload, main_payload\) = match event/);
+  assert.match(nativeSource, /\(history_changed \|\| health_changed\)\s*\.then\(\|\| kikimeter_payload/);
   assert.match(
     nativeSource,
     /if let Some\(payload\) = main_payload \{[\s\S]*emit_to\("main", "kikimeter_snapshot"/,
-  );
-  assert.match(
-    nativeSource,
-    /batch\.lines\.is_empty\(\)[\s\S]*runtime\.pending_history\.is_empty\(\)[\s\S]*runtime\.history_error\.is_none\(\)/,
   );
   assert.match(nativeSource, /fn kikimeter_live_payload/);
   assert.match(nativeSource, /emit_to\("kikimeter", "kikimeter_snapshot", &live_payload\)/);

@@ -38,6 +38,6 @@
 </button>
 <style>
 .switch { position: relative; border-color: var(--line); }
-.switch::before { content: ''; position: absolute; inset: -10px 0; }
+.switch::before { content: ''; position: absolute; inset: -11px 0; }
 .switch[aria-checked="true"] { background-color: hsl(var(--primary)); background-image: var(--dz-accent-3); }
 </style>

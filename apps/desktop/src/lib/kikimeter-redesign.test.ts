@@ -163,7 +163,6 @@ test("Statistics history and actions use labelled icon controls", () => {
   assert.match(appSource, /ariaLabel="Clic au travers"/);
   assert.match(switchSource, /aria-label=\{ariaLabel\}/);
   assert.doesNotMatch(appSource, />\s*Reset\s*</);
-  assert.match(appSource, /on:click=\{\(\) => handleDeleteProfile\(profile\.name\)\}[\s\S]*?>\s*Supprimer\s*</);
 });
 
 test("next-client switching does not return focus to a WakFocus window", () => {
@@ -173,9 +172,7 @@ test("next-client switching does not return focus to a WakFocus window", () => {
   assert.doesNotMatch(focusNext, /focus_auxiliary_window/);
 });
 
-test("profile and notification switches retain their field handlers", () => {
-  assert.doesNotMatch(appSource, /type="checkbox"/);
-  for (const [field, key] of [["showCheckFlash", "flash"], ["showFightFlag", "fight"], ["showPassFlag", "pass"], ["showPassSimilarity", "similarity"], ["showPassPreview", "preview"], ["showNameOcr", "name"], ["showOcrDebug", "ocr_debug"]]) {
-    assert.match(appSource, new RegExp(`checked=\\{${field}\\}[^\n]*handleAuxToggle\\('${key}', event\\.detail\\)`));
-  }
+test("turn following uses the new setting", () => {
+  assert.match(appSource, /ariaLabel="Suivre le tour"/);
+  assert.match(appSource, /changeFollow\(event.detail\)/);
 });

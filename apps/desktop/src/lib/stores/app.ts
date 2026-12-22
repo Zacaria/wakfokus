@@ -9,9 +9,11 @@ import type {
   RuntimeSnapshot,
   TurnEventPayload,
   UserConfig,
+  TurnFollowPayload,
 } from '$lib/types';
-import { getKikimeterState, loadInitialState } from '$lib/api';
+import { getKikimeterState, loadInitialState, getTurnFollow } from '$lib/api';
 
+export const turnFollow = writable<TurnFollowPayload | null>(null);
 export const config = writable<UserConfig | null>(null);
 export const runtime = writable<RuntimeSnapshot | null>(null);
 export const logs = writable<string[]>([]);
@@ -74,6 +76,8 @@ export async function initAppState() {
     })
   );
 
+  unlisten.push(await listen<TurnFollowPayload>('turn_follow', event => turnFollow.set(event.payload)));
+  turnFollow.set(await getTurnFollow());
   kikimeter.set(await getKikimeterState());
 }
 

@@ -12,14 +12,13 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 - **Barre de titre** : la trame s'efface 24 px avant les boutons Réduire et Fermer, qui prennent un fond au survol (rouge pour Fermer). La fenêtre est transparente : seul le cadre arrondi se dessine, aucun coin carré ne dépasse.
 - **Menu Stasis du panneau Monstres** : texte et chevron seuls, sans cadre ; un fond léger n'apparaît qu'au survol ou menu ouvert.
 - **Mouvement** : Motion (`lib/motion.ts`). Les animations jouent aussi sous « Réduire les animations », 1,6 fois plus lentes, sans pulsation ni flash.
-- **Thèmes** : sombre par défaut, clair disponible dans Paramètres. Les fenêtres posées sur le jeu (Kikimeter, notification, pastille, calibrage) restent sombres dans les deux thèmes.
+- **Thèmes** : sombre par défaut, clair disponible dans Paramètres. Les fenêtres posées sur le jeu (Kikimeter, notification, pastille) restent sombres dans les deux thèmes.
 
 ## Surfaces
 
 | Surface | Fichier | Taille de fenêtre |
 | --- | --- | --- |
-| Fenêtre principale, onglets Paramètres, Kikimeter, Statistiques, Profils, Diagnostic, Journal | `apps/desktop/src/App.svelte` | 1040 × 720, minimum 820 × 620 |
-| Calibrage du bouton PASS | `CalibrationOverlay.svelte` | plein écran |
+| Fenêtre principale, onglets Paramètres, Kikimeter, Statistiques, Diagnostic, Journal | `apps/desktop/src/App.svelte` | 1040 × 720, minimum 820 × 620 |
 | Kikimeter par-dessus le jeu | `Kikimeter.svelte`, `KikiHead.svelte` | 420 × 260, redimensionnable |
 | Monstres et donjon (Stratfu) | `KikimeterStratfu.svelte` | dans le Kikimeter |
 | Pastille de réouverture | `KikimeterHandle.svelte` | 30 × 30 |
@@ -30,7 +29,7 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 | Règle | Référence | Dans WakFocus |
 | --- | --- | --- |
 | Vue d'ensemble d'abord | Shneiderman, « The Eyes Have It » | Paramètres s'ouvre sur « Maintenant » : fenêtres Wakfu, à qui le tour, combat en cours, état du journal. Les réglages viennent dessous. |
-| Explication visible | Nielsen Norman Group, help and documentation | Chaque réglage de Profils et de Diagnostic porte sa phrase d'aide visible dessous : à quoi il sert et ce que change une valeur plus haute ou plus basse. Repliée, l'aide restait introuvable (« on comprend rien à comment régler les trucs », 20/12). |
+| Explication visible | Nielsen Norman Group, help and documentation | Chaque réglage porte sa phrase d'aide visible. |
 | Ce qui demande une action | NN/g, visibilité de l'état du système | Le bloc « En attente de vous » apparaît seulement quand l'app attend une action, depuis tous les onglets, avec un badge sur l'onglet concerné. |
 | Clavier | W3C ARIA APG, Tabs | Flèches, Début et Fin changent d'onglet. Le focus est toujours visible. |
 | États explicites | NN/g, heuristique 1 | Chargement, vide, erreur et succès ont chacun leur texte. Une valeur absente s'écrit « non mesuré », jamais 0. Un combat partiel le dit sur sa ligne. |
@@ -41,7 +40,7 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 | Contraste AA | WCAG 2.2, 1.4.3 | Aucun texte sous 4,5:1, dans les deux thèmes. |
 | Temps de réponse | NN/g, « Response Time Limits » | Non mesuré dans l'app native. |
 
-À 1040 × 720, Paramètres, Kikimeter, Statistiques, Diagnostic et Journal tiennent sans défilement de page ; dans Statistiques, la liste et le graphique défilent chacun dans leur boîte et les totaux restent visibles. Profils conserve son défilement de page pour son long formulaire.
+À 1040 × 720, Paramètres, Kikimeter, Statistiques, Diagnostic et Journal tiennent sans défilement de page ; dans Statistiques, la liste et le graphique défilent chacun dans leur boîte et les totaux restent visibles.
 
 ## Vérifier
 
@@ -55,3 +54,4 @@ node docs/ux/tools/audit.mjs <dossier de sortie> [--base http://127.0.0.1:1420] 
 Le script cherche le paquet `playwright` ; `PW_MODULE=<chemin>/playwright/index.js` en désigne un déjà installé, `CHROMIUM` le navigateur. Il écrit une capture par écran et `report.json` dans le dossier de sortie, et sort en erreur s'il reste un écart.
 
 Ce dépôt est public : les captures et les données de test ne contiennent que des personnages fictifs. Ne jamais y ajouter de noms de personnages, de combats ou de lignes de journal réels.
+« Suivre le tour » utilise le journal du jeu. Les instructions pour ajouter l’option Java au lanceur restent accessibles depuis Paramètres ; aucun fichier du jeu n’est modifié.

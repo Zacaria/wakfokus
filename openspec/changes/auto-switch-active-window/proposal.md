@@ -1,11 +1,12 @@
 ## Why
-When multiple Wakfu clients are open, the app only auto-focuses the current window; it doesn’t switch to the active player’s client when turns change. Users have to click manually, breaking the auto-focus promise.
+The active Wakfu character should be focused at turn start without screen capture or OCR.
 
 ## What Changes
-- Detect when the current turn belongs to another Wakfu window and automatically switch focus to that window (via the auxiliary overlay) as soon as the turn is detected.
-- Keep existing focus behaviour intact for single-window cases; only switch when a different window is the active player.
+- Opt in to turn following using turn-start messages and fighter joins read from the Wakfu log family.
+- Focus the matching player-controlled character window once per turn, including with a single window; warn if focusing fails.
+- Generate a separate log configuration outside the game installation; never modify game files or send game input.
+- Remove OCR, calibration and capture-based turn detection.
 
 ## Impact
-- Runtime focus logic: uses turn detection events to pick the correct window and bring it to front.
-- UX: auxiliary overlay remains visible while switching; no new UI controls required.
-- Risk: incorrect focus if detection misfires; should limit to detected turn-owner and keep debounce minimal.
+- Runtime, desktop commands, log following, platform focus and settings change together.
+- A manual two-window game validation remains required.

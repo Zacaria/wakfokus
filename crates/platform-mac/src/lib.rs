@@ -8,29 +8,23 @@ mod imp {
     use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
-    use core_foundation::data::CFData;
     use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
     use core_foundation::number::{
         kCFNumberSInt64Type, CFNumber, CFNumberGetType, CFNumberGetValue,
     };
     use core_foundation::string::CFString;
     use core_graphics::display::{
-        kCGNullWindowID, kCGWindowImageDefault, kCGWindowListOptionIncludingWindow,
-        kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
+        kCGNullWindowID, kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
     };
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
-    use foreign_types::ForeignType;
     use libc::pid_t;
     use objc::{msg_send, sel, sel_impl};
     use parking_lot::Mutex;
     use std::collections::{HashMap, HashSet};
-    use std::convert::TryFrom;
     use std::ffi::c_void;
     use std::ptr;
 
-    use wakfocus_core::platform::{
-        CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
-    };
+    use wakfocus_core::platform::{PermissionState, Platform, Rect, WindowHandle, WindowInfo};
 
     type AXUIElementRef = *mut c_void;
     type AXValueRef = *mut c_void;
@@ -263,63 +257,6 @@ mod imp {
             Ok(windows)
         }
 
-        fn capture_region(
-            &self,
-            handle: WindowHandle,
-            region: CaptureRegion,
-        ) -> Result<FrameBuffer> {
-            // Convert window-relative coordinates into screen coordinates using
-            // the origin captured during window enumeration.
-            let (origin_x, origin_y) = {
-                let map = self.window_origins.lock();
-                map.get(&handle.0).copied().unwrap_or((0, 0))
-            };
-
-            let rect = core_graphics::geometry::CGRect::new(
-                &core_graphics::geometry::CGPoint::new(
-                    (origin_x + region.x) as f64,
-                    (origin_y + region.y) as f64,
-                ),
-                &core_graphics::geometry::CGSize::new(region.width as f64, region.height as f64),
-            );
-
-            let image = unsafe {
-                core_graphics::display::CGWindowListCreateImage(
-                    rect,
-                    kCGWindowListOptionIncludingWindow,
-                    handle.0 as u32,
-                    kCGWindowImageDefault,
-                )
-            };
-
-            if image.is_null() {
-                return Err(anyhow!("CGWindowListCreateImage returned null"));
-            }
-
-            let cg_image = unsafe { core_graphics::image::CGImage::from_ptr(image) };
-            let provider_ref = unsafe { CGImageGetDataProvider(cg_image.as_ptr()) };
-            if provider_ref.is_null() {
-                return Err(anyhow!("missing data provider"));
-            }
-
-            let data_ref = unsafe { CGDataProviderCopyData(provider_ref) };
-            if data_ref.is_null() {
-                return Err(anyhow!("unable to copy window data"));
-            }
-
-            let data = unsafe { CFData::wrap_under_create_rule(data_ref) };
-            let bytes = data.bytes();
-
-            let width = u32::try_from(cg_image.width()).unwrap_or(u32::MAX);
-            let height = u32::try_from(cg_image.height()).unwrap_or(u32::MAX);
-
-            Ok(FrameBuffer {
-                width,
-                height,
-                pixels: bytes.to_vec(),
-            })
-        }
-
         fn focus_window(&self, handle: WindowHandle) -> Result<()> {
             // Refresh window metadata to avoid stale PID/geometry before focusing.
             if let Err(err) = self.enumerate_windows() {
@@ -343,7 +280,9 @@ mod imp {
             ));
             }
 
-            self.inspect_pid_ax_tree(pid);
+            if tracing::enabled!(tracing::Level::TRACE) {
+                self.inspect_pid_ax_tree(pid);
+            }
             tracing::trace!(handle = handle.0, pid, "activating target process");
             activate_process(pid)?;
 
@@ -890,6 +829,17 @@ mod imp {
                 AXUIElementPerformAction(ax_window, raise_action.as_concrete_TypeRef()),
                 "AXRaise",
             )?;
+            let frontmost = CFString::from_static_string("AXFrontmost");
+            if let Err(error) = ax_error(
+                AXUIElementSetAttributeValue(
+                    app,
+                    frontmost.as_concrete_TypeRef(),
+                    bool_true.as_CFTypeRef(),
+                ),
+                "AXFrontmost",
+            ) {
+                tracing::warn!(%error, "unable to set application frontmost");
+            }
             ax_error(
                 AXUIElementSetAttributeValue(
                     ax_window,
@@ -1153,12 +1103,6 @@ mod imp {
         ) -> AXError;
         fn CGPreflightScreenCaptureAccess() -> bool;
         fn CGRequestScreenCaptureAccess() -> bool;
-        fn CGImageGetDataProvider(
-            image: core_graphics::sys::CGImageRef,
-        ) -> core_graphics::sys::CGDataProviderRef;
-        fn CGDataProviderCopyData(
-            provider: core_graphics::sys::CGDataProviderRef,
-        ) -> core_foundation::data::CFDataRef;
         fn AXValueGetType(value: AXValueRef) -> AXValueType;
         fn AXValueGetValue(value: AXValueRef, theType: AXValueType, valuePtr: *mut c_void) -> bool;
     }
@@ -1206,14 +1150,6 @@ impl wakfocus_core::platform::Platform for MacPlatform {
 
     fn enumerate_windows(&self) -> anyhow::Result<Vec<wakfocus_core::platform::WindowInfo>> {
         Ok(Vec::new())
-    }
-
-    fn capture_region(
-        &self,
-        _handle: wakfocus_core::platform::WindowHandle,
-        _region: wakfocus_core::platform::CaptureRegion,
-    ) -> anyhow::Result<wakfocus_core::platform::FrameBuffer> {
-        Err(anyhow::anyhow!("mac capture unavailable on this platform"))
     }
 
     fn focus_window(&self, _handle: wakfocus_core::platform::WindowHandle) -> anyhow::Result<()> {

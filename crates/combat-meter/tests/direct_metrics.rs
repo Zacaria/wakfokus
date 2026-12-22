@@ -1,12 +1,10 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::time::Duration;
 
 use tempfile::{NamedTempFile, TempDir};
 use wakfocus_combat_meter::{
-    candidate_log_paths, freshest_related_log_file, is_related_log_path, CombatMeter,
-    EncounterStatus, LogTailer, MetricKind,
+    candidate_log_paths, is_related_log_path, CombatMeter, EncounterStatus, LogFollower, MetricKind,
 };
 
 fn replay_fixture(name: &str) -> CombatMeter {
@@ -789,84 +787,40 @@ fn caps_player_rosters_from_untrusted_log_input() {
     assert_eq!(meter.snapshot().players.len(), 64);
 }
 
-#[test]
-fn tailer_reads_appends_once_and_recovers_from_truncation() {
-    let mut file = NamedTempFile::new().unwrap();
-    writeln!(file, "first").unwrap();
-    file.flush().unwrap();
-
-    let mut tailer = LogTailer::from_start(file.path()).unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["first"]);
-    assert!(tailer.read_available().unwrap().is_empty());
-
-    writeln!(file, "second").unwrap();
-    file.flush().unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["second"]);
-
-    fs::write(file.path(), "replacement\n").unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["replacement"]);
+fn recovered_encounter(path: &std::path::Path) -> Vec<String> {
+    LogFollower::open(path).unwrap().1.recovery
 }
 
 #[test]
-fn tailer_discards_an_unbounded_partial_line() {
+fn an_unbounded_partial_line_is_discarded() {
     let mut file = NamedTempFile::new().unwrap();
+    let (mut follower, _) = LogFollower::open(file.path()).unwrap();
     file.write_all(&vec![b'x'; 70 * 1024]).unwrap();
     file.flush().unwrap();
-
-    let mut tailer = LogTailer::from_start(file.path()).unwrap();
-    assert!(tailer.read_available().unwrap().is_empty());
+    assert!(follower.read().unwrap().lines.is_empty());
 
     writeln!(file, "suffix that must also be discarded").unwrap();
     writeln!(file, "valid line").unwrap();
     file.flush().unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["valid line"]);
+    assert_eq!(follower.read().unwrap().lines, vec!["valid line"]);
 }
 
 #[test]
-fn bounded_read_drains_a_coalesced_append_larger_than_one_chunk() {
+fn one_read_drains_an_append_larger_than_one_chunk() {
     let mut file = NamedTempFile::new().unwrap();
-    file.flush().unwrap();
-    let mut tailer = LogTailer::tail_new(file.path()).unwrap();
-
+    let (mut follower, _) = LogFollower::open(file.path()).unwrap();
     file.write_all(&vec![b'x'; 4 * 1024 * 1024 + 32]).unwrap();
     writeln!(file).unwrap();
     writeln!(file, "final complete line").unwrap();
     file.flush().unwrap();
 
-    let batch = tailer.read_bounded_available().unwrap();
+    let batch = follower.read().unwrap();
     assert!(!batch.dropped_data);
     assert_eq!(batch.lines, vec!["final complete line"]);
 }
 
 #[test]
-fn tailer_detects_file_replacement_rotation() {
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("wakfu.log");
-    fs::write(&path, "first\n").unwrap();
-    let mut tailer = LogTailer::from_start(&path).unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["first"]);
-
-    fs::rename(&path, directory.path().join("wakfu.log.1")).unwrap();
-    fs::write(&path, "replacement\n").unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["replacement"]);
-}
-
-#[test]
-fn tail_new_ignores_existing_history() {
-    let mut file = NamedTempFile::new().unwrap();
-    writeln!(file, "history").unwrap();
-    file.flush().unwrap();
-
-    let mut tailer = LogTailer::tail_new(file.path()).unwrap();
-    assert!(tailer.read_available().unwrap().is_empty());
-
-    writeln!(file, "new line").unwrap();
-    file.flush().unwrap();
-    assert_eq!(tailer.read_available().unwrap(), vec!["new line"]);
-}
-
-#[test]
-fn tail_current_encounter_recovers_only_the_unfinished_fight() {
+fn opening_recovers_only_the_unfinished_fight() {
     let mut file = NamedTempFile::new().unwrap();
     for line in [
         "CREATION DU COMBAT",
@@ -882,7 +836,8 @@ fn tail_current_encounter_recovers_only_the_unfinished_fight() {
     }
     file.flush().unwrap();
 
-    let (mut tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    let (mut follower, opening) = LogFollower::open(file.path()).unwrap();
+    let recovered = opening.recovery;
     assert_eq!(
         recovered,
         vec![
@@ -892,29 +847,29 @@ fn tail_current_encounter_recovers_only_the_unfinished_fight() {
             "[Information (combat)] Ennemi: -70 PV (Air)",
         ]
     );
-    assert!(tailer.read_available().unwrap().is_empty());
+    assert!(follower.read().unwrap().lines.is_empty());
 
     writeln!(file, "[Information (combat)] Ennemi: -30 PV (Air)").unwrap();
     file.flush().unwrap();
     assert_eq!(
-        tailer.read_available().unwrap(),
+        follower.read().unwrap().lines,
         vec!["[Information (combat)] Ennemi: -30 PV (Air)"]
     );
 }
 
 #[test]
-fn tail_current_encounter_does_not_replay_a_completed_fight() {
+fn opening_does_not_replay_a_completed_fight() {
     let mut file = NamedTempFile::new().unwrap();
     writeln!(file, "CREATION DU COMBAT").unwrap();
     writeln!(file, "[FIGHT] End fight with id 1").unwrap();
     file.flush().unwrap();
 
-    let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    let recovered = recovered_encounter(file.path());
     assert!(recovered.is_empty());
 }
 
 #[test]
-fn tail_current_encounter_recovers_a_partial_fight_without_a_creation_marker() {
+fn opening_recovers_a_partial_fight_without_a_creation_marker() {
     let mut file = NamedTempFile::new().unwrap();
     for line in [
         "CREATION DU COMBAT",
@@ -928,7 +883,7 @@ fn tail_current_encounter_recovers_a_partial_fight_without_a_creation_marker() {
     }
     file.flush().unwrap();
 
-    let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    let recovered = recovered_encounter(file.path());
     assert_eq!(
         recovered,
         vec![
@@ -959,7 +914,7 @@ fn leaving_the_world_discards_an_unfinished_partial_fight() {
     }
     file.flush().unwrap();
 
-    let (_tailer, recovered) = LogTailer::tail_current_encounter(file.path()).unwrap();
+    let recovered = recovered_encounter(file.path());
     assert!(recovered.is_empty());
 
     let mut meter = CombatMeter::default();
@@ -972,16 +927,11 @@ fn leaving_the_world_discards_an_unfinished_partial_fight() {
 }
 
 #[test]
-fn numbered_wakfu_logs_are_related_and_the_freshest_is_selected() {
+fn numbered_wakfu_logs_are_related() {
     let directory = TempDir::new().unwrap();
     let primary = directory.path().join("wakfu.log");
     let numbered = directory.path().join("wakfu.log.1");
     let unrelated = directory.path().join("wakfu_chat.log");
-    fs::write(&primary, "old\n").unwrap();
-    std::thread::sleep(Duration::from_millis(20));
-    fs::write(&numbered, "current\n").unwrap();
-    fs::write(&unrelated, "chat\n").unwrap();
-
     assert!(is_related_log_path(&primary, &numbered));
     assert!(is_related_log_path(&numbered, &primary));
     assert!(!is_related_log_path(&primary, &unrelated));
@@ -989,7 +939,6 @@ fn numbered_wakfu_logs_are_related_and_the_freshest_is_selected() {
         &directory.path().join("wakfu.log."),
         &primary,
     ));
-    assert_eq!(freshest_related_log_file(&primary), Some(numbered));
 }
 
 #[test]
