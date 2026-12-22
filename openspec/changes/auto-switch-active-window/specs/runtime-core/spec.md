@@ -1,11 +1,17 @@
 ## ADDED Requirements
 ### Requirement: Follow log-driven turn starts
-The application SHALL read fighter joins and turn-start messages from the Wakfu log family. Turn following SHALL be opt-in and disabled by default. When enabled, each newly observed player-controlled turn with a matching Wakfu window SHALL request focus once, even if that window was last focused by the application. Recovery of historical log content MUST NOT request focus.
+The application SHALL read fighter joins and turn-start messages from the Wakfu log family. Turn following SHALL be opt-in and disabled by default. When enabled, each newly observed turn with a matching Wakfu window SHALL request focus once, even if that window was last focused by the application; AI-controlled fighters must match the current title rather than a remembered owner name. Recovery of historical log content MUST NOT request focus.
 
 #### Scenario: Focus the active character
 - **GIVEN** turn following is enabled and a Wakfu window matches Nim-Aster
 - **WHEN** a new player-controlled turn for Nim-Aster is read from the log
 - **THEN** the application requests focus for that window once.
+
+#### Scenario: AI-controlled turn with a delayed window title
+- **GIVEN** an AI-controlled fighter's turn begins and its name appears as a Wakfu window title one second later
+- **WHEN** the current turn is still active
+- **THEN** the application requests focus for that window once, and handles a subsequent owner turn independently.
+- **AND** an AI-controlled fighter whose name never matches a current window title does not request focus or create a Kikimeter character.
 
 #### Scenario: Following disabled
 - **GIVEN** turn following is disabled

@@ -42,6 +42,17 @@ impl ScreenDetector {
             missing_scans: 0,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn with_test_reader(
+        reader: impl Fn(&FrameBuffer) -> Option<String> + Send + 'static,
+    ) -> Self {
+        Self {
+            reader: Some(Box::new(reader)),
+            windows: HashMap::new(),
+            in_fight: false,
+            missing_scans: 0,
+        }
+    }
     pub(crate) fn models_missing(&self) -> bool {
         self.reader.is_none()
     }

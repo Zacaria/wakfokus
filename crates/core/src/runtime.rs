@@ -122,7 +122,7 @@ struct State {
     detector: Option<ScreenDetector>,
     log_in_fight: bool,
     last_scan: Option<Instant>,
-    pending: Option<(String, Instant)>,
+    pending: Option<(String, Instant, bool)>,
     observed: Option<(WindowHandle, String)>,
     permission: PermissionState,
 }
@@ -235,7 +235,7 @@ impl State {
                     .is_some_and(|(w, _)| w.handle == handle)
                 {
                     if let Some(name) = self.names.get(&handle).cloned() {
-                        self.match_and_emit(&name, platform, events);
+                        self.match_and_emit(&name, false, platform, events);
                     }
                 }
             }
@@ -260,7 +260,7 @@ impl State {
                 }
                 self.turn_seen = true;
                 self.pending = None;
-                if !self.match_and_emit(&text, platform, events) {
+                if !self.match_and_emit(&text, false, platform, events) {
                     self.end_active(events);
                     Self::emit(
                         events,
@@ -268,7 +268,7 @@ impl State {
                             timestamp: chrono::Utc::now(),
                         },
                     );
-                    self.pending = Some((text, now + Duration::from_secs(3)));
+                    self.pending = Some((text, now + Duration::from_secs(3), false));
                 }
             }
         }
@@ -413,6 +413,7 @@ impl State {
     fn match_and_emit(
         &mut self,
         name: &str,
+        title_only: bool,
         platform: &dyn Platform,
         events: &broadcast::Sender<TurnEvent>,
     ) -> bool {
@@ -430,10 +431,11 @@ impl State {
             .find(|w| {
                 !key.is_empty()
                     && (canonicalize(&w.character_name()) == key
-                        || self
-                            .names
-                            .get(&w.handle)
-                            .is_some_and(|n| canonicalize(n) == key))
+                        || (!title_only
+                            && self
+                                .names
+                                .get(&w.handle)
+                                .is_some_and(|n| canonicalize(n) == key)))
             })
             .cloned();
         let window = window.or_else(|| {
@@ -463,7 +465,10 @@ impl State {
             };
             if self.method == TurnMethod::Ocr
                 && self.active.as_ref().is_some_and(|(active, old)| {
-                    active.handle == window.handle && canonicalize(old) == canonicalize(&name)
+                    active.handle == window.handle
+                        && canonicalize(old) == canonicalize(&name)
+                        && canonicalize(&active.character_name())
+                            == canonicalize(&window.character_name())
                 })
             {
                 return true;
@@ -492,9 +497,9 @@ impl State {
         events: &broadcast::Sender<TurnEvent>,
         shared: &Shared,
     ) {
-        if let Some((name, deadline)) = self.pending.take() {
-            if now < deadline && !self.match_and_emit(&name, platform, events) {
-                self.pending = Some((name, deadline));
+        if let Some((name, deadline, title_only)) = self.pending.take() {
+            if now < deadline && !self.match_and_emit(&name, title_only, platform, events) {
+                self.pending = Some((name, deadline, title_only));
             }
             self.publish(shared);
         }
@@ -545,12 +550,10 @@ impl State {
                 {
                     self.end_active(events);
                 }
-                if !ai && self.match_and_emit(&name, platform, events) {
+                if self.match_and_emit(&name, ai, platform, events) {
                     // Matched immediately.
                 } else {
-                    if !ai {
-                        self.pending = Some((name, now + Duration::from_secs(3)));
-                    }
+                    self.pending = Some((name, now + Duration::from_secs(3), ai));
                     self.end_active(events);
                     Self::emit(
                         events,
@@ -635,6 +638,7 @@ mod tests {
         focused: Mutex<Vec<WindowHandle>>,
         captures: Mutex<usize>,
         permissions: Mutex<Vec<bool>>,
+        synthetic_capture: bool,
     }
     impl Platform for Fake {
         fn name(&self) -> &'static str {
@@ -652,9 +656,33 @@ mod tests {
             }
             Ok(self.windows.lock().clone())
         }
-        fn capture_region(&self, _: WindowHandle, _: CaptureRegion) -> anyhow::Result<FrameBuffer> {
+        fn capture_region(
+            &self,
+            _: WindowHandle,
+            region: CaptureRegion,
+        ) -> anyhow::Result<FrameBuffer> {
             *self.captures.lock() += 1;
-            anyhow::bail!("no capture expected")
+            if !self.synthetic_capture {
+                anyhow::bail!("no capture expected");
+            }
+            let colors: &[[u8; 3]] = if region.x == 10 {
+                &[[0, 0, 0]]
+            } else if region.x == 2 {
+                &[[11, 145, 227], [32, 126, 5], [255, 255, 255]]
+            } else {
+                &[[68, 155, 219]]
+            };
+            let pixels = (0..100)
+                .flat_map(|i| {
+                    let c = colors[i % colors.len()];
+                    [c[2], c[1], c[0], 255]
+                })
+                .collect();
+            Ok(FrameBuffer {
+                width: 10,
+                height: 10,
+                pixels,
+            })
         }
         fn permission_state(&self, needs_capture: bool) -> PermissionState {
             self.permissions.lock().push(needs_capture);
@@ -792,6 +820,141 @@ mod tests {
         );
     }
     #[test]
+    fn ocr_summon_then_owner_each_emit_a_turn_for_the_owner_window() {
+        let mut h = Harness::new();
+        *h.fake.windows.lock() = vec![window(1, "Nim-Aster"), window(2, "Fae-Lin")];
+        h.poll();
+        h.drain();
+        h.state.method = TurnMethod::Ocr;
+        let now = Instant::now();
+        h.state
+            .screen_fact(ScreenFact::Fight(true), now, &h.fake, &h.tx);
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Fae-Lin".into(),
+                window: WindowHandle(1),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        let first = h.drain();
+        assert!(
+            matches!(&first[..], [TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(2) && character_name == "Fae-Lin")
+        );
+
+        *h.fake.windows.lock() = vec![window(1, "Bébé Phorreur"), window(2, "Fae-Lin")];
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Bébé Phorreur".into(),
+                window: WindowHandle(2),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        let summon = h.drain();
+        assert!(
+            matches!(&summon[..], [TurnEvent::EndTurn { .. }, TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(1) && character_name == "Nim-Aster")
+        );
+
+        *h.fake.windows.lock() = vec![window(1, "Nim-Aster"), window(2, "Fae-Lin")];
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Nim-Aster".into(),
+                window: WindowHandle(2),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        let owner = h.drain();
+        assert!(
+            matches!(&owner[..], [TurnEvent::EndTurn { .. }, TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(1) && character_name == "Nim-Aster")
+        );
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Nim-Aster".into(),
+                window: WindowHandle(1),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        assert!(h.drain().is_empty());
+    }
+    #[test]
+    fn ocr_capture_confirmations_process_summon_then_owner() {
+        let mut h = Harness::new();
+        h.fake.synthetic_capture = true;
+        let sized_window = |id, name| {
+            let mut w = window(id, name);
+            w.bounds.width = 1000;
+            w.bounds.height = 1000;
+            w
+        };
+        *h.fake.windows.lock() = vec![sized_window(1, "Nim-Aster"), sized_window(2, "Fae-Lin")];
+        *h.fake.foreground.lock() = Some("Nim-Aster - WAKFU".into());
+        h.state.method = TurnMethod::Ocr;
+        let text = Arc::new(Mutex::new(String::from("Fae-Lin")));
+        let reader_text = text.clone();
+        h.state.detector = Some(ScreenDetector::with_test_reader(move |_| {
+            Some(reader_text.lock().clone())
+        }));
+        h.poll();
+        h.drain();
+        let region = |x| {
+            Some(CaptureRegion {
+                x,
+                y: 0,
+                width: 10,
+                height: 10,
+            })
+        };
+        let config = crate::config::DetectionConfig {
+            pa_pm_region: region(2),
+            timeline_region: region(3),
+            player_name_region: region(5),
+            pass_detection_enabled: false,
+            ocr_confirmations: 2,
+            ocr_sample_interval_ms: 10,
+            ..Default::default()
+        };
+        let scan = |h: &mut Harness| {
+            h.state.last_scan = None;
+            h.state.scan(&h.fake, &config, &h.tx, &h.shared);
+            std::thread::sleep(Duration::from_millis(12));
+        };
+        scan(&mut h);
+        assert!(!h
+            .drain()
+            .iter()
+            .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
+        scan(&mut h);
+        assert!(h.drain().iter().any(|e| matches!(e, TurnEvent::PlayerTurn { window, character_name, .. } if window.handle == WindowHandle(2) && character_name == "Fae-Lin")));
+        *h.fake.windows.lock() = vec![sized_window(1, "Bébé Phorreur"), sized_window(2, "Fae-Lin")];
+        *text.lock() = "Bébé Phorreur".into();
+        scan(&mut h);
+        assert!(h.drain().is_empty());
+        scan(&mut h);
+        let summon = h.drain();
+        assert!(
+            matches!(&summon[..], [TurnEvent::EndTurn { .. }, TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(1) && character_name == "Nim-Aster")
+        );
+        *h.fake.windows.lock() = vec![sized_window(1, "Nim-Aster"), sized_window(2, "Fae-Lin")];
+        *text.lock() = "Nim-Aster".into();
+        scan(&mut h);
+        assert!(h.drain().is_empty());
+        scan(&mut h);
+        let owner = h.drain();
+        assert!(
+            matches!(&owner[..], [TurnEvent::EndTurn { .. }, TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(1) && character_name == "Nim-Aster")
+        );
+        scan(&mut h);
+        assert!(h.drain().is_empty());
+        assert!(*h.fake.captures.lock() > 0);
+    }
+    #[test]
     fn method_change_ends_active_turn_and_remembers_log_fight() {
         let mut h = Harness::new();
         h.fake.windows.lock().push(window(1, "Nim-Aster"));
@@ -844,6 +1007,86 @@ mod tests {
             .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
         drop(runtime);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn ai_turn_delayed_title_owner_and_unmatched_monster() {
+        let mut h = Harness::new();
+        let now = Instant::now();
+        h.fake.windows.lock().push(window(1, "Nim-Aster"));
+        h.poll();
+        h.drain();
+        h.state.fact(
+            Fact::Turn("Bébé Phorreur".into(), true),
+            now,
+            &h.fake,
+            &h.tx,
+            &h.shared,
+        );
+        assert!(!h
+            .drain()
+            .iter()
+            .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
+        *h.fake.windows.lock() = vec![window(1, "Bébé Phorreur")];
+        h.state
+            .retry(now + Duration::from_secs(1), &h.fake, &h.tx, &h.shared);
+        assert!(
+            matches!(&h.drain()[..], [TurnEvent::PlayerTurn { window, .. }] if window.handle == WindowHandle(1))
+        );
+        h.state
+            .retry(now + Duration::from_secs(2), &h.fake, &h.tx, &h.shared);
+        assert!(h.drain().is_empty());
+        *h.fake.windows.lock() = vec![window(1, "Nim-Aster")];
+        h.turn("Nim-Aster", false);
+        assert_eq!(h.drain().iter().filter(|e| matches!(e, TurnEvent::PlayerTurn { window, .. } if window.handle == WindowHandle(1))).count(), 1);
+        h.turn("Unmatched monster", true);
+        h.drain();
+        h.state.retry(
+            Instant::now() + Duration::from_secs(2),
+            &h.fake,
+            &h.tx,
+            &h.shared,
+        );
+        assert!(!h
+            .drain()
+            .iter()
+            .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
+    }
+    #[test]
+    fn ai_turn_matches_another_summon_without_a_name_list() {
+        let mut h = Harness::new();
+        h.fake.windows.lock().push(window(7, "Arbre mouvant"));
+        h.poll();
+        h.drain();
+        h.turn("Arbre mouvant", true);
+        assert!(
+            matches!(&h.drain()[..], [TurnEvent::PlayerTurn { window, .. }] if window.handle == WindowHandle(7))
+        );
+    }
+    #[test]
+    fn ai_turn_requires_current_title_not_cached_owner() {
+        let mut h = Harness::new();
+        h.fake.windows.lock().push(window(1, "Nim-Aster"));
+        h.poll();
+        h.drain();
+        h.fact(Fact::Fight(true));
+        *h.fake.windows.lock() = vec![window(1, "Bébé Phorreur")];
+        h.poll();
+        h.drain();
+        h.turn("Nim-Aster", true);
+        assert!(!h
+            .drain()
+            .iter()
+            .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
+        h.state.retry(
+            Instant::now() + Duration::from_secs(2),
+            &h.fake,
+            &h.tx,
+            &h.shared,
+        );
+        assert!(!h
+            .drain()
+            .iter()
+            .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
     }
     #[test]
     fn delayed_title_emits_one_player_turn() {
