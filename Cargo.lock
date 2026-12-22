@@ -4149,6 +4149,7 @@ dependencies = [
  "core-foundation",
  "core-foundation-sys",
  "core-graphics 0.23.2",
+ "foreign-types 0.5.0",
  "libc",
  "objc",
  "parking_lot",

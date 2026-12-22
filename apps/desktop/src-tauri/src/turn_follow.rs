@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wakfocus_combat_meter::turns::{is_network_line, TurnStart, TurnTracker};
-use wakfocus_core::{turn_log, UserConfig};
+use wakfocus_core::{turn_log, TurnMethod, UserConfig};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TurnFollowPayload {
@@ -85,7 +85,11 @@ impl TurnSignal {
 }
 
 pub fn log_needed_for_turns(config: &UserConfig) -> bool {
-    config.follow_turn || config.notify_user || config.notify_user_end_turn || config.enable_song
+    config.turn_method == TurnMethod::Journal
+        && (config.follow_turn
+            || config.notify_user
+            || config.notify_user_end_turn
+            || config.enable_song)
 }
 
 pub struct BatchFacts {
@@ -237,6 +241,18 @@ mod tests {
         c.notify_user_end_turn = false;
         c.enable_song = true;
         assert!(log_needed_for_turns(&c));
+    }
+    #[test]
+    fn ocr_turns_do_not_need_the_log_even_with_all_turn_options() {
+        let mut c = UserConfig::default();
+        c.turn_method = TurnMethod::Ocr;
+        c.follow_turn = true;
+        c.notify_user = true;
+        c.notify_user_end_turn = true;
+        c.enable_song = true;
+        c.kikimeter.enabled = true;
+        assert!(!log_needed_for_turns(&c));
+        assert!(super::super::log_needed(&c));
     }
     #[test]
     fn network_only_and_multiple_turns() {

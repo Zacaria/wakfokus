@@ -1,6 +1,7 @@
 pub mod config;
 pub mod events;
 pub mod platform;
+pub mod rules;
 pub mod runtime;
 mod screen;
 pub mod turn_log;

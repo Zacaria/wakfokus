@@ -30,13 +30,14 @@ use wakfocus_combat_meter::{
     MetricKind, PlayerStats,
 };
 use wakfocus_core::config::{
-    ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, UserConfig,
+    ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, TurnMethod, UserConfig,
     WindowPosition,
 };
-use wakfocus_core::events::{RuntimeSnapshot, TurnEvent, WindowSnapshot};
-#[cfg(test)]
-use wakfocus_core::platform::Rect;
-use wakfocus_core::platform::{PermissionState, Platform, WindowHandle, WindowInfo};
+use wakfocus_core::events::{RuntimeSnapshot, ScreenReading, TurnEvent, WindowSnapshot};
+use wakfocus_core::platform::{
+    CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
+};
+use wakfocus_core::rules;
 use wakfocus_core::runtime::{FocusRuntime, FocusRuntimeHandle};
 use wakfocus_core::turn_log;
 
@@ -382,6 +383,7 @@ struct RuntimeBroadcast {
 struct FrontendRuntimeSnapshot {
     permission: PermissionState,
     windows: Vec<FrontendWindowSnapshot>,
+    ocr_models_missing: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -392,6 +394,7 @@ struct FrontendWindowSnapshot {
     is_player_turn: bool,
     last_update: String,
     in_fight: bool,
+    screen: Option<ScreenReading>,
 }
 
 #[derive(Serialize)]
@@ -447,6 +450,33 @@ struct KikimeterLivePayload {
     error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct CalibrationWindow {
+    handle: u64,
+    title: String,
+    bounds: Rect,
+}
+
+#[derive(Serialize)]
+struct CalibrationContext {
+    window: CalibrationWindow,
+    pass_region: CaptureRegion,
+    pass_custom_region: Option<CaptureRegion>,
+    name_region: CaptureRegion,
+    name_custom_region: Option<CaptureRegion>,
+    timeline_region: CaptureRegion,
+    timeline_custom_region: Option<CaptureRegion>,
+    pa_pm_region: CaptureRegion,
+    pa_pm_custom_region: Option<CaptureRegion>,
+}
+
+#[derive(Serialize)]
+struct RegionCapture {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -455,7 +485,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--check-permission") {
         let platform: SharedPlatform = Arc::new(PlatformImpl::new());
-        println!("Permission state: {:?}", platform.permission_state());
+        println!("Permission state: {:?}", platform.permission_state(true));
         return;
     }
 
@@ -473,7 +503,10 @@ fn main() {
         }
     }
     let initial_aux_visible = config.snapshot().aux_window.visible;
-    let runtime = Arc::new(FocusRuntime::spawn(Arc::clone(&platform)));
+    let runtime = Arc::new(FocusRuntime::spawn(
+        Arc::clone(&platform),
+        Arc::clone(&config),
+    ));
     let audio = AudioController::spawn(config.paths().clone());
 
     let aux_visible = Arc::new(AtomicBool::new(initial_aux_visible));
@@ -613,6 +646,23 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_calibration_context,
+            capture_calibration_region,
+            save_pass_region,
+            save_player_name_region,
+            save_timeline_region,
+            save_pa_pm_region,
+            set_match_threshold,
+            set_pass_detection_enabled,
+            set_scan_interval,
+            set_ocr_sample_interval,
+            set_ocr_confirmations,
+            set_template_size,
+            set_ocr_enabled,
+            save_profile,
+            load_profile,
+            delete_profile,
+            set_turn_method,
             get_initial_state,
             focus_next_window,
             set_follow_turn,
@@ -824,14 +874,14 @@ fn process_turn_event(
         TurnEvent::PermissionRequired(state) => {
             let message = match state {
                 PermissionState::ScreenRecordingRequired => {
-                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran pour lire le nom des fenêtres."
+                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran pour utiliser la détection OCR."
                         .to_string()
                 }
                 PermissionState::AccessibilityRequired => {
                     "Autorisez WakFocus dans Confidentialité > Accessibilité pour changer de fenêtre.".to_string()
                 }
                 PermissionState::Unknown | PermissionState::Granted => {
-                    "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran et Accessibilité."
+                    "Autorisez WakFocus dans Confidentialité > Accessibilité pour changer de fenêtre."
                         .to_string()
                 }
             };
@@ -2299,9 +2349,143 @@ fn focus_auxiliary_window(app: &AppHandle) {
     }
 }
 
+fn frame_to_rgba(frame: FrameBuffer) -> RegionCapture {
+    let expected = frame.width as usize * frame.height as usize * 4;
+    let mut packed = Vec::with_capacity(expected);
+    let row_bytes = frame.width as usize * 4;
+    let height = frame.height as usize;
+    let stride = if height > 0 {
+        frame.pixels.len() / height
+    } else {
+        row_bytes
+    };
+
+    for row in 0..height {
+        let start = row * stride;
+        if start >= frame.pixels.len() {
+            break;
+        }
+        let end = (start + stride).min(frame.pixels.len());
+        let slice = &frame.pixels[start..end];
+        if slice.len() >= row_bytes {
+            packed.extend_from_slice(&slice[..row_bytes]);
+        } else {
+            packed.extend_from_slice(slice);
+            packed.resize(packed.len() + (row_bytes - slice.len()), 0);
+        }
+    }
+
+    packed.resize(expected, 0);
+
+    for chunk in packed.chunks_exact_mut(4) {
+        chunk.swap(0, 2);
+        chunk[3] = 255;
+    }
+    RegionCapture {
+        width: frame.width,
+        height: frame.height,
+        rgba: packed,
+    }
+}
+
+fn resolved_pass_region(
+    bounds: &Rect,
+    config: &UserConfig,
+) -> (CaptureRegion, Option<CaptureRegion>) {
+    let custom = config
+        .detection
+        .pass_region
+        .map(|region| region.clamp(bounds));
+    let active = custom.unwrap_or_else(|| rules::pass_region(bounds).clamp(bounds));
+    (active, custom)
+}
+
+fn resolved_player_name_region(
+    bounds: &Rect,
+    config: &UserConfig,
+) -> (CaptureRegion, Option<CaptureRegion>) {
+    let custom = config
+        .detection
+        .player_name_region
+        .map(|region| region.clamp(bounds));
+    let active = custom.unwrap_or_else(|| rules::player_name_region(bounds).clamp(bounds));
+    (active, custom)
+}
+
+fn resolved_timeline_region(
+    bounds: &Rect,
+    config: &UserConfig,
+) -> (CaptureRegion, Option<CaptureRegion>) {
+    let custom = config
+        .detection
+        .timeline_region
+        .map(|region| region.clamp(bounds));
+    let active = custom.unwrap_or_else(|| rules::timeline_region(bounds).clamp(bounds));
+    (active, custom)
+}
+
+fn resolved_pa_pm_region(
+    bounds: &Rect,
+    config: &UserConfig,
+) -> (CaptureRegion, Option<CaptureRegion>) {
+    let custom = config
+        .detection
+        .pa_pm_region
+        .map(|region| region.clamp(bounds));
+    let active = custom.unwrap_or_else(|| rules::pa_pm_region(bounds).clamp(bounds));
+    (active, custom)
+}
+
+fn select_wakfu_window(
+    platform: &SharedPlatform,
+    preferred: Option<u64>,
+) -> Result<WindowInfo, String> {
+    let windows = platform
+        .enumerate_windows()
+        .map_err(|err| err.to_string())?;
+    if windows.is_empty() {
+        return Err("Aucune fenêtre détectée".into());
+    }
+
+    let candidates: Vec<WindowInfo> = windows
+        .iter()
+        .filter(|win| {
+            let t = win.title.to_lowercase();
+            !(t.contains("wakfocus") || t.contains("calibration"))
+        })
+        .cloned()
+        .collect();
+
+    let wakfu: Vec<WindowInfo> = candidates
+        .iter()
+        .filter(|win| win.title.to_lowercase().contains("wakfu"))
+        .cloned()
+        .collect();
+
+    choose_wakfu_window(wakfu, preferred)
+}
+
+fn choose_wakfu_window(
+    mut windows: Vec<WindowInfo>,
+    preferred: Option<u64>,
+) -> Result<WindowInfo, String> {
+    if let Some(target) = preferred {
+        return windows
+            .into_iter()
+            .find(|window| window.handle.0 == target)
+            .ok_or_else(|| "La fenêtre Wakfu calibrée n'est plus disponible.".to_string());
+    }
+
+    windows
+        .drain(..)
+        .next()
+        .ok_or_else(|| "Aucune fenêtre Wakfu détectée".to_string())
+}
+
 fn serialize_runtime(snapshot: RuntimeSnapshot) -> FrontendRuntimeSnapshot {
     FrontendRuntimeSnapshot {
         permission: snapshot.permission,
+        ocr_models_missing: snapshot.ocr_models_missing,
         windows: snapshot.windows.into_iter().map(serialize_window).collect(),
     }
 }
@@ -2314,9 +2498,335 @@ fn serialize_window(window: WindowSnapshot) -> FrontendWindowSnapshot {
         is_player_turn: window.is_player_turn,
         last_update: window.last_update.to_rfc3339(),
         in_fight: window.in_fight,
+        screen: window.screen,
     }
 }
 
+fn require_ocr(method: TurnMethod) -> Result<(), String> {
+    if method == TurnMethod::Ocr {
+        Ok(())
+    } else {
+        Err("Choisissez la méthode OCR pour calibrer.".into())
+    }
+}
+
+fn capture_ocr(
+    platform: &dyn Platform,
+    method: TurnMethod,
+    handle: WindowHandle,
+    region: CaptureRegion,
+) -> Result<FrameBuffer, String> {
+    require_ocr(method)?;
+    platform.capture_region(handle, region).map_err(|_| {
+        "Impossible de capturer la fenêtre. Vérifiez les autorisations puis réessayez.".to_string()
+    })
+}
+
+#[tauri::command]
+fn set_turn_method(
+    method: TurnMethod,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_turn_method(method);
+    #[cfg(target_os = "macos")]
+    if method == TurnMethod::Ocr {
+        ensure_screen_capture_permission();
+    }
+    refresh_turn_settings(&app_handle, &state)
+}
+
+#[tauri::command]
+fn get_calibration_context(state: State<'_, AppState>) -> Result<CalibrationContext, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let window = select_wakfu_window(&state.platform, None)?;
+    let snapshot = state.config.snapshot();
+    let (pass_region, pass_custom_region) = resolved_pass_region(&window.bounds, &snapshot);
+    let (name_region, name_custom_region) = resolved_player_name_region(&window.bounds, &snapshot);
+    let (timeline_region, timeline_custom_region) =
+        resolved_timeline_region(&window.bounds, &snapshot);
+    let (pa_pm_region, pa_pm_custom_region) = resolved_pa_pm_region(&window.bounds, &snapshot);
+
+    Ok(CalibrationContext {
+        window: CalibrationWindow {
+            handle: window.handle.0,
+            title: window.title,
+            bounds: window.bounds,
+        },
+        pass_region,
+        pass_custom_region,
+        name_region,
+        name_custom_region,
+        timeline_region,
+        timeline_custom_region,
+        pa_pm_region,
+        pa_pm_custom_region,
+    })
+}
+
+#[tauri::command]
+fn capture_calibration_region(
+    handle: Option<u64>,
+    region: CaptureRegion,
+    state: State<'_, AppState>,
+) -> Result<RegionCapture, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let window = select_wakfu_window(&state.platform, handle)?;
+    let frame = capture_ocr(
+        &*state.platform,
+        state.config.snapshot().turn_method,
+        window.handle,
+        region.clamp(&window.bounds),
+    )?;
+    Ok(frame_to_rgba(frame))
+}
+
+#[tauri::command]
+fn save_pass_region(
+    region: Option<CaptureRegion>,
+    window_handle: Option<u64>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let (stored_region, pass_template) = if let Some(region) = region {
+        let window = select_wakfu_window(&state.platform, window_handle)?;
+        let clamped_region = region.clamp(&window.bounds);
+        let template_size = state.config.snapshot().detection.pass_template_size;
+        let pass_template = capture_ocr(
+            &*state.platform,
+            state.config.snapshot().turn_method,
+            window.handle,
+            clamped_region,
+        )?;
+        let pass_template = Some(
+            wakfocus_core::config::PassTemplate::from_frame_with_size(
+                &pass_template,
+                template_size,
+            )
+            .ok_or_else(|| "Impossible de lire la zone. Sélectionnez-la à nouveau.".to_string())?,
+        );
+        (Some(clamped_region), pass_template)
+    } else {
+        (None, None)
+    };
+
+    state.config.set_pass_region(stored_region);
+    state.config.set_pass_template(pass_template);
+
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    let message = if snapshot.detection.pass_region.is_some() {
+        "Zone « Passer » enregistrée."
+    } else {
+        "Zone « Passer » réinitialisée."
+    };
+    emit_status(&app_handle, message, "success");
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn save_player_name_region(
+    region: Option<CaptureRegion>,
+    window_handle: Option<u64>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let stored_region = if let Some(region) = region {
+        let window = select_wakfu_window(&state.platform, window_handle)?;
+        Some(region.clamp(&window.bounds))
+    } else {
+        None
+    };
+    state.config.set_player_name_region(stored_region);
+
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    let message = if snapshot.detection.player_name_region.is_some() {
+        "Région du nom enregistrée."
+    } else {
+        "Région du nom réinitialisée."
+    };
+    emit_status(&app_handle, message, "success");
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn save_timeline_region(
+    region: Option<CaptureRegion>,
+    window_handle: Option<u64>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let stored_region = if let Some(region) = region {
+        let window = select_wakfu_window(&state.platform, window_handle)?;
+        Some(region.clamp(&window.bounds))
+    } else {
+        None
+    };
+    state.config.set_timeline_region(stored_region);
+    Ok(broadcast_config(&app_handle, &state.config))
+}
+
+#[tauri::command]
+fn save_pa_pm_region(
+    region: Option<CaptureRegion>,
+    window_handle: Option<u64>,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let stored_region = if let Some(region) = region {
+        let window = select_wakfu_window(&state.platform, window_handle)?;
+        Some(region.clamp(&window.bounds))
+    } else {
+        None
+    };
+    state.config.set_pa_pm_region(stored_region);
+    Ok(broadcast_config(&app_handle, &state.config))
+}
+#[tauri::command]
+fn set_match_threshold(
+    value: f32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_match_threshold(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_pass_detection_enabled(
+    enabled: bool,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_pass_detection_enabled(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_scan_interval(value: u64, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.set_scan_interval_ms(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_ocr_sample_interval(
+    value: u64,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_ocr_sample_interval_ms(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_ocr_confirmations(
+    value: u32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> UserConfig {
+    state.config.set_ocr_confirmations(value);
+    broadcast_config(&app_handle, &state.config)
+}
+
+#[tauri::command]
+fn set_template_size(
+    value: u32,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    require_ocr(state.config.snapshot().turn_method)?;
+    let size = state.config.set_pass_template_size(value);
+
+    // Try to regenerate template with new size using current region.
+    let snapshot = state.config.snapshot();
+    let window = select_wakfu_window(&state.platform, None)?;
+    let (region, _) = resolved_pass_region(&window.bounds, &snapshot);
+    let frame = capture_ocr(
+        &*state.platform,
+        state.config.snapshot().turn_method,
+        window.handle,
+        region,
+    )?;
+    let pass_template = wakfocus_core::config::PassTemplate::from_frame_with_size(&frame, size)
+        .ok_or_else(|| "Impossible de lire la zone. Sélectionnez-la à nouveau.".to_string())?;
+    state.config.set_pass_template(Some(pass_template));
+
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Taille du modèle « Passer » définie sur {size} pixels."),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_ocr_enabled(enabled: bool, state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.set_ocr_enabled(enabled);
+    broadcast_config(&app_handle, &state.config)
+}
+#[tauri::command]
+fn save_profile(
+    name: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    if name.trim().is_empty() {
+        return Err("Nom du profil requis".into());
+    }
+    state.config.save_detection_profile(name.clone());
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Profil \"{}\" enregistré.", name.trim()),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn load_profile(
+    name: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    if name.trim().is_empty() {
+        return Err("Nom du profil requis".into());
+    }
+    state
+        .config
+        .load_detection_profile(name.clone())
+        .map_err(|err| err.to_string())?;
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Profil \"{}\" chargé.", name.trim()),
+        "success",
+    );
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn delete_profile(
+    name: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<UserConfig, String> {
+    if name.trim().is_empty() {
+        return Err("Nom du profil requis".into());
+    }
+    state.config.delete_detection_profile(name.clone());
+    let snapshot = broadcast_config(&app_handle, &state.config);
+    emit_status(
+        &app_handle,
+        &format!("Profil \"{}\" supprimé.", name.trim()),
+        "success",
+    );
+    Ok(snapshot)
+}
 #[tauri::command]
 fn get_initial_state(state: State<'_, AppState>, app_handle: AppHandle) -> InitialState {
     let snapshot = state.config.snapshot();
@@ -2345,7 +2855,9 @@ fn set_follow_turn(
 
 #[tauri::command]
 fn get_turn_follow(state: State<'_, AppState>) -> TurnFollowPayload {
-    prepare_turn_signal(&state);
+    if log_needed_for_turns(&state.config.snapshot()) {
+        prepare_turn_signal(&state);
+    }
     turn_follow_payload(&state)
 }
 
@@ -2735,6 +3247,132 @@ fn open_permission_settings(
 }
 
 #[cfg(test)]
+mod calibration_tests {
+    use super::*;
+
+    struct CaptureProbe(std::sync::atomic::AtomicUsize);
+    impl Platform for CaptureProbe {
+        fn name(&self) -> &'static str {
+            "probe"
+        }
+        fn foreground_identity(&self) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+        fn enumerate_windows(&self) -> anyhow::Result<Vec<WindowInfo>> {
+            Ok(vec![])
+        }
+        fn focus_window(&self, _: WindowHandle) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn capture_region(&self, _: WindowHandle, _: CaptureRegion) -> anyhow::Result<FrameBuffer> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(FrameBuffer {
+                width: 1,
+                height: 1,
+                pixels: vec![0; 4],
+            })
+        }
+    }
+    #[test]
+    fn journal_refuses_calibration() {
+        assert_eq!(
+            require_ocr(TurnMethod::Journal).unwrap_err(),
+            "Choisissez la méthode OCR pour calibrer."
+        );
+        let platform = CaptureProbe(std::sync::atomic::AtomicUsize::new(0));
+        let region = CaptureRegion {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        assert!(capture_ocr(&platform, TurnMethod::Journal, WindowHandle(1), region).is_err());
+        assert_eq!(platform.0.load(Ordering::SeqCst), 0);
+        assert!(capture_ocr(&platform, TurnMethod::Ocr, WindowHandle(1), region).is_ok());
+        assert_eq!(platform.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn calibration_commands_are_registered() {
+        let source = include_str!("main.rs");
+        let handler = source
+            .split(".invoke_handler(tauri::generate_handler![")
+            .nth(1)
+            .unwrap()
+            .split("])")
+            .next()
+            .unwrap();
+        for command in [
+            "get_calibration_context",
+            "capture_calibration_region",
+            "save_pass_region",
+            "save_player_name_region",
+            "save_timeline_region",
+            "save_pa_pm_region",
+            "set_match_threshold",
+            "set_pass_detection_enabled",
+            "set_scan_interval",
+            "set_ocr_sample_interval",
+            "set_ocr_confirmations",
+            "set_template_size",
+            "set_ocr_enabled",
+            "save_profile",
+            "load_profile",
+            "delete_profile",
+            "set_turn_method",
+        ] {
+            assert!(
+                handler
+                    .lines()
+                    .any(|line| line.trim().trim_end_matches(',') == command),
+                "{command} is not registered"
+            );
+        }
+    }
+
+    #[test]
+    fn calibration_context_uses_detection_specific_region_fallbacks() {
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: 3486,
+            height: 1461,
+        };
+        let config = UserConfig::default();
+
+        assert_eq!(
+            resolved_player_name_region(&bounds, &config).0,
+            rules::player_name_region(&bounds).clamp(&bounds)
+        );
+        assert_eq!(
+            resolved_timeline_region(&bounds, &config).0,
+            rules::timeline_region(&bounds).clamp(&bounds)
+        );
+        assert_eq!(
+            resolved_pa_pm_region(&bounds, &config).0,
+            rules::pa_pm_region(&bounds).clamp(&bounds)
+        );
+    }
+
+    #[test]
+    fn stale_calibration_handle_is_rejected_instead_of_selecting_another_window() {
+        let windows = vec![WindowInfo {
+            handle: WindowHandle(7),
+            title: "Client - WAKFU".to_string(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        }];
+
+        let error = choose_wakfu_window(windows, Some(99)).unwrap_err();
+
+        assert!(error.contains("n'est plus disponible"));
+    }
+}
+#[cfg(test)]
 mod kikimeter_window_tests {
     use super::*;
 
@@ -2751,6 +3389,9 @@ mod kikimeter_window_tests {
         }
         fn enumerate_windows(&self) -> anyhow::Result<Vec<WindowInfo>> {
             Ok(Vec::new())
+        }
+        fn capture_region(&self, _: WindowHandle, _: CaptureRegion) -> anyhow::Result<FrameBuffer> {
+            anyhow::bail!("not supported")
         }
         fn focus_window(&self, handle: WindowHandle) -> anyhow::Result<()> {
             self.calls.lock().push(handle);

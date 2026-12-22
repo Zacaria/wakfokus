@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use parking_lot::RwLock;
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::config::ConfigStore;
+use crate::config::{ConfigStore, TurnMethod};
 use crate::events::{RuntimeSnapshot, TurnEvent, WindowSnapshot};
 use crate::platform::{PermissionState, Platform, WindowHandle, WindowInfo};
+use crate::screen::{ScreenDetector, ScreenFact};
 
 #[derive(Clone)]
 struct Shared {
@@ -64,7 +65,6 @@ impl Drop for FocusRuntimeHandle {
 pub struct FocusRuntime;
 impl FocusRuntime {
     pub fn spawn(platform: Arc<dyn Platform>, config: Arc<ConfigStore>) -> FocusRuntimeHandle {
-        let _ = &config;
         let (events, _) = broadcast::channel(64);
         let (facts, mut fact_rx) = mpsc::unbounded_channel();
         let (shutdown, mut shutdown_rx) = watch::channel(false);
@@ -84,12 +84,17 @@ impl FocusRuntime {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("runtime creation failed");
             runtime.block_on(async move {
                 let mut state = State::default();
-                let mut tick = tokio::time::interval(Duration::from_millis(500));
+                state.change_method(config.snapshot().turn_method, &worker_events);
+                state.poll(&*platform, &worker_events, &worker_shared);
+                let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_millis(500), Duration::from_millis(500));
+                let mut scan_tick = tokio::time::interval(Duration::from_millis(50));
+                scan_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 let mut retry_tick = tokio::time::interval(Duration::from_millis(150));
                 retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     tokio::select! {
-                        _ = tick.tick() => state.poll(&*platform, &worker_events, &worker_shared),
+                        _ = tick.tick() => { let cfg = config.snapshot(); state.change_method(cfg.turn_method, &worker_events); state.poll(&*platform, &worker_events, &worker_shared); },
+                        _ = scan_tick.tick(), if state.method == TurnMethod::Ocr => { let cfg = config.snapshot(); state.scan(&*platform, &cfg.detection, &worker_events, &worker_shared); },
                         _ = retry_tick.tick(), if state.pending.is_some() => state.retry(Instant::now(), &*platform, &worker_events, &worker_shared),
                         fact = fact_rx.recv() => match fact { Some(fact) => state.fact(fact, Instant::now(), &*platform, &worker_events, &worker_shared), None => break },
                         result = shutdown_rx.changed() => if result.is_err() || *shutdown_rx.borrow() { break },
@@ -112,7 +117,11 @@ struct State {
     names: HashMap<WindowHandle, String>,
     active: Option<(WindowInfo, String)>,
     in_fight: bool,
-    log_turn_seen: bool,
+    turn_seen: bool,
+    method: TurnMethod,
+    detector: Option<ScreenDetector>,
+    log_in_fight: bool,
+    last_scan: Option<Instant>,
     pending: Option<(String, Instant)>,
     observed: Option<(WindowHandle, String)>,
     permission: PermissionState,
@@ -124,7 +133,11 @@ impl Default for State {
             names: HashMap::new(),
             active: None,
             in_fight: false,
-            log_turn_seen: false,
+            turn_seen: false,
+            method: TurnMethod::Journal,
+            detector: None,
+            log_in_fight: false,
+            last_scan: None,
             pending: None,
             observed: None,
             permission: PermissionState::Unknown,
@@ -132,6 +145,134 @@ impl Default for State {
     }
 }
 impl State {
+    fn change_method(&mut self, method: TurnMethod, events: &broadcast::Sender<TurnEvent>) {
+        if self.method == method {
+            return;
+        }
+        let clear = self.active.is_some() || self.observed.is_some() || self.in_fight;
+        self.end_active(events);
+        if clear {
+            Self::emit(
+                events,
+                TurnEvent::ActiveCharacterCleared {
+                    timestamp: chrono::Utc::now(),
+                },
+            );
+        }
+        self.pending = None;
+        self.observed = None;
+        self.turn_seen = false;
+        self.method = method;
+        self.in_fight = method == TurnMethod::Journal && self.log_in_fight;
+        self.detector = (method == TurnMethod::Ocr).then(ScreenDetector::new);
+        self.last_scan = None;
+    }
+    fn scan(
+        &mut self,
+        platform: &dyn Platform,
+        detection: &crate::config::DetectionConfig,
+        events: &broadcast::Sender<TurnEvent>,
+        shared: &Shared,
+    ) {
+        if self.method != TurnMethod::Ocr
+            || self.permission == PermissionState::ScreenRecordingRequired
+            || !shared.foreground.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let now = Instant::now();
+        if self.last_scan.is_some_and(|t| {
+            now.duration_since(t)
+                < Duration::from_millis(detection.scan_interval_ms.clamp(200, 2000))
+        }) {
+            return;
+        }
+        if self.refresh(platform).is_err() {
+            return;
+        }
+        self.last_scan = Some(now);
+        let facts = self
+            .detector
+            .as_mut()
+            .unwrap()
+            .scan(platform, &self.windows, detection, now);
+        for fact in facts {
+            self.screen_fact(fact, now, platform, events);
+        }
+        self.publish(shared);
+    }
+    fn screen_fact(
+        &mut self,
+        fact: ScreenFact,
+        now: Instant,
+        platform: &dyn Platform,
+        events: &broadcast::Sender<TurnEvent>,
+    ) {
+        match fact {
+            ScreenFact::Fight(value) => {
+                if self.in_fight != value {
+                    self.in_fight = value;
+                    if !value {
+                        self.pending = None;
+                        self.end_active(events);
+                        Self::emit(
+                            events,
+                            TurnEvent::ActiveCharacterCleared {
+                                timestamp: chrono::Utc::now(),
+                            },
+                        );
+                        self.turn_seen = false;
+                        self.observed = None;
+                    }
+                }
+            }
+            ScreenFact::PassShown(handle) => {
+                self.turn_seen = true;
+                self.pending = None;
+                if !self
+                    .active
+                    .as_ref()
+                    .is_some_and(|(w, _)| w.handle == handle)
+                {
+                    if let Some(name) = self.names.get(&handle).cloned() {
+                        self.match_and_emit(&name, platform, events);
+                    }
+                }
+            }
+            ScreenFact::PassGone(handle) => {
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|(w, _)| w.handle == handle)
+                {
+                    self.end_active(events);
+                    Self::emit(
+                        events,
+                        TurnEvent::ActiveCharacterCleared {
+                            timestamp: chrono::Utc::now(),
+                        },
+                    );
+                }
+            }
+            ScreenFact::NameRead { text, .. } => {
+                if canonicalize(&text).chars().count() < 4 {
+                    return;
+                }
+                self.turn_seen = true;
+                self.pending = None;
+                if !self.match_and_emit(&text, platform, events) {
+                    self.end_active(events);
+                    Self::emit(
+                        events,
+                        TurnEvent::ActiveCharacterCleared {
+                            timestamp: chrono::Utc::now(),
+                        },
+                    );
+                    self.pending = Some((text, now + Duration::from_secs(3)));
+                }
+            }
+        }
+    }
     fn emit(events: &broadcast::Sender<TurnEvent>, event: TurnEvent) {
         let _ = events.send(event);
     }
@@ -175,14 +316,14 @@ impl State {
                         .is_some_and(|(active, _)| active.handle == w.handle),
                     in_fight: self.in_fight,
                     last_update: chrono::Utc::now(),
-                    screen: None,
+                    screen: self.detector.as_ref().and_then(|d| d.reading(w.handle)),
                 })
                 .collect()
         };
         *shared.snapshot.write() = RuntimeSnapshot {
             permission: self.permission,
             windows,
-            ocr_models_missing: false,
+            ocr_models_missing: self.detector.as_ref().is_some_and(|d| d.models_missing()),
         };
     }
     fn poll(
@@ -191,7 +332,7 @@ impl State {
         events: &broadcast::Sender<TurnEvent>,
         shared: &Shared,
     ) {
-        let permission = platform.permission_state(false);
+        let permission = platform.permission_state(self.method == TurnMethod::Ocr);
         if permission != self.permission {
             if permission == PermissionState::Granted {
                 Self::emit(events, TurnEvent::PermissionRestored);
@@ -226,7 +367,7 @@ impl State {
             self.publish(shared);
             return;
         }
-        if self.in_fight && !self.log_turn_seen {
+        if self.in_fight && !self.turn_seen {
             if let Some(identity) = identity
                 .as_deref()
                 .filter(|id| classify(Some(id)) == Foreground::Wakfu)
@@ -295,8 +436,42 @@ impl State {
                             .is_some_and(|n| canonicalize(n) == key))
             })
             .cloned();
+        let window = window.or_else(|| {
+            if self.method == TurnMethod::Ocr {
+                self.windows
+                    .iter()
+                    .find(|w| {
+                        character_names_match(name, &w.character_name())
+                            || self
+                                .names
+                                .get(&w.handle)
+                                .is_some_and(|n| character_names_match(name, n))
+                    })
+                    .cloned()
+            } else {
+                None
+            }
+        });
         if let Some(window) = window {
-            self.active = Some((window.clone(), name.to_owned()));
+            let name = if self.method == TurnMethod::Ocr {
+                self.names
+                    .get(&window.handle)
+                    .cloned()
+                    .unwrap_or_else(|| window.character_name())
+            } else {
+                name.to_owned()
+            };
+            if self.method == TurnMethod::Ocr
+                && self.active.as_ref().is_some_and(|(active, old)| {
+                    active.handle == window.handle && canonicalize(old) == canonicalize(&name)
+                })
+            {
+                return true;
+            }
+            if self.method == TurnMethod::Ocr {
+                self.end_active(events);
+            }
+            self.active = Some((window.clone(), name.clone()));
             Self::emit(
                 events,
                 TurnEvent::PlayerTurn {
@@ -334,6 +509,10 @@ impl State {
     ) {
         match fact {
             Fact::Fight(value) => {
+                self.log_in_fight = value;
+                if self.method == TurnMethod::Ocr {
+                    return;
+                }
                 if !value {
                     self.pending = None;
                 }
@@ -347,15 +526,18 @@ impl State {
                                 timestamp: chrono::Utc::now(),
                             },
                         );
-                        self.log_turn_seen = false;
+                        self.turn_seen = false;
                         self.observed = None;
                     }
                 }
             }
             Fact::Turn(name, ai) => {
+                if self.method == TurnMethod::Ocr {
+                    return;
+                }
                 self.pending = None;
                 self.in_fight = true;
-                self.log_turn_seen = true;
+                self.turn_seen = true;
                 if self
                     .active
                     .as_ref()
@@ -425,6 +607,11 @@ fn canonicalize(value: &str) -> String {
         })
         .collect()
 }
+fn character_names_match(a: &str, b: &str) -> bool {
+    let a = canonicalize(a);
+    let b = canonicalize(b);
+    a.chars().count() >= 4 && b.chars().count() >= 4 && (a.contains(&b) || b.contains(&a))
+}
 fn is_owner_bound_phorreur_name(value: &str) -> bool {
     let words: Vec<_> = value
         .split(|c: char| !c.is_alphanumeric())
@@ -446,6 +633,8 @@ mod tests {
         fail: Mutex<bool>,
         foreground_fail: Mutex<bool>,
         focused: Mutex<Vec<WindowHandle>>,
+        captures: Mutex<usize>,
+        permissions: Mutex<Vec<bool>>,
     }
     impl Platform for Fake {
         fn name(&self) -> &'static str {
@@ -464,7 +653,12 @@ mod tests {
             Ok(self.windows.lock().clone())
         }
         fn capture_region(&self, _: WindowHandle, _: CaptureRegion) -> anyhow::Result<FrameBuffer> {
+            *self.captures.lock() += 1;
             anyhow::bail!("no capture expected")
+        }
+        fn permission_state(&self, needs_capture: bool) -> PermissionState {
+            self.permissions.lock().push(needs_capture);
+            PermissionState::Granted
         }
         fn focus_window(&self, h: WindowHandle) -> anyhow::Result<()> {
             self.focused.lock().push(h);
@@ -523,6 +717,133 @@ mod tests {
             }
             out
         }
+    }
+    #[test]
+    fn journal_fight_never_captures_or_requests_recording() {
+        let mut h = Harness::new();
+        h.fake.windows.lock().push(window(1, "Nim-Aster"));
+        *h.fake.foreground.lock() = Some("Nim-Aster - WAKFU".into());
+        h.fact(Fact::Fight(true));
+        h.poll();
+        h.state.scan(
+            &h.fake,
+            &crate::config::DetectionConfig::default(),
+            &h.tx,
+            &h.shared,
+        );
+        assert_eq!(*h.fake.captures.lock(), 0);
+        assert_eq!(&*h.fake.permissions.lock(), &[false]);
+        assert!(h.state.detector.is_none());
+    }
+    #[test]
+    fn screen_names_and_pass_are_deduplicated_and_retry_title_changes() {
+        let mut h = Harness::new();
+        *h.fake.windows.lock() = vec![window(1, "Nim-Aster"), window(2, "Fae-Lin")];
+        h.poll();
+        h.drain();
+        h.state.method = TurnMethod::Ocr;
+        let now = Instant::now();
+        h.state
+            .screen_fact(ScreenFact::Fight(true), now, &h.fake, &h.tx);
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Fae Lin".into(),
+                window: WindowHandle(1),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Fae-Lin".into(),
+                window: WindowHandle(2),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        h.state
+            .screen_fact(ScreenFact::PassShown(WindowHandle(2)), now, &h.fake, &h.tx);
+        assert!(
+            matches!(&h.drain()[..], [TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(2) && character_name == "Fae-Lin")
+        );
+        h.state.screen_fact(
+            ScreenFact::NameRead {
+                text: "Rook".into(),
+                window: WindowHandle(1),
+            },
+            now,
+            &h.fake,
+            &h.tx,
+        );
+        assert!(matches!(
+            &h.drain()[..],
+            [
+                TurnEvent::EndTurn { .. },
+                TurnEvent::ActiveCharacterCleared { .. }
+            ]
+        ));
+        *h.fake.windows.lock() = vec![window(1, "Rook"), window(2, "Fae-Lin")];
+        h.state
+            .retry(now + Duration::from_secs(2), &h.fake, &h.tx, &h.shared);
+        assert!(
+            matches!(&h.drain()[..], [TurnEvent::PlayerTurn { window, character_name, .. }] if window.handle == WindowHandle(1) && character_name == "Rook")
+        );
+    }
+    #[test]
+    fn method_change_ends_active_turn_and_remembers_log_fight() {
+        let mut h = Harness::new();
+        h.fake.windows.lock().push(window(1, "Nim-Aster"));
+        h.poll();
+        h.drain();
+        h.fact(Fact::Fight(true));
+        h.turn("Nim-Aster", false);
+        h.drain();
+        h.state.change_method(TurnMethod::Ocr, &h.tx);
+        assert!(matches!(
+            &h.drain()[..],
+            [
+                TurnEvent::EndTurn { .. },
+                TurnEvent::ActiveCharacterCleared { .. }
+            ]
+        ));
+        h.turn("Nim-Aster", false);
+        assert!(h.drain().is_empty());
+        h.state.change_method(TurnMethod::Journal, &h.tx);
+        assert!(h.state.in_fight);
+        h.turn("Nim-Aster", false);
+        assert!(matches!(&h.drain()[..], [TurnEvent::PlayerTurn { .. }]));
+    }
+    #[test]
+    fn ocr_ignores_log_turns() {
+        let dir = std::env::temp_dir().join(format!(
+            "ocr-runtime-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = crate::config::ConfigPaths {
+            base_dir: dir.clone(),
+            config_file: dir.join("config.json"),
+            sounds_dir: dir.join("sounds"),
+            custom_sound: dir.join("sound.wav"),
+            legacy_properties: dir.join("legacy"),
+        };
+        let config = Arc::new(ConfigStore::load_with_paths(paths).unwrap());
+        config.set_turn_method(crate::config::TurnMethod::Ocr);
+        let fake = Arc::new(Fake::default());
+        fake.windows.lock().push(window(1, "Nim-Aster"));
+        let runtime = FocusRuntime::spawn(fake, config);
+        let mut rx = runtime.subscribe();
+        std::thread::sleep(Duration::from_millis(650));
+        while rx.try_recv().is_ok() {}
+        runtime.turn_started("Nim-Aster".into(), false);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|e| matches!(e, TurnEvent::PlayerTurn { .. })));
+        drop(runtime);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn delayed_title_emits_one_player_turn() {
@@ -657,7 +978,7 @@ mod tests {
         ));
         let snap = h.shared.snapshot.read();
         assert!(!snap.windows[0].in_fight && !snap.windows[0].is_player_turn);
-        assert!(!h.state.log_turn_seen);
+        assert!(!h.state.turn_seen);
     }
     #[test]
     fn foreground_observation_stops_after_first_fact_and_resumes_next_fight() {

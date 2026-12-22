@@ -8,15 +8,18 @@ mod imp {
     use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
+    use core_foundation::data::CFData;
     use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
     use core_foundation::number::{
         kCFNumberSInt64Type, CFNumber, CFNumberGetType, CFNumberGetValue,
     };
     use core_foundation::string::CFString;
     use core_graphics::display::{
-        kCGNullWindowID, kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
+        kCGNullWindowID, kCGWindowImageDefault, kCGWindowListOptionIncludingWindow,
+        kCGWindowListOptionOnScreenOnly, CGWindowListCopyWindowInfo,
     };
     use core_graphics::geometry::{CGPoint, CGRect, CGSize};
+    use foreign_types::ForeignType;
     use libc::pid_t;
     use objc::{msg_send, sel, sel_impl};
     use parking_lot::Mutex;
@@ -24,7 +27,9 @@ mod imp {
     use std::ffi::c_void;
     use std::ptr;
 
-    use wakfocus_core::platform::{PermissionState, Platform, Rect, WindowHandle, WindowInfo};
+    use wakfocus_core::platform::{
+        CaptureRegion, FrameBuffer, PermissionState, Platform, Rect, WindowHandle, WindowInfo,
+    };
 
     type AXUIElementRef = *mut c_void;
     type AXValueRef = *mut c_void;
@@ -127,6 +132,59 @@ mod imp {
             && (title == "WakFocus Overlay" || title.starts_with("WakFocus Kikimeter"))
     }
 
+    fn wakfu_owner(owner: &str) -> bool {
+        owner.eq_ignore_ascii_case("wakfu") || owner.eq_ignore_ascii_case("wakfuclient")
+    }
+
+    // Cache one AX window list per Wakfu process for this enumeration only.
+    fn title_for_untitled_wakfu(
+        owner: &str,
+        pid: i32,
+        rect: CGRect,
+        cache: &mut HashMap<i32, Vec<(WindowGeometry, String)>>,
+    ) -> Option<String> {
+        if !wakfu_owner(owner) || !accessibility_trusted() {
+            return None;
+        }
+        let titles = cache.entry(pid).or_insert_with(|| {
+            let mut result = Vec::new();
+            unsafe {
+                let app = AXUIElementCreateApplication(pid);
+                if app.is_null() {
+                    return result;
+                }
+                AXUIElementSetMessagingTimeout(app, 0.25);
+                let windows =
+                    ax_window_array(app, &CFString::from_static_string("AXWindows"), "AXWindows");
+                if let Ok(Some(windows)) = windows {
+                    let pos = CFString::from_static_string("AXPosition");
+                    let size = CFString::from_static_string("AXSize");
+                    let title = CFString::from_static_string("AXTitle");
+                    for i in 0..windows.len() {
+                        if let Some(item) = windows.get(i) {
+                            let window = *item as AXUIElementRef;
+                            if let (Ok(Some(geometry)), Ok(Some(name))) = (
+                                ax_window_geometry(window, &pos, &size),
+                                ax_window_title(window, &title),
+                            ) {
+                                if !name.trim().is_empty() {
+                                    result.push((geometry, name));
+                                }
+                            }
+                        }
+                    }
+                }
+                CFRelease(app as CFTypeRef);
+            }
+            result
+        });
+        let geometry = WindowGeometry::from_ax(rect.origin, rect.size);
+        titles
+            .iter()
+            .find(|(candidate, _)| candidate.approx_equals(&geometry))
+            .map(|(_, title)| title.clone())
+    }
+
     impl Platform for MacPlatform {
         fn name(&self) -> &'static str {
             "macos"
@@ -144,6 +202,9 @@ mod imp {
             let key_name = CFString::from_static_string("kCGWindowName");
             let key_owner = CFString::from_static_string("kCGWindowOwnerName");
             let mut foreground = None;
+            let key_pid = CFString::from_static_string("kCGWindowOwnerPID");
+            let key_bounds = CFString::from_static_string("kCGWindowBounds");
+            let mut ax_cache = HashMap::new();
 
             unsafe {
                 let count = core_foundation_sys::array::CFArrayGetCount(cf_array);
@@ -157,8 +218,15 @@ mod imp {
                         continue;
                     }
 
-                    let title = cf_string(dict_ref, &key_name).unwrap_or_default();
+                    let mut title = cf_string(dict_ref, &key_name).unwrap_or_default();
                     let owner = cf_string(dict_ref, &key_owner).unwrap_or_default();
+                    if title.trim().is_empty() && wakfu_owner(&owner) {
+                        if let Some(rect) = cf_rect(dict_ref, &key_bounds) {
+                            let pid = cf_number_i64(dict_ref, &key_pid).unwrap_or_default() as i32;
+                            title = title_for_untitled_wakfu(&owner, pid, rect, &mut ax_cache)
+                                .unwrap_or_default();
+                        }
+                    }
                     if is_wakfocus_overlay_window(&owner, &title) {
                         continue;
                     }
@@ -190,6 +258,8 @@ mod imp {
             let key_bounds = CFString::from_static_string("kCGWindowBounds");
             let key_pid = CFString::from_static_string("kCGWindowOwnerPID");
 
+            let key_owner = CFString::from_static_string("kCGWindowOwnerName");
+            let mut ax_cache = HashMap::new();
             let mut windows = Vec::new();
             let mut pid_map = self.window_pids.lock();
             let mut origin_map = self.window_origins.lock();
@@ -213,10 +283,21 @@ mod imp {
                         continue;
                     }
 
-                    let title = match cf_string(dict_ref, &key_name) {
-                        Some(title) if !title.is_empty() => title,
-                        _ => continue,
-                    };
+                    let mut title = cf_string(dict_ref, &key_name).unwrap_or_default();
+                    if title.trim().is_empty() {
+                        let owner = cf_string(dict_ref, &key_owner).unwrap_or_default();
+                        if wakfu_owner(&owner) {
+                            if let Some(rect) = cf_rect(dict_ref, &key_bounds) {
+                                let pid =
+                                    cf_number_i64(dict_ref, &key_pid).unwrap_or_default() as i32;
+                                title = title_for_untitled_wakfu(&owner, pid, rect, &mut ax_cache)
+                                    .unwrap_or_default();
+                            }
+                        }
+                    }
+                    if title.trim().is_empty() {
+                        continue;
+                    }
 
                     let window_id = match cf_number_i64(dict_ref, &key_number) {
                         Some(id) => id as u64,
@@ -255,6 +336,65 @@ mod imp {
             }
 
             Ok(windows)
+        }
+
+        fn capture_region(
+            &self,
+            handle: WindowHandle,
+            region: CaptureRegion,
+        ) -> Result<FrameBuffer> {
+            // Convert window-relative coordinates into screen coordinates using
+            // the origin captured during window enumeration.
+            let (origin_x, origin_y) = {
+                let map = self.window_origins.lock();
+                map.get(&handle.0)
+                    .copied()
+                    .ok_or_else(|| anyhow!("Fenêtre introuvable. Ouvrez Wakfu puis réessayez."))?
+            };
+
+            let rect = core_graphics::geometry::CGRect::new(
+                &core_graphics::geometry::CGPoint::new(
+                    (origin_x + region.x) as f64,
+                    (origin_y + region.y) as f64,
+                ),
+                &core_graphics::geometry::CGSize::new(region.width as f64, region.height as f64),
+            );
+
+            let image = unsafe {
+                core_graphics::display::CGWindowListCreateImage(
+                    rect,
+                    kCGWindowListOptionIncludingWindow,
+                    handle.0 as u32,
+                    kCGWindowImageDefault,
+                )
+            };
+
+            if image.is_null() {
+                return Err(anyhow!("CGWindowListCreateImage returned null"));
+            }
+
+            let cg_image = unsafe { core_graphics::image::CGImage::from_ptr(image) };
+            let provider_ref = unsafe { CGImageGetDataProvider(cg_image.as_ptr()) };
+            if provider_ref.is_null() {
+                return Err(anyhow!("missing data provider"));
+            }
+
+            let data_ref = unsafe { CGDataProviderCopyData(provider_ref) };
+            if data_ref.is_null() {
+                return Err(anyhow!("unable to copy window data"));
+            }
+
+            let data = unsafe { CFData::wrap_under_create_rule(data_ref) };
+            let bytes = data.bytes();
+
+            let width = u32::try_from(cg_image.width()).unwrap_or(u32::MAX);
+            let height = u32::try_from(cg_image.height()).unwrap_or(u32::MAX);
+
+            Ok(FrameBuffer {
+                width,
+                height,
+                pixels: bytes.to_vec(),
+            })
         }
 
         fn focus_window(&self, handle: WindowHandle) -> Result<()> {
@@ -321,8 +461,8 @@ mod imp {
             Ok(())
         }
 
-        fn permission_state(&self) -> PermissionState {
-            if !screen_capture_permitted() {
+        fn permission_state(&self, needs_capture: bool) -> PermissionState {
+            if needs_capture && !screen_capture_permitted() {
                 PermissionState::ScreenRecordingRequired
             } else if !accessibility_trusted() {
                 PermissionState::AccessibilityRequired
@@ -988,18 +1128,17 @@ mod imp {
             }
             let ax_value = value as AXValueRef;
             if AXValueGetType(ax_value) != K_AX_VALUE_CGPOINT_TYPE {
+                CFRelease(value);
                 return Ok(None);
             }
             let mut point = CGPoint::new(0.0, 0.0);
-            if AXValueGetValue(
+            let valid = AXValueGetValue(
                 ax_value,
                 K_AX_VALUE_CGPOINT_TYPE,
                 &mut point as *mut _ as *mut c_void,
-            ) {
-                Ok(Some(point))
-            } else {
-                Ok(None)
-            }
+            );
+            CFRelease(value);
+            Ok(valid.then_some(point))
         }
     }
 
@@ -1041,18 +1180,17 @@ mod imp {
             }
             let ax_value = value as AXValueRef;
             if AXValueGetType(ax_value) != K_AX_VALUE_CGSIZE_TYPE {
+                CFRelease(value);
                 return Ok(None);
             }
             let mut size = CGSize::new(0.0, 0.0);
-            if AXValueGetValue(
+            let valid = AXValueGetValue(
                 ax_value,
                 K_AX_VALUE_CGSIZE_TYPE,
                 &mut size as *mut _ as *mut c_void,
-            ) {
-                Ok(Some(size))
-            } else {
-                Ok(None)
-            }
+            );
+            CFRelease(value);
+            Ok(valid.then_some(size))
         }
     }
 
@@ -1098,6 +1236,13 @@ mod imp {
             element: AXUIElementRef,
             action: core_foundation::string::CFStringRef,
         ) -> AXError;
+        fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> AXError;
+        fn CGImageGetDataProvider(
+            image: core_graphics::sys::CGImageRef,
+        ) -> core_graphics::sys::CGDataProviderRef;
+        fn CGDataProviderCopyData(
+            provider: core_graphics::sys::CGDataProviderRef,
+        ) -> core_foundation::data::CFDataRef;
         fn CGPreflightScreenCaptureAccess() -> bool;
         fn CGRequestScreenCaptureAccess() -> bool;
         fn AXValueGetType(value: AXValueRef) -> AXValueType;
@@ -1149,11 +1294,19 @@ impl wakfocus_core::platform::Platform for MacPlatform {
         Ok(Vec::new())
     }
 
+    fn capture_region(
+        &self,
+        _handle: wakfocus_core::platform::WindowHandle,
+        _region: wakfocus_core::platform::CaptureRegion,
+    ) -> anyhow::Result<wakfocus_core::platform::FrameBuffer> {
+        Err(anyhow::anyhow!("mac capture unavailable on this platform"))
+    }
+
     fn focus_window(&self, _handle: wakfocus_core::platform::WindowHandle) -> anyhow::Result<()> {
         Err(anyhow::anyhow!("focus not supported"))
     }
 
-    fn permission_state(&self) -> wakfocus_core::platform::PermissionState {
+    fn permission_state(&self, _needs_capture: bool) -> wakfocus_core::platform::PermissionState {
         wakfocus_core::platform::PermissionState::Granted
     }
 }
