@@ -46,11 +46,11 @@ Statistics keeps per-character totals across fights, and the meter steps back th
 
 <img src="docs/img/feature-statistics.png" alt="The Statistics tab with per-character totals" width="100%">
 
-### Tuned to your screens
+### See what WakFocus sees
 
 Diagnostic shows which Wakfu windows WakFocus sees and whether the turn signal is received.
 
-<img src="docs/img/feature-profiles.png" alt="The Profiles and Diagnostic tabs" width="100%">
+<img src="docs/img/feature-diagnostic.png" alt="The Diagnostic tab with the turn signal state" width="100%">
 
 Your combat log stays on your machine: the Kikimeter reads it locally, and raw log lines are neither stored nor sent over the network. More in [docs/features.md](docs/features.md).
 

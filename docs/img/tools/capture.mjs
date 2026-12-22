@@ -16,7 +16,7 @@ async function open(width, height, { theme = 'dark', query = '', overlay = false
   const page = await ctx.newPage();
   page.on('request', r => { const u = new URL(r.url()); if (!['127.0.0.1', 'localhost'].includes(u.hostname) && u.protocol.startsWith('http')) external.add(r.url()); });
   page.on('pageerror', e => console.error('pageerror', e.message));
-  await installMock(page, { s: fixture(theme, false), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
+  await installMock(page, { s: fixture(theme, false, 'received'), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
   if (bg) await page.addInitScript(bg => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.background = bg; }), bg);
   await page.goto(`${base}/index.html${query ? '?' + query : ''}`, { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
@@ -30,7 +30,7 @@ const tab = async (page, label) => { await page.getByRole('tab', { name: label, 
 for (const theme of ['dark', 'light']) {
   const { page, ctx } = await open(1040, 720, { theme });
   await shot(page, `main-${theme}-parametres`);
-  if (theme === 'dark') for (const [label, id] of [['Statistiques', 'statistiques'], ['Profils', 'profils'], ['Kikimeter', 'kikimeter'], ['Journal', 'journal'], ['Diagnostic', 'diagnostic']]) { await tab(page, label); await shot(page, `main-dark-${id}`); }
+  if (theme === 'dark') for (const [label, id] of [['Statistiques', 'statistiques'], ['Kikimeter', 'kikimeter'], ['Journal', 'journal'], ['Diagnostic', 'diagnostic']]) { await tab(page, label); await shot(page, `main-dark-${id}`); }
   await ctx.close();
 }
 // Turn notification, drawn over the game (transparent window: dark backdrop).

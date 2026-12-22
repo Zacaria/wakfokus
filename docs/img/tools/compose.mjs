@@ -46,9 +46,7 @@ const shots = {
     ${card('main-dark-kikimeter.png', 'left:110px;top:90px;width:1000px', 'fade')}
     ${card('kikimeter-demo.png', 'left:930px;top:150px;width:560px', 'over')}` },
   'feature-statistics': { w: 1600, h: 900, glows: [[.85, .2, .4, 1], [.1, .8, .35, .8]], html: card('main-dark-statistiques.png', 'left:150px;top:70px;width:1300px', 'fade') },
-  'feature-profiles': { w: 1600, h: 900, glows: [[.2, .2, .4, 1], [.9, .85, .35, .8]], html: `
-    ${card('main-dark-profils.png', 'left:110px;top:70px;width:1040px', 'fade')}
-    ${card('main-dark-diagnostic.png', 'left:640px;top:250px;width:860px', 'over fade')}` },
+  'feature-diagnostic': { w: 1600, h: 900, glows: [[.2, .2, .4, 1], [.9, .85, .35, .8]], html: card('main-dark-diagnostic.png', 'left:150px;top:70px;width:1300px', 'fade') },
 };
 const b = await pw.chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
 fs.mkdirSync(OUT, { recursive: true });
