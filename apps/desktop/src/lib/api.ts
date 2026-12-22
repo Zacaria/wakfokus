@@ -1,3 +1,5 @@
+import { WebviewWindow } from "@tauri-apps/api/window";
+import type { CalibrationContext, CaptureRegion, RegionCapture, TurnMethod } from "$lib/types";
 import { invoke } from "@tauri-apps/api/tauri";
 import type {
   AppStatePayload,
@@ -136,3 +138,110 @@ export function deleteKikimeterCharacter(name: string) {
 export async function nudgeKikimeter(deltaX: number, deltaY: number) {
   return invoke<void>("nudge_kikimeter", { deltaX, deltaY });
 }
+export async function openCalibrationWindow() {
+  const existing = WebviewWindow.getByLabel("calibration");
+  if (existing) {
+    await existing.show();
+    await existing.setFocus();
+    return existing;
+  }
+
+  const win = new WebviewWindow("calibration", {
+    url: "index.html?window=calibrate",
+    visible: true,
+    decorations: false,
+    transparent: true,
+    alwaysOnTop: true,
+    focus: true,
+    maximized: true,
+    fullscreen: false,
+    resizable: true,
+    skipTaskbar: true,
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    win.once("tauri://created", () => resolve());
+    win.once("tauri://error", (event) =>
+      reject((event as { payload?: unknown }).payload ?? "window error")
+    );
+  });
+
+  return win;
+}
+
+export function getCalibrationContext() {
+  return invoke<CalibrationContext>("get_calibration_context");
+}
+
+export function captureCalibrationRegion(
+  handle: number | null,
+  region: CaptureRegion
+) {
+  return invoke<RegionCapture>("capture_calibration_region", {
+    handle,
+    region,
+  });
+}
+
+export function savePassRegion(
+  region: CaptureRegion | null,
+  windowHandle?: number | null
+) {
+  return invoke<UserConfig>("save_pass_region", { region, windowHandle: windowHandle ?? null });
+}
+
+export function savePlayerNameRegion(region: CaptureRegion | null, windowHandle?: number | null) {
+  return invoke<UserConfig>("save_player_name_region", { region, windowHandle: windowHandle ?? null });
+}
+
+export function saveTimelineRegion(region: CaptureRegion | null, windowHandle?: number | null) {
+  return invoke<UserConfig>("save_timeline_region", { region, windowHandle: windowHandle ?? null });
+}
+
+export function savePaPmRegion(region: CaptureRegion | null, windowHandle?: number | null) {
+  return invoke<UserConfig>("save_pa_pm_region", { region, windowHandle: windowHandle ?? null });
+}
+
+export function setPassDetectionEnabled(enabled: boolean) {
+  return invoke<UserConfig>("set_pass_detection_enabled", { enabled });
+}
+
+export function setOcrSampleInterval(ms: number) {
+  return invoke<UserConfig>("set_ocr_sample_interval", { value: ms });
+}
+
+export function setScanInterval(ms: number) {
+  return invoke<UserConfig>("set_scan_interval", { value: ms });
+}
+
+export function setOcrConfirmations(count: number) {
+  return invoke<UserConfig>("set_ocr_confirmations", { value: count });
+}
+
+export function setOcrEnabled(enabled: boolean) {
+  return invoke<UserConfig>("set_ocr_enabled", { enabled });
+}
+
+
+export function setMatchThreshold(value: number) {
+  return invoke<UserConfig>("set_match_threshold", { value });
+}
+
+export function setTemplateSize(value: number) {
+  return invoke<UserConfig>("set_template_size", { value });
+}
+
+export function saveProfile(name: string) {
+  return invoke<UserConfig>("save_profile", { name });
+}
+
+export function loadProfile(name: string) {
+  return invoke<UserConfig>("load_profile", { name });
+}
+
+export function deleteProfile(name: string) {
+  return invoke<UserConfig>("delete_profile", { name });
+}
+
+
+export function setTurnMethod(method: TurnMethod) { return invoke<UserConfig>("set_turn_method", { method }); }

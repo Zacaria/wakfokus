@@ -1,7 +1,8 @@
 import { readable } from 'svelte/store';
 
-export const tabIds = ['parametres', 'kikimeter', 'statistiques', 'diagnostic', 'journal'] as const;
+export const tabIds = ['parametres', 'kikimeter', 'statistiques', 'ocr', 'diagnostic', 'journal'] as const;
 export type TabId = typeof tabIds[number];
+export function visibleTabs(method: 'journal' | 'ocr'): readonly TabId[] { return method === 'ocr' ? tabIds : tabIds.filter(id => id !== 'ocr'); }
 export type Route = { tab: TabId; combat?: number };
 
 export function parseRoute(hash: string): Route {

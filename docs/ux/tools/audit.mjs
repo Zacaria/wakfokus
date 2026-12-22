@@ -18,7 +18,7 @@ const tabs = [['Paramètres','parametres'],['Kikimeter','kikimeter'],['Statistiq
 const report = { base, surfaces: {}, offline: { pass: true, details: [] }, unstubbed: [], events: [], errors: [] };
 const external = new Set(), allowedExternal = new Set(), unknown = new Set(), events = new Set();
 const browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
-async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false, signal = 'waiting' } = {}) {
+async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false, signal = 'waiting', method = 'journal' } = {}) {
   const surface = report.surfaces[name] = { checks: {}, errors: [], calls: [], events: [], unstubbed: [] };
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'fr-FR', reducedMotion: motion });
   const page = await ctx.newPage();
@@ -26,7 +26,7 @@ async function open(name, width, height, { theme = 'dark', empty = false, query 
   if (name === 'kikimeter-stratfu') await page.route('**/*', route => { const url = new URL(route.request().url()); return !['127.0.0.1','localhost'].includes(url.hostname) && route.request().resourceType() === 'image' ? route.abort() : route.continue(); });
   page.on('pageerror', e => { surface.errors.push({ type: 'pageerror', message: e.message }); });
   page.on('console', msg => { if (msg.type() === 'error') surface.errors.push({ type: 'console', message: msg.text() }); });
-  await installMock(page, { s: fixture(theme, empty, signal), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
+  await installMock(page, { s: fixture(theme, empty, signal, method), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
   try { await page.goto(`${base}/index.html${query ? '?' + query : ''}`, { waitUntil: 'domcontentloaded', timeout: 15000 }); await page.waitForTimeout(1000); }
   catch (e) { surface.errors.push({ type: 'navigation', message: String(e) }); }
   return { page, ctx, surface };
@@ -78,7 +78,7 @@ async function measure(page, minTarget = 44) { return page.evaluate((minTarget) 
   const parse = c => { const m = c.match(/-?[\d.]+(?:e-?\d+)?/gi)?.map(Number); if (!m) return [0,0,0,0]; if (c.startsWith('color(')) return [m[0]*255,m[1]*255,m[2]*255,m[3] ?? 1]; return [m[0],m[1],m[2],m[3] ?? 1]; };
   const blend = (a,b) => [0,1,2].map(i => a[i]*a[3] + b[i]*(1-a[3])).concat(1);
   const luminance = c => { const f = v => { v /= 255; return v <= .03928 ? v/12.92 : ((v+.055)/1.055)**2.4; }; return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2]); };
-  const low = [], jargon = []; const rx = /\b(Overlay|Match Threshold|OCR|instances?|Logs?|Focus)\b/gi;
+  const low = [], jargon = []; const rx = /\b(Overlay|Match Threshold|instances?|Logs?|Focus)\b/gi;
   for (const e of document.querySelectorAll('body *')) {
     if (!visible(e) || e.closest(':disabled,[aria-disabled="true"],[aria-hidden="true"]')) continue;
     const text = [...e.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent.trim()).filter(Boolean).join(' '); if (!text) continue;
@@ -123,6 +123,20 @@ try {
       }
       await finish(p, `main-${theme}-${w}`);
     }
+    for (const theme of ['dark','light']) for (const [w,h] of [[1280,800],[1040,720],[820,620],[390,800]]) {
+      const p = await open(`ocr-${theme}-${w}`, w,h,{theme,method:'ocr'});
+      for (const [label,id] of [['Paramètres','parametres'],['OCR','ocr'],['Diagnostic','diagnostic']]) {
+        const name = `ocr-${theme}-${w}-${id}`, s = report.surfaces[name] = {checks:{}, errors:p.surface.errors, calls:[],events:[],unstubbed:[]};
+        await check(s,'tab',async () => ({pass:await clickTab(p.page,label),details:label}));
+        if ([1040,1280].includes(w) && id !== 'ocr') await check(s,'noscroll',() => p.page.evaluate(() => { const panel=document.querySelector('[role=tabpanel]:not([hidden])'); return {pass:!!panel && panel.scrollHeight <= panel.clientHeight+1,details:{scrollHeight:panel?.scrollHeight,clientHeight:panel?.clientHeight}}; }));
+        await screenshot(s,p.page,`${name}.png`); await measurements(s,p.page,true); await check(s,'render',() => renderCheck(p.page));
+        const a=await p.page.evaluate(() => window.__audit); Object.assign(s,a); s.checks.unstubbed={pass:!a.unstubbed.length,details:a.unstubbed}; s.checks.errors={pass:!s.errors.length,details:s.errors}; s.pass=Object.values(s.checks).every(c=>c.pass); console.log(`${name}: ${s.pass?'PASS':'FAIL'} ${Object.entries(s.checks).filter(([,v])=>!v.pass).map(([k])=>k).join(', ')}`);
+      }
+      await finish(p, `ocr-${theme}-${w}`);
+    }
+    const switching=await open('method-switch',1040,720);
+    await check(switching.surface,'switch',async () => { const page=switching.page; const absent=await page.getByRole('tab',{name:'OCR'}).count()===0; await page.getByRole('radio',{name:'OCR'}).check(); await page.getByRole('tab',{name:'OCR'}).waitFor(); await page.getByRole('radio',{name:'Journal du jeu'}).check(); const removed=await page.getByRole('tab',{name:'OCR'}).count()===0; const calls=await page.evaluate(()=>window.__audit.calls); return {pass:absent&&removed&&!calls.includes('get_calibration_context')&&!calls.includes('capture_calibration_region'),details:{absent,removed,calls}}; }); await finish(switching,'method-switch');
+    const cal=await open('calibrate',1280,800,{method:'ocr',query:'window=calibrate',overlay:true}); await screenshot(cal.surface,cal.page,'calibrate.png'); await measurements(cal.surface,cal.page,false); await finish(cal,'calibrate');
     for (const signal of ['off', 'missing', 'waiting', 'received']) for (const theme of ['dark', 'light']) {
       const p = await open(`signal-${signal}-${theme}`,1040,720,{theme,signal});
       if (signal === 'missing') await check(p.surface, 'instructions', async () => {

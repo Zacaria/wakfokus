@@ -4,6 +4,7 @@ import '@fontsource-variable/jetbrains-mono';
 import { applyTheme, watchTheme } from './lib/theme';
 import './app.css';
 import App from './App.svelte';
+import CalibrationOverlay from './CalibrationOverlay.svelte';
 import Overlay from './Overlay.svelte';
 import Kikimeter from './Kikimeter.svelte';
 import KikimeterHandle from './KikimeterHandle.svelte';
@@ -17,7 +18,7 @@ if (!target) {
 const params = new URLSearchParams(window.location.search);
 const mode = params.get('window') || params.get('mode');
 
-if (mode === 'notify' || mode === 'kikimeter' || mode === 'kikimeter-handle') {
+if (mode === 'notify' || mode === 'calibrate' || mode === 'kikimeter' || mode === 'kikimeter-handle') {
   document.body.classList.add('overlay-window');
   document.documentElement.classList.add('overlay-window');
   target.classList.add('overlay-window');
@@ -34,7 +35,9 @@ if (mode === 'notify' || mode === 'kikimeter' || mode === 'kikimeter-handle') {
 const app =
   mode === 'notify'
     ? new Overlay({ target })
-    : mode === 'kikimeter'
+    : mode === 'calibrate'
+      ? new CalibrationOverlay({ target })
+      : mode === 'kikimeter'
         ? new Kikimeter({ target })
         : mode === 'kikimeter-handle'
           ? new KikimeterHandle({ target })

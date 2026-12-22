@@ -27,7 +27,20 @@ export interface AuxWindowConfig {
   position?: WindowPosition | null;
 }
 
+export type TurnMethod = 'journal' | 'ocr';
+export interface Rect { x: number; y: number; width: number; height: number }
+export type CaptureRegion = Rect;
+export interface DetectionConfig {
+  pass_region?: CaptureRegion | null; pass_template?: {width: number; height: number; data: number[]} | null;
+  pass_template_size?: number; match_threshold?: number; pass_detection_enabled?: boolean;
+  player_name_region?: CaptureRegion | null; timeline_region?: CaptureRegion | null; pa_pm_region?: CaptureRegion | null;
+  scan_interval_ms?: number; ocr_enabled?: boolean; ocr_sample_interval_ms?: number; ocr_confirmations?: number;
+}
+export interface DetectionProfile { name: string; detection: DetectionConfig }
+export interface CalibrationContext { window: {handle: number; title: string; bounds: Rect}; pass_region: CaptureRegion; name_region: CaptureRegion; timeline_region: CaptureRegion; pa_pm_region: CaptureRegion }
+export interface RegionCapture { width: number; height: number; rgba: number[] }
 export interface UserConfig {
+  turn_method: TurnMethod; detection: DetectionConfig; detection_profiles: DetectionProfile[]; active_profile?: string | null;
   follow_turn: boolean;
   notify_user: boolean;
   notify_user_end_turn: boolean;
@@ -131,9 +144,11 @@ export interface WindowSnapshot {
   is_player_turn: boolean;
   last_update: string;
   in_fight: boolean;
+  screen?: { in_fight: boolean; pass_visible: boolean; pass_similarity?: number | null; name_read?: string | null } | null;
 }
 
 export interface RuntimeSnapshot {
+  ocr_models_missing: boolean;
   permission: PermissionState;
   windows: WindowSnapshot[];
 }

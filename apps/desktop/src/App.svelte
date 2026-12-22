@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { ocrStatusText } from "$lib/turn-method";
   import { turnFollowText } from "$lib/turn-follow";
-  import { route, writeRoute, type TabId } from "$lib/route";
+  import { route, writeRoute, visibleTabs, type TabId } from "$lib/route";
   import { logLocationLines } from "$lib/log-location";
   import { deferWithUndo, pendingRemovals } from "$lib/undo";
   import { describeEvent, describeLogLine } from "$lib/journal";
@@ -35,6 +36,8 @@
     initAppState,
   } from "$lib/stores/app";
   import type {
+    CaptureRegion,
+    TurnMethod,
     KikimeterEncounterHistory,
     KikimeterPlayer,
     KikimeterStatePayload,
@@ -43,6 +46,7 @@
     Theme,
   } from "$lib/types";
   import {
+    setTurnMethod, openCalibrationWindow, savePassRegion, setMatchThreshold, setTemplateSize, setPassDetectionEnabled, setScanInterval, setOcrSampleInterval, setOcrConfirmations, setOcrEnabled, saveProfile, loadProfile, deleteProfile,
     copySoundFile,
     focusWindow,
     openPermissionSettings,
@@ -106,17 +110,25 @@
   const permissionCopy: Record<PermissionState, string> = {
     granted: "",
     screen_recording_required:
-      "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran pour lire le nom des fenêtres.",
+      "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran pour utiliser l'OCR.",
     accessibility_required:
       "Autorisez WakFocus dans Confidentialité > Accessibilité pour changer de fenêtre.",
     unknown:
-      "Autorisez WakFocus dans Confidentialité > Enregistrement de l'écran et Accessibilité pour lire le nom des fenêtres.",
+      "Autorisez WakFocus dans Confidentialité > Accessibilité pour changer de fenêtre.",
   };
 
-  $: activeTab = $route.tab;
+  $: method = $config?.turn_method ?? "journal";
+  $: activeTab = visibleTabs(method).includes($route.tab) ? $route.tab : "parametres";
+  $: visibleProfiles = ($config?.detection_profiles ?? []).filter(profile => !$pendingRemovals.has(`profile:${profile.name}`));
+  $: ocrView = $runtime && $config ? ocrStatusText($runtime, $config) : null;
+  async function changeMethod(method: TurnMethod) {
+    try { config.set(await setTurnMethod(method)); instructionsOpen = false; }
+    catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); await tick(); document.querySelectorAll<HTMLInputElement>('input[name="turn-method"]').forEach(input => input.checked = input.value === ($config?.turn_method ?? "journal")); }
+  }
   // Sans fenêtre de jeu ouverte, il est normal de ne rien recevoir.
-  $: signalAwaited = !!$config?.follow_turn && $turnFollow?.signal === "missing" && !!$runtime?.windows.length;
-  $: pendingCount = Number(!!$runtime && $runtime.permission !== "granted") + Number(!!$kikimeter && !$kikimeter.log_healthy) + Number(signalAwaited);
+  $: signalAwaited = method === "journal" && !!$config?.follow_turn && $turnFollow?.signal === "missing" && !!$runtime?.windows.length;
+  $: permissionAwaited = !!$runtime && $runtime.permission !== "granted" && (method === "ocr" || $runtime.permission !== "screen_recording_required");
+  $: pendingCount = Number(permissionAwaited) + Number(!!$kikimeter && !$kikimeter.log_healthy) + Number(signalAwaited);
   $: activeWindow = $runtime?.windows.find(window => window.is_player_turn);
   $: fightActive = !!$kikimeter && ["active", "partial", "paused"].includes($kikimeter.snapshot.status);
   $: fightPlayers = $kikimeter?.snapshot.players ?? [];
@@ -141,11 +153,21 @@
     try { await navigator.clipboard.writeText($logs.join("\n")); toast({ title: "Journal copié", variant: "success" }); }
     catch (error) { toast({ title: "Le journal n'a pas pu être copié", description: String(error), variant: "error" }); }
   }
+  let profileName = "";
+  let lastActiveProfile = "";
+  let matchThreshold = 0.1;
+  $: matchThresholdDisplay = Number(matchThreshold).toFixed(2);
+  let templateSize = 32;
+  let passDetectionEnabled = true;
+  let ocrEnabled = false;
+  let scanInterval = 200;
+  let ocrSampleInterval = 100;
+  let ocrConfirmations = 5;
   let instructionsOpen = false;
   let copied = false;
   $: signalView = $turnFollow ? turnFollowText($turnFollow) : null;
   async function changeFollow(enabled: boolean) {
-    try { const result = await setFollowTurn(enabled); turnFollow.set(result); config.update(current => current ? { ...current, follow_turn: result.enabled } : current); if (enabled && result.signal === "missing") instructionsOpen = true; }
+    try { const result = await setFollowTurn(enabled); turnFollow.set(result); config.update(current => current ? { ...current, follow_turn: result.enabled } : current); if (method === "journal" && enabled && result.signal === "missing") instructionsOpen = true; }
     catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); }
   }
   async function copyJavaOption() {
@@ -249,6 +271,42 @@
     initAppState();
   });
 
+  $: if (
+    $config?.active_profile &&
+    $config.active_profile !== lastActiveProfile
+  ) {
+    profileName = $config.active_profile;
+    lastActiveProfile = $config.active_profile;
+  }
+
+  $: if ($config?.detection?.match_threshold !== undefined) {
+    matchThreshold = $config.detection.match_threshold;
+  }
+
+  $: if ($config?.detection?.pass_detection_enabled !== undefined) {
+    passDetectionEnabled = $config.detection.pass_detection_enabled ?? true;
+  }
+
+  $: if ($config?.detection?.pass_template_size !== undefined) {
+    templateSize = $config.detection.pass_template_size;
+  }
+
+  $: if ($config?.detection?.ocr_enabled !== undefined) {
+    ocrEnabled = $config.detection.ocr_enabled ?? false;
+  }
+
+  $: if ($config?.detection?.scan_interval_ms !== undefined) {
+    scanInterval = $config.detection.scan_interval_ms ?? 200;
+  }
+
+  $: if ($config?.detection?.ocr_sample_interval_ms !== undefined) {
+    ocrSampleInterval = $config.detection.ocr_sample_interval_ms ?? 100;
+  }
+
+  $: if ($config?.detection?.ocr_confirmations !== undefined) {
+    ocrConfirmations = $config.detection.ocr_confirmations ?? 5;
+  }
+
   const opacityChange = storedValueChanges<number>();
   const scaleChange = storedValueChanges<number>();
   // Snapshots arrive during fights; only a changed stored value moves the sliders.
@@ -321,6 +379,128 @@
     await handleToggle(() => setAuxVisible(next));
   }
 
+
+  function passRegionText(region?: CaptureRegion | null) {
+    if (!region) return "Région par défaut";
+    return `x:${region.x}, y:${region.y}, w:${region.width}, h:${region.height}`;
+  }
+
+  const nameRegionText = passRegionText;
+
+  async function openCalibrator() {
+    try {
+      await openCalibrationWindow();
+      toast({ title: "Calibrateur ouvert" });
+    } catch (err) {
+      toast({
+        title: "Le calibrateur n’a pas pu être ouvert",
+        description: String(err),
+        variant: "error",
+      });
+    }
+  }
+
+  async function copyPassRegion() {
+    const value = $config?.detection?.pass_region;
+    if (!value) {
+      toast({
+        title: "Aucune région personnalisée enregistrée",
+        variant: "warning",
+      });
+      return;
+    }
+    const text = `${value.x},${value.y},${value.width},${value.height}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ title: "Région copiée", description: text });
+    } catch (err) {
+      toast({
+        title: "La région n’a pas pu être copiée",
+        description: String(err),
+        variant: "error",
+      });
+    }
+  }
+
+  async function resetPassRegion() {
+    await handleToggle(async () => {
+      await savePassRegion(null);
+      toast({ title: "Région PASS réinitialisée" });
+    });
+  }
+
+  async function handleMatchThresholdChange(value: number | string) {
+    const num = Math.round(Number(value) * 100) / 100;
+    if (Number.isNaN(num)) return;
+    matchThreshold = num;
+    await handleToggle(() => setMatchThreshold(num));
+  }
+
+  async function handlePassDetectionToggle(next: boolean) {
+    passDetectionEnabled = next;
+    await handleToggle(() => setPassDetectionEnabled(next));
+  }
+
+  async function handleTemplateSizeChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    templateSize = num;
+    await handleToggle(() => setTemplateSize(num));
+  }
+
+  async function handleScanIntervalChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    if (Number.isNaN(num)) return;
+    scanInterval = num;
+    await handleToggle(() => setScanInterval(num));
+  }
+
+  async function handleOcrSampleIntervalChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    if (Number.isNaN(num)) return;
+    ocrSampleInterval = num;
+    await handleToggle(() => setOcrSampleInterval(num));
+  }
+
+  async function handleOcrConfirmationsChange(value: number | string) {
+    const num = typeof value === "string" ? Number(value) : value;
+    if (Number.isNaN(num)) return;
+    ocrConfirmations = num;
+    await handleToggle(() => setOcrConfirmations(num));
+  }
+
+  async function handleOcrToggle(next: boolean) {
+    ocrEnabled = next;
+    await handleToggle(() => setOcrEnabled(next));
+  }
+
+  async function handleSaveProfile(name?: string) {
+    const target = (name ?? profileName).trim();
+    if (!target) {
+      toast({ title: "Nom de profil requis", variant: "error" });
+      return;
+    }
+    try {
+      config.set(await saveProfile(target));
+      profileName = target;
+      toast({ title: "Profil enregistré", variant: "success" });
+    } catch (error) { toast({ title: "Le profil n’a pas pu être enregistré", description: String(error), variant: "error" }); }
+  }
+
+  async function handleLoadProfile(name: string) {
+    const target = name.trim();
+    if (!target) return;
+    await handleToggle(() => loadProfile(target));
+    profileName = target;
+  }
+
+  async function handleDeleteProfile(name: string) {
+    const target = name.trim();
+    if (!target) return;
+    deferWithUndo({ key: `profile:${target}`, message: `Profil « ${target} » supprimé`, run: async () => {
+      await handleToggle(async () => { config.set(await deleteProfile(target)); });
+      if (profileName === target) profileName = $config?.active_profile ?? "";
+    } });
+  }
 
   async function handleKikimeterAction(
     action: () => Promise<KikimeterStatePayload>,
@@ -499,14 +679,15 @@
           <TabsTrigger value="parametres" badge={pendingCount}>Paramètres</TabsTrigger>
           <TabsTrigger value="kikimeter">Kikimeter</TabsTrigger>
           <TabsTrigger value="statistiques">Statistiques</TabsTrigger>
+          {#if visibleTabs(method).includes("ocr")}<TabsTrigger value="ocr">OCR</TabsTrigger>{/if}
           <TabsTrigger value="diagnostic">Diagnostic</TabsTrigger>
           <TabsTrigger value="journal">Journal</TabsTrigger>
         </TabsList>
 
-        {#if ($runtime && $runtime.permission !== "granted") || ($kikimeter && !$kikimeter.log_healthy)}
+        {#if permissionAwaited || ($kikimeter && !$kikimeter.log_healthy)}
           <section class="todo mx-4" aria-label="En attente de vous">
             <h2>En attente de vous</h2>
-            {#if $runtime && $runtime.permission !== "granted"}
+            {#if $runtime && permissionAwaited}
               <div><p>{permissionCopy[$runtime.permission]}</p><Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button></div>
             {/if}
             {#if $kikimeter && !$kikimeter.log_healthy}
@@ -546,7 +727,9 @@
           <div class="settings-grid">
             <section class="settings-card"><h2 class="section-title">Quand c'est mon tour</h2>
               <div class="setting-row"><span><strong>Suivre le tour</strong><small>Amène au premier plan la fenêtre du personnage dès que son tour commence.</small></span><Switch ariaLabel="Suivre le tour" checked={$config?.follow_turn ?? false} on:change={(event) => changeFollow(event.detail)} /></div>
-              {#if $turnFollow && ($config?.follow_turn || $config?.enable_song || $config?.notify_user || $config?.notify_user_end_turn)}
+              <div class="method-row"><div><strong>Méthode de détection</strong><small>{method === "journal" ? "Par défaut. Lit le début de chaque tour dans le journal de Wakfu." : "En secours. Regarde l'écran pendant que Wakfu est au premier plan."}</small></div><div class="method-options" role="radiogroup" aria-label="Méthode de détection">{#each ["journal", "ocr"] as option}<label><input type="radio" name="turn-method" value={option} checked={method === option} on:change={() => changeMethod(option === 'ocr' ? 'ocr' : 'journal')} /><span>{option === "journal" ? "Journal du jeu" : "OCR"}</span></label>{/each}</div></div>
+              {#if method === "ocr" && ocrView}<p class="signal" role="status"><span class={`signal-dot ${ocrView.tone}`}></span>{ocrView.text}</p><button class="instruction-summary" on:click={() => writeRoute({tab: "ocr"})}>Régler l'OCR</button>{/if}
+              {#if method === "journal" && $turnFollow && ($config?.follow_turn || $config?.enable_song || $config?.notify_user || $config?.notify_user_end_turn)}
                 {#if signalView}<p class="signal" role="status"><span class={`signal-dot ${signalView.tone}`}></span>{signalView.text}</p>{/if}
                 <button type="button" class="instruction-summary" on:click={showInstructions}>Ajouter l'option dans le lanceur</button>
               {/if}
@@ -1202,19 +1385,274 @@
           {/if}
         </TabsContent>
 
+{#if method === "ocr"}
+        <TabsContent
+          value="ocr"
+          className="min-h-0 flex-1 overflow-y-auto border-none p-4 panel-cards"
+        >
+          <section
+            class="settings-card space-y-3"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="section-title">Profils</h2>
+                <p class="text-xs text-muted-foreground">
+                  Créez, chargez ou supprimez des profils pour tester différentes
+                  configurations.
+                </p>
+              </div>
+            </div>
+
+            <div class="grid gap-4 md:grid-cols-2">
+              <div class="space-y-2">
+                <label class="text-sm font-medium" for="profile-active">Profil actif</label>
+                <p class="text-xs text-muted-foreground">
+                  {$config?.active_profile ?? "Aucun"}
+                </p>
+                <div class="flex items-center gap-2">
+                  <input
+                    id="profile-active"
+                    class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-sm text-foreground"
+                    placeholder="Nom du profil"
+                    bind:value={profileName}
+                  />
+                  <Button size="sm" on:click={() => handleSaveProfile(profileName)}>
+                    Enregistrer
+                  </Button>
+                </div>
+                <p class="text-[11px] text-muted-foreground">
+                  Enregistre ou remplace le profil indiqué avec les réglages actuels.
+                </p>
+              </div>
+
+              <div class="space-y-2">
+                <label class="text-sm font-medium" for="profile-list">Profils disponibles</label>
+                <p class="text-[11px] leading-4 text-muted-foreground">« Charger » remplace vos réglages de détection par ceux du profil. Un profil par écran ou par ordinateur évite de tout refaire.</p>
+                <div
+                  id="profile-list"
+                  class="space-y-2 rounded-lg border border-border/40 bg-win p-2 text-sm"
+                >
+                  {#if visibleProfiles.length > 0}
+                    {#each visibleProfiles as profile (profile.name)}
+                      <div
+                        class="flex items-center justify-between rounded-md px-2 py-1 hover:bg-panel-2"
+                      >
+                        <div class="text-xs">
+                          <p class="font-semibold">{profile.name}</p>
+                          {#if profile.detection?.match_threshold != null}<p class="text-[11px] text-muted-foreground">Tolérance : <span class="num">{profile.detection.match_threshold.toFixed(2)}</span></p>{/if}
+                        </div>
+                        <div class="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            on:click={() => handleLoadProfile(profile.name)}
+                          >
+                            Charger
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            on:click={() => handleDeleteProfile(profile.name)}
+                          >
+                            Supprimer
+                          </Button>
+                        </div>
+                      </div>
+                    {/each}
+                  {:else}
+                    <p class="text-xs text-muted-foreground">Aucun profil.</p>
+                  {/if}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="settings-card space-y-3"
+          >
+            <h2 class="section-title">Détection</h2>
+            <label class="setting-row"><span><strong>Détecter le bouton Passer</strong><small>Repère votre tour quand le bouton Passer apparaît en jeu. Si la lecture du nom est aussi désactivée, WakFocus ne détecte plus votre tour.</small></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></label>
+            <label class="setting-row"><span><strong>Lire le nom du personnage</strong><small>Lit le nom affiché en combat pour dire quel personnage doit jouer. Désactivé, les alertes n'indiquent plus de nom.</small></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></label>
+            <div class="grid gap-3 md:grid-cols-3">
+              <div class="space-y-1">
+                <label class="text-xs font-medium" for="scan-interval">Intervalle de détection (ms)</label>
+                <input id="scan-interval"
+                  type="number"
+                  min="200"
+                  max="2000"
+                  step="50"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground"
+                  value={scanInterval}
+                  on:change={(event) => handleScanIntervalChange(inputValue(event))}
+                />
+                <p class="text-[11px] leading-4 text-muted-foreground">Temps entre deux regards sur l'écran. Plus bas, l'alerte arrive plus vite mais le processeur travaille plus. Minimum 200 ms.</p>
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs font-medium" for="name-interval">Fréquence de lecture du nom (ms)</label>
+                <input id="name-interval"
+                  type="number"
+                  min="50"
+                  max="2000"
+                  step="10"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground"
+                  value={ocrSampleInterval}
+                  on:input={(event) =>
+                    handleOcrSampleIntervalChange(inputValue(event))
+                  }
+                />
+                <p class="text-[11px] leading-4 text-muted-foreground">Temps entre deux lectures du nom. Plus bas, le nom est reconnu plus vite, au prix de plus de calcul. Par défaut 100 ms.</p>
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs font-medium" for="name-confirmations">Confirmations nécessaires</label>
+                <input id="name-confirmations"
+                  type="number"
+                  min="1"
+                  max="10"
+                  step="1"
+                  class="w-full rounded-lg border border-border/40 bg-win px-3 py-2 text-xs text-foreground"
+                  value={ocrConfirmations}
+                  on:input={(event) =>
+                    handleOcrConfirmationsChange(inputValue(event))
+                  }
+                />
+                <p class="text-[11px] leading-4 text-muted-foreground">Lectures identiques avant d'adopter un nouveau nom. Plus haut, moins d'erreurs de lecture mais un changement plus lent. Par défaut 5.</p>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="settings-card space-y-3"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="section-title">Tolérance</h2>
+                <p class="text-xs text-muted-foreground">Écart accepté entre l'écran et l'image enregistrée du bouton Passer, de 0 (identique) à 1 (très tolérant). Si WakFocus rate votre tour, montez-la un peu ; s'il vous prévient à tort, baissez-la.</p>
+              </div>
+            </div>
+            <div class="flex flex-col gap-3 md:flex-row md:items-center">
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={matchThreshold}
+                on:input={(event) => handleMatchThresholdChange(inputValue(event))}
+                class="range md:w-2/3"
+                aria-label="Tolérance de détection"
+                style={`--p: ${matchThreshold * 100}%`}
+              />
+              <div class="flex items-center gap-2">
+                <label class="text-xs" for="tolerance-value">Tolérance</label><input id="tolerance-value"
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  class="w-24 rounded-lg border border-border/40 bg-win px-3 py-2 text-sm text-foreground"
+                  value={matchThresholdDisplay}
+                  on:input={(event) => handleMatchThresholdChange(inputValue(event))}
+                />
+                <span class="text-xs text-muted-foreground">Actif</span>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="settings-card space-y-3"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="section-title">Taille du modèle du bouton Passer</h2>
+                <p class="text-xs text-muted-foreground">Taille de l'image du bouton Passer gardée pour la comparaison. Petite, elle tolère mieux les petits changements d'affichage ; grande, elle est plus précise. Changer la taille recapture le bouton à l'écran : faites-le pendant votre tour, bouton Passer visible.</p>
+              </div>
+            </div>
+            <div class="flex flex-col gap-3 md:flex-row md:items-center">
+              <div class="flex flex-wrap gap-2">
+                {#each [12, 32, 64, 128, 256] as size}
+                  <Button
+                    size="sm"
+                    variant={templateSize === size ? "secondary" : "outline"}
+                    on:click={() => handleTemplateSizeChange(size)}
+                  >
+                    {size}px
+                  </Button>
+                {/each}
+              </div>
+              <div class="flex items-center gap-2">
+                <label class="text-xs" for="template-size">Taille du modèle (px)</label><input id="template-size"
+                  type="number"
+                  min="12"
+                  max="256"
+                  step="1"
+                  class="w-24 rounded-lg border border-border/40 bg-win px-3 py-2 text-sm text-foreground"
+                  bind:value={templateSize}
+                  on:input={() => handleTemplateSizeChange(templateSize)}
+                />
+                <span class="text-xs text-muted-foreground">Actif</span>
+              </div>
+            </div>
+          </section>
+
+          <section
+            class="settings-card space-y-3"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h2 class="section-title">Zones à calibrer</h2>
+                <p class="text-xs text-muted-foreground">
+                  Ajustez le bouton Passer, le nom actif, l’initiative et les PA/PM. Chaque zone est enregistrée dans le profil actif.
+                </p>
+              </div>
+              <Button size="sm" on:click={openCalibrator}>Calibrer</Button>
+            </div>
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/40 bg-win px-3 py-3"
+            >
+              <div>
+                <p class="text-sm font-medium">Région actuelle</p>
+                <p class="text-xs text-muted-foreground">
+                  {passRegionText($config?.detection?.pass_region ?? null)}
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  Nom: {nameRegionText($config?.detection?.player_name_region ?? null)}
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  Initiative : {passRegionText($config?.detection?.timeline_region ?? null)}
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  PA/PM: {passRegionText($config?.detection?.pa_pm_region ?? null)}
+                </p>
+              </div>
+              <div class="flex gap-2">
+                <Button size="sm" variant="secondary" on:click={copyPassRegion}
+                  >Copier la zone Passer</Button
+                >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  on:click={resetPassRegion}
+                  disabled={!$config?.detection?.pass_region}
+                >
+                  Réinitialiser la zone Passer
+                </Button>
+              </div>
+            </div>
+          </section>
+        </TabsContent>
+
+{/if}
         <TabsContent
           value="diagnostic"
           className="min-h-0 flex-1 overflow-y-auto border-none p-4 panel-cards"
         >
           <section class="settings-card">
             <h2 class="section-title">Autorisations</h2>
-            <p class="mb-3 text-xs text-muted-foreground">Enregistrement de l'écran : pour lire le nom des fenêtres. Accessibilité : pour changer de fenêtre.</p>
+            <p class="mb-3 text-xs text-muted-foreground">Accessibilité : pour lire le nom des fenêtres et changer de fenêtre. {#if method === 'ocr'}Enregistrement de l'écran : pour l'OCR.{/if}</p>
             <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap items-center gap-3"><strong>Accès à l’écran et accessibilité</strong><span class="rounded-full border px-3 py-1 text-xs font-semibold" style:color={!$runtime ? 'hsl(var(--muted-foreground))' : $runtime.permission === 'granted' ? 'var(--ok)' : 'var(--warn)'}>{$runtime ? ($runtime.permission === 'granted' ? 'Autorisé' : 'À autoriser') : 'non mesuré'}</span></div>
-              {#if $runtime && $runtime.permission !== 'granted'}<Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button>{/if}
+              <div class="flex flex-wrap items-center gap-3"><strong>{method === "ocr" ? "Accès à l’écran et accessibilité" : "Accessibilité"}</strong><span class="rounded-full border px-3 py-1 text-xs font-semibold" style:color={!$runtime ? 'hsl(var(--muted-foreground))' : $runtime.permission === 'granted' ? 'var(--ok)' : 'var(--warn)'}>{$runtime ? ($runtime.permission === 'granted' ? 'Autorisé' : 'À autoriser') : 'non mesuré'}</span></div>
+              {#if $runtime && permissionAwaited}<Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button>{/if}
             </div>
           </section>
-          <section class="settings-card"><h2 class="section-title">Signal du tour</h2>{#if signalView}<p role="status">{signalView.text}</p>{:else}<p>État non mesuré</p>{/if}</section>
+          {#if method === "journal"}<section class="settings-card"><h2 class="section-title">Signal du tour</h2>{#if signalView}<p role="status">{signalView.text}</p>{:else}<p>État non mesuré</p>{/if}</section>{:else}<section class="settings-card"><h2 class="section-title">Lecture de l'écran</h2>{#each $runtime?.windows ?? [] as window}<p>{window.character_name} · {!window.screen ? "Combat non mesuré" : window.screen.in_fight ? "En combat" : "Hors combat"} · {!window.screen ? "Passer non mesuré" : window.screen.pass_visible ? "Passer reconnu" : "Passer non reconnu"} · Écart : {window.screen?.pass_similarity == null ? "non mesuré" : window.screen.pass_similarity.toFixed(2)} / tolérance {($config?.detection.match_threshold ?? 0).toFixed(2)} · Nom lu : {window.screen?.name_read ?? "non mesuré"}</p>{/each}{#if $runtime?.ocr_models_missing}<p>Modèles absents : placez text-detection.rten et text-recognition.rten dans ~/.cache/ocrs/.</p>{/if}</section>{/if}
           <section class="settings-card"><h2 class="section-title">Fenêtres Wakfu</h2>{#if $runtime?.windows.length}<ul>{#each $runtime.windows as window}<li>{window.character_name} · {window.is_player_turn ? "Son tour" : "En attente"} · {window.in_fight ? "En combat" : "Hors combat"}</li>{/each}</ul>{:else}<p>Aucune fenêtre Wakfu détectée.</p>{/if}</section>
         </TabsContent>
 
@@ -1260,9 +1698,11 @@
 .figure { color:var(--wakfu-accent); font-size:22px; }
 .win-tile.turn { border-color:hsl(var(--primary)); box-shadow:inset 4px 0 hsl(var(--primary)); }
 .win-tile :global(button) { margin-top:auto; padding-inline:4px; font-size:11px; }
-.settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+.settings-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:14px; align-items:start; }
+:global(#panel-ocr input:not([type=radio])) { min-height:44px; }
+@media (min-width:701px) { .fig { min-height:76px; padding:8px 14px; } .settings-card { padding:10px 14px; } }
 :global(.panel-cards > * + *) { margin-top:14px; }
-.setting-row { display:flex; min-height:48px; align-items:center; gap:16px; border-bottom:1px solid hsl(var(--border)); }
+.setting-row { display:flex; min-height:44px; align-items:center; gap:16px; border-bottom:1px solid hsl(var(--border)); }
 .setting-row > span { flex:1; display:grid; gap:2px; font-size:14px; }
 .todo { padding:12px 14px 12px 25px; border:1px solid hsl(var(--border)); border-left:8px solid hsl(var(--primary)); border-radius:10px; background:hsl(var(--card)); margin-top:12px; }
 .todo h2 { font-family:"Bricolage Grotesque",sans-serif; font-weight:700; margin-bottom:6px; }
@@ -1278,6 +1718,9 @@
 :global(.light #panel-statistiques .text-amber-300), :global(.light #panel-statistiques .text-amber-200) { color:var(--warn); }
 :global(.light #panel-statistiques .text-emerald-300), :global(.light #panel-statistiques .text-emerald-200) { color:var(--ok); }
 @media (max-width:700px) { .settings-grid { grid-template-columns:1fr; } .todo > div { flex-wrap:wrap; } }
+.method-row { padding: 4px 0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
+.method-row > div:first-child { flex:1; min-width:180px; display:grid; font-size:14px; } .method-row small { font-size:12px; color:hsl(var(--muted-foreground)); }
+.method-options { display:flex; border:1px solid hsl(var(--border)); border-radius:8px; overflow:hidden; } .method-options label { position:relative; } .method-options input { position:absolute; opacity:0; } .method-options span { min-height:44px; display:flex; align-items:center; padding:0 10px; font-size:12px; cursor:pointer; } .method-options input:checked + span { background:hsl(var(--primary)); color:hsl(var(--primary-foreground)); } .method-options input:focus-visible + span { outline:2px solid var(--focus); outline-offset:-3px; }
 .signal { display:flex; align-items:center; gap:7px; font-size:12px; margin:4px 0; }
 .signal-dot { width:8px; height:8px; flex:none; border-radius:50%; background:hsl(var(--muted-foreground)); }
 .signal-dot.warning { background:var(--warn); } .signal-dot.success { background:var(--ok); } .signal-dot.error { background:var(--danger); }

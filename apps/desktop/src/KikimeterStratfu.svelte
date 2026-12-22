@@ -215,9 +215,9 @@
 
 <style>
   .panel { background: rgba(11,14,22,.96); border-radius: 8px; border-top: 1px solid rgba(255,255,255,.08); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; color: rgba(245,247,249,.85); font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-  /* Trait fin de 2 px ; la zone de saisie (16 px) déborde, invisible, sur le bas du panneau. */
+  /* Trait fin de 2 px ; la zone de saisie (24 px) déborde, invisible, sur le bas du panneau. */
   .resize-grip { position:relative; z-index:1; height:8px; margin-top:-4px; width:100%; display:grid; place-items:center; cursor:ns-resize; touch-action:none; border-radius:4px; }
-  .resize-grip::before { content:''; position:absolute; inset:-4px 0; }
+  .resize-grip::before { content:''; position:absolute; inset:-8px 0; }
   .resize-grip span { width:32px; height:2px; border-radius:1px; background:rgba(255,255,255,.22); transition:background .15s ease, width .15s ease; }
   .resize-grip:hover span, .resize-grip.dragging span, .resize-grip:focus-visible span { width:48px; background:rgba(82,201,239,.85); }
   .resize-grip:focus-visible { outline:1px solid #52c9ef; outline-offset:-1px; }
