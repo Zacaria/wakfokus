@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::RwLock;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -83,10 +83,13 @@ impl FocusRuntime {
             runtime.block_on(async move {
                 let mut state = State::default();
                 let mut tick = tokio::time::interval(Duration::from_millis(500));
+                let mut retry_tick = tokio::time::interval(Duration::from_millis(150));
+                retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     tokio::select! {
                         _ = tick.tick() => state.poll(&*platform, &worker_events, &worker_shared),
-                        fact = fact_rx.recv() => match fact { Some(fact) => state.fact(fact, &*platform, &worker_events, &worker_shared), None => break },
+                        _ = retry_tick.tick(), if state.pending.is_some() => state.retry(Instant::now(), &*platform, &worker_events, &worker_shared),
+                        fact = fact_rx.recv() => match fact { Some(fact) => state.fact(fact, Instant::now(), &*platform, &worker_events, &worker_shared), None => break },
                         result = shutdown_rx.changed() => if result.is_err() || *shutdown_rx.borrow() { break },
                     }
                 }
@@ -108,6 +111,7 @@ struct State {
     active: Option<(WindowInfo, String)>,
     in_fight: bool,
     log_turn_seen: bool,
+    pending: Option<(String, Instant)>,
     observed: Option<(WindowHandle, String)>,
     permission: PermissionState,
 }
@@ -119,6 +123,7 @@ impl Default for State {
             active: None,
             in_fight: false,
             log_turn_seen: false,
+            pending: None,
             observed: None,
             permission: PermissionState::Unknown,
         }
@@ -260,15 +265,74 @@ impl State {
             );
         }
     }
+    fn match_and_emit(
+        &mut self,
+        name: &str,
+        platform: &dyn Platform,
+        events: &broadcast::Sender<TurnEvent>,
+    ) -> bool {
+        if self.permission == PermissionState::ScreenRecordingRequired {
+            return false;
+        }
+        if let Err(error) = self.refresh(platform) {
+            tracing::warn!(%error, "window enumeration failed for turn");
+            return false;
+        }
+        let key = canonicalize(name);
+        let window = self
+            .windows
+            .iter()
+            .find(|w| {
+                !key.is_empty()
+                    && (canonicalize(&w.character_name()) == key
+                        || self
+                            .names
+                            .get(&w.handle)
+                            .is_some_and(|n| canonicalize(n) == key))
+            })
+            .cloned();
+        if let Some(window) = window {
+            self.active = Some((window.clone(), name.to_owned()));
+            Self::emit(
+                events,
+                TurnEvent::PlayerTurn {
+                    window,
+                    character_name: name.to_owned(),
+                    timestamp: chrono::Utc::now(),
+                },
+            );
+            true
+        } else {
+            false
+        }
+    }
+    fn retry(
+        &mut self,
+        now: Instant,
+        platform: &dyn Platform,
+        events: &broadcast::Sender<TurnEvent>,
+        shared: &Shared,
+    ) {
+        if let Some((name, deadline)) = self.pending.take() {
+            if now < deadline && !self.match_and_emit(&name, platform, events) {
+                self.pending = Some((name, deadline));
+            }
+            self.publish(shared);
+        }
+    }
     fn fact(
         &mut self,
         fact: Fact,
+        now: Instant,
         platform: &dyn Platform,
         events: &broadcast::Sender<TurnEvent>,
         shared: &Shared,
     ) {
         match fact {
             Fact::Fight(value) => {
+                if !value {
+                    self.pending = None;
+                }
                 if self.in_fight != value {
                     self.in_fight = value;
                     if !value {
@@ -285,6 +349,7 @@ impl State {
                 }
             }
             Fact::Turn(name, ai) => {
+                self.pending = None;
                 self.in_fight = true;
                 self.log_turn_seen = true;
                 if self
@@ -294,38 +359,12 @@ impl State {
                 {
                     self.end_active(events);
                 }
-                let mut matched = None;
-                if !ai && self.permission != PermissionState::ScreenRecordingRequired {
-                    match self.refresh(platform) {
-                        Ok(()) => {
-                            let key = canonicalize(&name);
-                            matched = self
-                                .windows
-                                .iter()
-                                .find(|w| {
-                                    !key.is_empty()
-                                        && (canonicalize(&w.character_name()) == key
-                                            || self
-                                                .names
-                                                .get(&w.handle)
-                                                .is_some_and(|n| canonicalize(n) == key))
-                                })
-                                .cloned();
-                        }
-                        Err(error) => tracing::warn!(%error, "window enumeration failed for turn"),
-                    }
-                }
-                if let Some(window) = matched {
-                    self.active = Some((window.clone(), name.clone()));
-                    Self::emit(
-                        events,
-                        TurnEvent::PlayerTurn {
-                            window,
-                            character_name: name,
-                            timestamp: chrono::Utc::now(),
-                        },
-                    );
+                if !ai && self.match_and_emit(&name, platform, events) {
+                    // Matched immediately.
                 } else {
+                    if !ai {
+                        self.pending = Some((name, now + Duration::from_secs(3)));
+                    }
                     self.end_active(events);
                     Self::emit(
                         events,
@@ -464,7 +503,8 @@ mod tests {
             self.state.poll(&self.fake, &self.tx, &self.shared);
         }
         fn fact(&mut self, f: Fact) {
-            self.state.fact(f, &self.fake, &self.tx, &self.shared);
+            self.state
+                .fact(f, Instant::now(), &self.fake, &self.tx, &self.shared);
         }
         fn turn(&mut self, name: &str, ai: bool) {
             self.fact(Fact::Turn(name.into(), ai));
@@ -475,6 +515,64 @@ mod tests {
                 out.push(e);
             }
             out
+        }
+    }
+    #[test]
+    fn delayed_title_emits_one_player_turn() {
+        let mut h = Harness::new();
+        h.fake.windows.lock().push(window(1, "Old"));
+        h.poll();
+        h.drain();
+        h.turn("Hero", false);
+        assert!(matches!(
+            &h.drain()[..],
+            [TurnEvent::ActiveCharacterCleared { .. }]
+        ));
+        *h.fake.windows.lock() = vec![window(1, "Hero")];
+        h.state.retry(Instant::now(), &h.fake, &h.tx, &h.shared);
+        assert!(
+            matches!(&h.drain()[..], [TurnEvent::PlayerTurn { window, .. }] if window.handle == WindowHandle(1))
+        );
+        h.poll();
+        assert!(h.drain().is_empty());
+    }
+    #[test]
+    fn pending_turn_is_cancelled_or_expires() {
+        let now = Instant::now();
+        for next in [
+            Some(Fact::Turn("Enemy".into(), true)),
+            Some(Fact::Turn("Other".into(), false)),
+            Some(Fact::Fight(false)),
+            None,
+        ] {
+            let mut h = Harness::new();
+            h.fake.windows.lock().push(window(1, "Old"));
+            h.state.fact(
+                Fact::Turn("Hero".into(), false),
+                now,
+                &h.fake,
+                &h.tx,
+                &h.shared,
+            );
+            h.drain();
+            let retry_at = if next.is_some() {
+                now + Duration::from_secs(2)
+            } else {
+                now + Duration::from_secs(3)
+            };
+            if let Some(fact) = next {
+                h.state.fact(
+                    fact,
+                    now + Duration::from_secs(1),
+                    &h.fake,
+                    &h.tx,
+                    &h.shared,
+                );
+            }
+            h.drain();
+            *h.fake.windows.lock() = vec![window(1, "Hero")];
+            h.state.retry(retry_at, &h.fake, &h.tx, &h.shared);
+            assert!(h.drain().is_empty());
         }
     }
     #[test]

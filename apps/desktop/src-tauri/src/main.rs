@@ -429,6 +429,7 @@ struct KikimeterStatePayload {
     history: CharacterHistorySnapshot,
     active_character: Option<String>,
     log_path: Option<String>,
+    expected_log_path: Option<String>,
     log_healthy: bool,
     error: Option<String>,
     history_error: Option<String>,
@@ -1017,6 +1018,7 @@ fn canonicalize_kikimeter_name(value: &str) -> String {
 }
 
 fn push_journal(journal: &Mutex<VecDeque<String>>, line: String) {
+    tracing::info!(%line, "journal");
     let mut entries = journal.lock();
     entries.push_front(line);
     entries.truncate(100);
@@ -1161,6 +1163,8 @@ fn kikimeter_payload(config: &KikimeterConfig, runtime: &CombatRuntime) -> Kikim
         log_path: runtime
             .log_path
             .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        expected_log_path: wakfocus_combat_meter::expected_log_path()
             .map(|path| path.to_string_lossy().into_owned()),
         log_healthy,
         error: runtime.error.clone(),

@@ -4,11 +4,11 @@ The README gives the overview; this page keeps the details.
 
 ## Turn notifications
 
-Player-turn notifications and Kikimeter use independent always-on-top windows; toggles, dropdowns, and diagnostics live inside the main settings window.
+Player-turn notifications and Kikimeter use independent always-on-top windows; toggles, dropdowns, and diagnostics live inside the main settings window. Window-title matching retries for 3 seconds after the turn line to allow the hero title to appear.
 
 ## Kikimeter direct-metric slice
 
-Open Kikimeter from the main settings window. It discovers the local Wakfu log automatically on supported installations, or accepts an explicit log path from its options panel. The compact overlay exposes damage dealt, damage received, healing, and shields, with persistent opacity, scale, position, and click-through preferences. Click-through mode keeps a separate 30 × 30 move/recovery handle available.
+Open Kikimeter from the main settings window. It discovers the local Wakfu log automatically on supported installations, or accepts an explicit log path from its options panel. Selecting an archived `wakfu.log.N` uses the `wakfu.log` family root. The settings show the path read and the usual location. The compact overlay exposes damage dealt, damage received, healing, and shields, with persistent opacity, scale, position, and click-through preferences. Click-through mode keeps a separate 30 × 30 move/recovery handle available.
 
 Each player's head uses the sex and hair/skin colours selected in that character's appearance dialog in Statistics; Auto and class colours use the class defaults. Each player's head reacts to the fight for about two seconds: a grin on a kill, sweat when hit, hearts when healed, a wink when healing someone, rage on Berserk, tears on KO. A KO or Berserk player keeps a looping sad or angry head until they act again or get healed. The reactions come from the same log lines as the metrics; the images are pre-rendered (`tools/kikimeter-faces/`). To watch a replayed fight, run `cargo run -p wakfocus-combat-meter --example face_replay -- crates/combat-meter/tests/fixtures/replayed-fight.log apps/desktop/public/replay.json 350` and open `?window=kikimeter&demo&replay=/replay.json` in `pnpm dev`.
 

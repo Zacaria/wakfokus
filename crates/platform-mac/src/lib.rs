@@ -514,6 +514,9 @@ mod imp {
                 return Err(anyhow!("AXUIElementCreateApplication returned null"));
             }
 
+            if let Err(error) = set_ax_frontmost(app) {
+                tracing::warn!(%error, "unable to set application frontmost");
+            }
             let result = (|| {
                 let window_number_attr = CFString::from_static_string("AXWindowNumber");
                 let focused_attr = CFString::from_static_string("AXFocusedWindow");
@@ -814,6 +817,17 @@ mod imp {
         Ok(false)
     }
 
+    fn set_ax_frontmost(app: AXUIElementRef) -> Result<()> {
+        let attr = CFString::from_static_string("AXFrontmost");
+        let value = CFBoolean::true_value();
+        unsafe {
+            ax_error(
+                AXUIElementSetAttributeValue(app, attr.as_concrete_TypeRef(), value.as_CFTypeRef()),
+                "AXFrontmost",
+            )
+        }
+    }
+
     fn focus_ax_window(
         app: AXUIElementRef,
         ax_window: AXUIElementRef,
@@ -829,49 +843,32 @@ mod imp {
                 AXUIElementPerformAction(ax_window, raise_action.as_concrete_TypeRef()),
                 "AXRaise",
             )?;
-            let frontmost = CFString::from_static_string("AXFrontmost");
-            if let Err(error) = ax_error(
-                AXUIElementSetAttributeValue(
-                    app,
-                    frontmost.as_concrete_TypeRef(),
-                    bool_true.as_CFTypeRef(),
-                ),
-                "AXFrontmost",
-            ) {
+            if let Err(error) = set_ax_frontmost(app) {
                 tracing::warn!(%error, "unable to set application frontmost");
             }
-            ax_error(
-                AXUIElementSetAttributeValue(
+            for (element, attribute, value, name) in [
+                (
                     ax_window,
-                    window_focused_attr.as_concrete_TypeRef(),
+                    window_focused_attr,
                     bool_true.as_CFTypeRef(),
+                    "AXFocused",
                 ),
-                "AXFocused",
-            )?;
-            ax_error(
-                AXUIElementSetAttributeValue(
+                (
                     ax_window,
-                    window_main_attr.as_concrete_TypeRef(),
+                    window_main_attr,
                     bool_true.as_CFTypeRef(),
+                    "AXMain",
                 ),
-                "AXMain",
-            )?;
-            ax_error(
-                AXUIElementSetAttributeValue(
-                    app,
-                    focused_attr.as_concrete_TypeRef(),
-                    ax_window as CFTypeRef,
-                ),
-                "AXFocusedWindow",
-            )?;
-            ax_error(
-                AXUIElementSetAttributeValue(
-                    app,
-                    main_attr.as_concrete_TypeRef(),
-                    ax_window as CFTypeRef,
-                ),
-                "AXMainWindow",
-            )?;
+                (app, focused_attr, ax_window as CFTypeRef, "AXFocusedWindow"),
+                (app, main_attr, ax_window as CFTypeRef, "AXMainWindow"),
+            ] {
+                if let Err(error) = ax_error(
+                    AXUIElementSetAttributeValue(element, attribute.as_concrete_TypeRef(), value),
+                    name,
+                ) {
+                    tracing::debug!(%error, "optional AX attribute unavailable");
+                }
+            }
         }
         Ok(())
     }

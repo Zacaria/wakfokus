@@ -1,6 +1,7 @@
 <script lang="ts">
   import { turnFollowText } from "$lib/turn-follow";
   import { route, writeRoute, type TabId } from "$lib/route";
+  import { logLocationLines } from "$lib/log-location";
   import { deferWithUndo, pendingRemovals } from "$lib/undo";
   import { describeEvent, describeLogLine } from "$lib/journal";
   import { enter, countTo } from "$lib/motion";
@@ -325,7 +326,9 @@
     action: () => Promise<KikimeterStatePayload>,
   ) {
     try {
-      kikimeter.set(await action());
+      const payload = await action();
+      kikimeter.set(payload);
+      return payload;
     } catch (error) {
       try {
         kikimeter.set(await getKikimeterState());
@@ -333,6 +336,18 @@
         // Keep the last authoritative snapshot when the backend is unavailable.
       }
       toast({ title: "L’action sur le Kikimeter a échoué", description: String(error), variant: "error" });
+      return null;
+    }
+  }
+
+  async function detectKikimeterLog() {
+    const result = await handleKikimeterAction(() => setKikimeterLogPath(null));
+    if (!result) return;
+    if (result.log_healthy && result.log_path) {
+      toast({ title: "Journal trouvé", description: result.log_path, variant: "success" });
+    } else {
+      const location = result.expected_log_path ? `Emplacement habituel : ${result.expected_log_path}. ` : "";
+      toast({ title: "Aucun journal trouvé", description: `${location}Lancez Wakfu une fois, puis réessayez.`, variant: "error" });
     }
   }
 
@@ -375,14 +390,14 @@
   function chooseKikimeterClass(breed: number | null) {
     const name = classPickerCharacter;
     if (!name) return;
-    appearanceQueue = appearanceQueue.then(() => handleKikimeterAction(() => setKikimeterCharacterClass(name, breed)));
+    appearanceQueue = appearanceQueue.then(async () => { await handleKikimeterAction(() => setKikimeterCharacterClass(name, breed)); });
   }
 
   function saveAppearance() {
     const name = classPickerCharacter;
     if (!name) return;
     const appearance = { ...appearanceDraft };
-    appearanceQueue = appearanceQueue.then(() => handleKikimeterAction(() => setKikimeterCharacterAppearance(name, appearance)));
+    appearanceQueue = appearanceQueue.then(async () => { await handleKikimeterAction(() => setKikimeterCharacterAppearance(name, appearance)); });
   }
   function updateAppearance(field: "sex" | "hair_color" | "skin_color", value: string | null, save = true) {
     appearanceDraft = { ...appearanceDraft, [field]: value };
@@ -390,7 +405,7 @@
   }
 
   async function handleResetKikimeterCharacter(name: string) {
-    deferWithUndo({ key: `reset:${name}`, message: `Statistiques de « ${name} » remises à zéro`, run: () => handleKikimeterAction(() => resetKikimeterCharacter(name)) });
+    deferWithUndo({ key: `reset:${name}`, message: `Statistiques de « ${name} » remises à zéro`, run: async () => { await handleKikimeterAction(() => resetKikimeterCharacter(name)); } });
   }
 
   async function handleDeleteKikimeterCharacter(name: string) {
@@ -587,9 +602,9 @@
                 </div>
                 <div class="space-y-2">
                   <p class="text-sm font-medium">Journal de combat</p>
-                  <p class="break-all text-[11px] text-muted-foreground" title={$kikimeter.log_path ?? "Détection automatique"}>
-                    {$kikimeter.log_path ? "Emplacement défini" : "Détection automatique"}
-                  </p>
+                  {#each logLocationLines($kikimeter) as line}
+                    <p class="break-all text-[11px] text-muted-foreground">{line}</p>
+                  {/each}
                   <div class="flex gap-2">
                     <button
                       type="button"
@@ -605,8 +620,7 @@
                       class="inline-flex min-h-11 min-w-11 items-center gap-2 px-3 rounded-xl border border-input text-muted-foreground transition hover:bg-panel-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       aria-label="Détecter automatiquement le journal Wakfu"
                       title="Détection automatique"
-                      on:click={() =>
-                        void handleKikimeterAction(() => setKikimeterLogPath(null))}
+                      on:click={detectKikimeterLog}
                     >
                       <UiIcon name="crosshair" /> Détecter automatiquement
                     </button>

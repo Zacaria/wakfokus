@@ -54,4 +54,4 @@ node docs/ux/tools/audit.mjs <dossier de sortie> [--base http://127.0.0.1:1420] 
 Le script cherche le paquet `playwright` ; `PW_MODULE=<chemin>/playwright/index.js` en désigne un déjà installé, `CHROMIUM` le navigateur. Il écrit une capture par écran et `report.json` dans le dossier de sortie, et sort en erreur s'il reste un écart.
 
 Ce dépôt est public : les captures et les données de test ne contiennent que des personnages fictifs. Ne jamais y ajouter de noms de personnages, de combats ou de lignes de journal réels.
-« Suivre le tour » utilise le journal du jeu. Les instructions pour ajouter l’option Java au lanceur restent accessibles depuis Paramètres ; aucun fichier du jeu n’est modifié.
+« Suivre le tour » utilise le journal du jeu et recherche pendant 3 secondes le titre de fenêtre du héros, qui peut changer après la ligne de début de tour. Choisir une archive `wakfu.log.N` sélectionne la racine `wakfu.log` de sa famille. Les instructions pour ajouter l’option Java au lanceur restent accessibles depuis Paramètres ; aucun fichier du jeu n’est modifié.

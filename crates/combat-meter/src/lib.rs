@@ -879,7 +879,7 @@ pub fn discover_log_file() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn log_family_root(path: &Path) -> PathBuf {
+pub fn log_family_root(path: &Path) -> PathBuf {
     let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
         return path.to_path_buf();
     };
@@ -912,6 +912,51 @@ pub fn is_related_log_path(configured_path: &Path, candidate_path: &Path) -> boo
             .is_some_and(|suffix| {
                 !suffix.is_empty() && suffix.chars().all(|value| value.is_ascii_digit())
             })
+}
+
+pub fn expected_log_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
+    expected_log_path_for(std::env::consts::OS, home.as_deref(), app_data.as_deref())
+}
+
+fn expected_log_path_for(
+    os: &str,
+    home: Option<&Path>,
+    app_data: Option<&Path>,
+) -> Option<PathBuf> {
+    match os {
+        "macos" => candidate_log_paths(Some(home?), None).into_iter().next(),
+        "windows" => candidate_log_paths(None, Some(app_data?))
+            .into_iter()
+            .next(),
+        "linux" => candidate_log_paths(Some(home?), None).into_iter().nth(5),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod expected_location_tests {
+    use super::*;
+
+    #[test]
+    fn os_expected_location_uses_launcher_path() {
+        let home = Path::new("/Users/example");
+        let appdata = Path::new("C:/Users/example/AppData/Roaming");
+        assert_eq!(
+            expected_log_path_for("macos", Some(home), Some(appdata)),
+            Some(home.join("Library/Logs/zaap/wakfu/logs/wakfu.log"))
+        );
+        assert_eq!(
+            expected_log_path_for("windows", Some(home), Some(appdata)),
+            Some(appdata.join("zaap/gamesLogs/wakfu/logs/wakfu.log"))
+        );
+        assert_eq!(
+            expected_log_path_for("linux", Some(home), None),
+            Some(home.join(".local/share/Steam/steamapps/common/Wakfu/preferences/logs/wakfu.log"))
+        );
+        assert_eq!(expected_log_path_for("windows", Some(home), None), None);
+    }
 }
 
 pub fn candidate_log_paths(home: Option<&Path>, app_data: Option<&Path>) -> Vec<PathBuf> {

@@ -88,6 +88,7 @@ export interface KikimeterStatePayload {
   history: KikimeterHistorySnapshot;
   active_character?: string | null;
   log_path?: string | null;
+  expected_log_path?: string | null;
   log_healthy: boolean;
   error?: string | null;
   history_error?: string | null;

@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use directories::BaseDirs;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use wakfocus_combat_meter::MetricKind;
+use wakfocus_combat_meter::{log_family_root, MetricKind};
 
 const LEGACY_FOLDER_NAME: &str = ".wakfocus";
 
@@ -183,7 +183,10 @@ pub struct ConfigStore {
 
 impl ConfigStore {
     pub fn load() -> Result<Self> {
-        let paths = ConfigPaths::discover()?;
+        Self::load_with_paths(ConfigPaths::discover()?)
+    }
+
+    fn load_with_paths(paths: ConfigPaths) -> Result<Self> {
         let mut state = load_config_from_disk(&paths).unwrap_or_default();
         normalize_ui_defaults(&mut state);
         normalize_kikimeter(&mut state.kikimeter);
@@ -284,7 +287,9 @@ impl ConfigStore {
 
     pub fn set_kikimeter_log_path(&self, path: Option<PathBuf>) -> Option<PathBuf> {
         self.update(|cfg| {
-            cfg.kikimeter.log_path = path.filter(|value| !value.as_os_str().is_empty());
+            cfg.kikimeter.log_path = path
+                .filter(|value| !value.as_os_str().is_empty())
+                .map(|value| log_family_root(&value));
             cfg.kikimeter.log_path.clone()
         })
     }
@@ -516,13 +521,11 @@ fn normalize_ui_defaults(config: &mut UserConfig) {
 fn normalize_kikimeter(config: &mut KikimeterConfig) {
     config.opacity = config.opacity.min(100);
     config.scale = config.scale.clamp(60, 140);
-    if config
+    config.log_path = config
         .log_path
-        .as_ref()
-        .is_some_and(|path| path.as_os_str().is_empty())
-    {
-        config.log_path = None;
-    }
+        .take()
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| log_family_root(&path));
 }
 
 #[cfg(test)]
@@ -543,6 +546,54 @@ mod tests {
         assert_eq!(saved["follow_turn"], false);
         assert_eq!(saved["notify_user"], true);
         assert!(saved.get("detection").is_none());
+    }
+
+    #[test]
+    fn archived_log_path_is_normalized_on_config_load() {
+        let mut config = KikimeterConfig::default();
+        config.log_path = Some(PathBuf::from("/logs/wakfu.log.1"));
+        normalize_kikimeter(&mut config);
+        assert_eq!(config.log_path, Some(PathBuf::from("/logs/wakfu.log")));
+    }
+
+    #[test]
+    fn selecting_archived_log_persists_family_root() {
+        let dir = std::env::temp_dir().join(format!(
+            "wakfocus-config-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let paths = ConfigPaths {
+            base_dir: dir.clone(),
+            config_file: dir.join("config.json"),
+            sounds_dir: dir.join("sounds"),
+            custom_sound: dir.join("sound.wav"),
+            legacy_properties: dir.join("config.properties"),
+        };
+        let archived = dir.join("wakfu.log.1");
+        let mut saved = UserConfig::default();
+        saved.kikimeter.log_path = Some(archived.clone());
+        save_config(&paths.config_file, &saved).unwrap();
+        let store = ConfigStore::load_with_paths(paths.clone()).unwrap();
+        let root = dir.join("wakfu.log");
+        assert_eq!(store.snapshot().kikimeter.log_path, Some(root.clone()));
+        assert_eq!(
+            load_config_from_disk(&paths).unwrap().kikimeter.log_path,
+            Some(root.clone())
+        );
+        assert_eq!(
+            store.set_kikimeter_log_path(Some(archived)),
+            Some(root.clone())
+        );
+        assert_eq!(
+            load_config_from_disk(&paths).unwrap().kikimeter.log_path,
+            Some(root)
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
