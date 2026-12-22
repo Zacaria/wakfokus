@@ -45,6 +45,55 @@ impl WindowInfo {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CaptureRegion {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl CaptureRegion {
+    pub fn clamp(&self, bounds: &Rect) -> Self {
+        let width = self.width.min(bounds.width()).max(1);
+        let height = self.height.min(bounds.height()).max(1);
+        let max_x = (bounds.width() - width).max(0);
+        let max_y = (bounds.height() - height).max(0);
+        let x = self.x.clamp(0, max_x);
+        let y = self.y.clamp(0, max_y);
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FrameBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl FrameBuffer {
+    pub fn as_slice(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// Returns the stride (bytes per row) if the buffer includes padding; falls back to width*4.
+    pub fn row_stride(&self) -> usize {
+        if self.height == 0 {
+            return self.width as usize * 4;
+        }
+        self.pixels
+            .len()
+            .checked_div(self.height as usize)
+            .unwrap_or(self.width as usize * 4)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
 pub enum PermissionState {

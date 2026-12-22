@@ -4,7 +4,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use crate::platform::CaptureRegion;
+use anyhow::{anyhow, Context, Result};
 use directories::BaseDirs;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,14 @@ const LEGACY_FOLDER_NAME: &str = ".wakfocus";
 pub struct UserConfig {
     #[serde(default)]
     pub follow_turn: bool,
+    #[serde(default)]
+    pub turn_method: TurnMethod,
+    #[serde(default)]
+    pub detection: DetectionConfig,
+    #[serde(default)]
+    pub detection_profiles: Vec<DetectionProfile>,
+    #[serde(default)]
+    pub active_profile: Option<String>,
     pub notify_user: bool,
     pub notify_user_end_turn: bool,
     pub enable_song: bool,
@@ -35,6 +44,10 @@ impl Default for UserConfig {
     fn default() -> Self {
         Self {
             follow_turn: false,
+            turn_method: TurnMethod::default(),
+            detection: DetectionConfig::default(),
+            detection_profiles: Vec::new(),
+            active_profile: None,
             notify_user: false,
             notify_user_end_turn: false,
             enable_song: false,
@@ -46,6 +59,95 @@ impl Default for UserConfig {
             ui_defaults_version: 2,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnMethod {
+    #[default]
+    Journal,
+    Ocr,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectionConfig {
+    #[serde(default)]
+    pub pass_region: Option<CaptureRegion>,
+    #[serde(default)]
+    pub pass_template: Option<PassTemplate>,
+    #[serde(default = "default_pattern_size")]
+    pub pass_template_size: u32,
+    #[serde(default = "default_match_threshold")]
+    pub match_threshold: f32,
+    #[serde(default = "default_pass_detection_enabled")]
+    pub pass_detection_enabled: bool,
+    #[serde(default)]
+    pub player_name_region: Option<CaptureRegion>,
+    #[serde(default)]
+    pub timeline_region: Option<CaptureRegion>,
+    #[serde(default)]
+    pub pa_pm_region: Option<CaptureRegion>,
+    #[serde(default = "default_scan_interval_ms")]
+    pub scan_interval_ms: u64,
+    #[serde(default = "default_true")]
+    pub ocr_enabled: bool,
+    #[serde(default = "default_ocr_sample_interval_ms")]
+    pub ocr_sample_interval_ms: u64,
+    #[serde(default = "default_ocr_confirmations")]
+    pub ocr_confirmations: u32,
+}
+
+impl Default for DetectionConfig {
+    fn default() -> Self {
+        Self {
+            pass_region: None,
+            pass_template: None,
+            pass_template_size: default_pattern_size(),
+            match_threshold: default_match_threshold(),
+            pass_detection_enabled: true,
+            player_name_region: None,
+            timeline_region: None,
+            pa_pm_region: None,
+            scan_interval_ms: default_scan_interval_ms(),
+            ocr_enabled: true,
+            ocr_sample_interval_ms: default_ocr_sample_interval_ms(),
+            ocr_confirmations: default_ocr_confirmations(),
+        }
+    }
+}
+
+fn default_match_threshold() -> f32 {
+    0.10
+}
+
+fn default_pattern_size() -> u32 {
+    32
+}
+
+fn default_pass_detection_enabled() -> bool {
+    true
+}
+
+fn default_ocr_sample_interval_ms() -> u64 {
+    100
+}
+
+fn default_scan_interval_ms() -> u64 {
+    200
+}
+
+fn default_ocr_confirmations() -> u32 {
+    5
+}
+
+fn round_match_threshold(value: f32) -> f32 {
+    ((value * 100.0).round() / 100.0).clamp(0.0, 1.0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectionProfile {
+    pub name: String,
+    pub detection: DetectionConfig,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -189,6 +291,7 @@ impl ConfigStore {
     fn load_with_paths(paths: ConfigPaths) -> Result<Self> {
         let mut state = load_config_from_disk(&paths).unwrap_or_default();
         normalize_ui_defaults(&mut state);
+        normalize_profiles(&mut state);
         normalize_kikimeter(&mut state.kikimeter);
 
         // Always persist once so the file exists for future runs.
@@ -202,6 +305,168 @@ impl ConfigStore {
 
     pub fn snapshot(&self) -> UserConfig {
         self.state.read().clone()
+    }
+
+    pub fn set_turn_method(&self, method: TurnMethod) {
+        self.update(|cfg| cfg.turn_method = method);
+    }
+
+    pub fn set_pass_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.pass_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.pass_region
+        });
+    }
+
+    pub fn set_player_name_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.player_name_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.player_name_region
+        });
+    }
+
+    pub fn set_timeline_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.timeline_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.timeline_region
+        });
+    }
+
+    pub fn set_pa_pm_region(&self, region: Option<CaptureRegion>) {
+        self.update(|cfg| {
+            cfg.detection.pa_pm_region = region.map(normalize_region);
+            normalize_profiles(cfg);
+            cfg.detection.pa_pm_region
+        });
+    }
+
+    pub fn set_pass_template(&self, template: Option<PassTemplate>) {
+        self.update(|cfg| {
+            cfg.detection.pass_template = template;
+            normalize_profiles(cfg);
+            cfg.detection.pass_template.clone()
+        });
+    }
+
+    pub fn set_pass_template_size(&self, size: u32) -> u32 {
+        self.update(|cfg| {
+            cfg.detection.pass_template_size = clamp_template_size(size);
+            normalize_profiles(cfg);
+            cfg.detection.pass_template_size
+        })
+    }
+
+    pub fn set_match_threshold(&self, value: f32) -> f32 {
+        self.update(|cfg| {
+            let rounded = round_match_threshold(value);
+            cfg.detection.match_threshold = rounded;
+            normalize_profiles(cfg);
+            cfg.detection.match_threshold
+        })
+    }
+
+    pub fn set_pass_detection_enabled(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.detection.pass_detection_enabled = enabled;
+            normalize_profiles(cfg);
+            cfg.detection.pass_detection_enabled
+        })
+    }
+
+    pub fn set_ocr_sample_interval_ms(&self, value: u64) -> u64 {
+        self.update(|cfg| {
+            let clamped = clamp_ocr_sample_interval_ms(value);
+            cfg.detection.ocr_sample_interval_ms = clamped;
+            normalize_profiles(cfg);
+            cfg.detection.ocr_sample_interval_ms
+        })
+    }
+
+    pub fn set_scan_interval_ms(&self, value: u64) -> u64 {
+        self.update(|cfg| {
+            let clamped = clamp_scan_interval_ms(value);
+            cfg.detection.scan_interval_ms = clamped;
+            normalize_profiles(cfg);
+            cfg.detection.scan_interval_ms
+        })
+    }
+
+    pub fn set_ocr_confirmations(&self, value: u32) -> u32 {
+        self.update(|cfg| {
+            let clamped = clamp_ocr_confirmations(value);
+            cfg.detection.ocr_confirmations = clamped;
+            normalize_profiles(cfg);
+            cfg.detection.ocr_confirmations
+        })
+    }
+
+    pub fn set_ocr_enabled(&self, enabled: bool) -> bool {
+        self.update(|cfg| {
+            cfg.detection.ocr_enabled = enabled;
+            normalize_profiles(cfg);
+            cfg.detection.ocr_enabled
+        })
+    }
+
+    pub fn save_detection_profile(&self, name: String) -> UserConfig {
+        self.update(|cfg| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return cfg.clone();
+            }
+            upsert_profile(cfg, trimmed.to_string(), cfg.detection.clone());
+            cfg.active_profile = Some(trimmed.to_string());
+            normalize_profiles(cfg);
+            cfg.clone()
+        })
+    }
+
+    pub fn load_detection_profile(&self, name: String) -> Result<UserConfig> {
+        self.update(|cfg| {
+            let target = name.trim();
+            if target.is_empty() {
+                return Err(anyhow!("profile name required"));
+            }
+            if let Some(profile) = cfg
+                .detection_profiles
+                .iter()
+                .find(|p| p.name == target)
+                .cloned()
+            {
+                cfg.detection = profile.detection;
+                cfg.active_profile = Some(profile.name);
+                normalize_profiles(cfg);
+                Ok(cfg.clone())
+            } else {
+                Err(anyhow!("profile not found"))
+            }
+        })
+    }
+
+    pub fn delete_detection_profile(&self, name: String) -> UserConfig {
+        self.update(|cfg| {
+            let target = name.trim();
+            cfg.detection_profiles.retain(|p| p.name != target);
+            if cfg.detection_profiles.is_empty() {
+                cfg.detection_profiles.push(DetectionProfile {
+                    name: "default".into(),
+                    detection: cfg.detection.clone(),
+                });
+            }
+            if cfg.active_profile.as_deref() == Some(target) {
+                if let Some(first) = cfg.detection_profiles.first() {
+                    cfg.active_profile = Some(first.name.clone());
+                    cfg.detection = first.detection.clone();
+                } else {
+                    cfg.active_profile = None;
+                }
+            }
+            normalize_profiles(cfg);
+            cfg.clone()
+        })
     }
 
     pub fn set_follow_turn(&self, enabled: bool) -> bool {
@@ -528,8 +793,282 @@ fn normalize_kikimeter(config: &mut KikimeterConfig) {
         .map(|path| log_family_root(&path));
 }
 
+fn normalize_region(region: CaptureRegion) -> CaptureRegion {
+    CaptureRegion {
+        x: region.x.max(0),
+        y: region.y.max(0),
+        width: region.width.max(1),
+        height: region.height.max(1),
+    }
+}
+
+fn normalize_profiles(config: &mut UserConfig) {
+    config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
+    config.detection.ocr_sample_interval_ms =
+        clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
+    config.detection.ocr_confirmations =
+        clamp_ocr_confirmations(config.detection.ocr_confirmations);
+    config.detection.scan_interval_ms = clamp_scan_interval_ms(config.detection.scan_interval_ms);
+    if config.detection_profiles.is_empty() {
+        config.detection_profiles.push(DetectionProfile {
+            name: "default".into(),
+            detection: config.detection.clone(),
+        });
+    }
+    if config.active_profile.is_none() {
+        config
+            .active_profile
+            .clone_from(&config.detection_profiles.first().map(|p| p.name.clone()));
+    }
+    if let Some(active) = &config.active_profile {
+        if !config.detection_profiles.iter().any(|p| p.name == *active) {
+            if let Some(first) = config.detection_profiles.first() {
+                config.active_profile = Some(first.name.clone());
+            }
+        }
+    }
+
+    sync_active_profile_data(config);
+}
+
+fn sync_active_profile_data(config: &mut UserConfig) {
+    config.detection.match_threshold = round_match_threshold(config.detection.match_threshold);
+    config.detection.pass_template_size = clamp_template_size(config.detection.pass_template_size);
+    config.detection.ocr_sample_interval_ms =
+        clamp_ocr_sample_interval_ms(config.detection.ocr_sample_interval_ms);
+    config.detection.ocr_confirmations =
+        clamp_ocr_confirmations(config.detection.ocr_confirmations);
+    config.detection.scan_interval_ms = clamp_scan_interval_ms(config.detection.scan_interval_ms);
+    if let Some(active) = &config.active_profile {
+        if let Some(profile) = config
+            .detection_profiles
+            .iter_mut()
+            .find(|p| p.name == *active)
+        {
+            profile.detection = config.detection.clone();
+        }
+    }
+}
+
+fn upsert_profile(config: &mut UserConfig, name: String, detection: DetectionConfig) {
+    if let Some(profile) = config
+        .detection_profiles
+        .iter_mut()
+        .find(|p| p.name == name)
+    {
+        profile.detection = detection;
+    } else {
+        config
+            .detection_profiles
+            .push(DetectionProfile { name, detection });
+    }
+}
+
+fn clamp_template_size(size: u32) -> u32 {
+    match size {
+        12 => 12,
+        32 => 32,
+        64 => 64,
+        128 => 128,
+        256 => 256,
+        _ => default_pattern_size(),
+    }
+}
+
+fn clamp_ocr_sample_interval_ms(value: u64) -> u64 {
+    value.clamp(50, 2_000)
+}
+
+fn clamp_scan_interval_ms(value: u64) -> u64 {
+    value.clamp(200, 2_000)
+}
+
+fn clamp_ocr_confirmations(value: u32) -> u32 {
+    value.clamp(1, 10)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PassTemplate {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+impl PassTemplate {
+    pub fn from_frame(frame: &crate::platform::FrameBuffer) -> Option<Self> {
+        Self::from_frame_with_size(frame, default_pattern_size())
+    }
+
+    pub fn from_frame_with_size(frame: &crate::platform::FrameBuffer, target: u32) -> Option<Self> {
+        const TARGET_MAX: u32 = 256;
+        const TARGET_MIN: u32 = 12;
+        if frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let side = frame
+            .width
+            .min(frame.height)
+            .clamp(TARGET_MIN, TARGET_MAX)
+            .min(target.max(TARGET_MIN));
+        let data = downsample_grayscale(frame, side, side)?;
+        Some(Self {
+            width: side,
+            height: side,
+            data,
+        })
+    }
+
+    pub fn similarity(&self, frame: &crate::platform::FrameBuffer) -> Option<f32> {
+        if self.width == 0
+            || self.height == 0
+            || self.data.len() != (self.width as usize * self.height as usize)
+        {
+            return None;
+        }
+        let live = downsample_grayscale(frame, self.width, self.height)?;
+        if live.len() != self.data.len() || live.is_empty() {
+            return None;
+        }
+        let mut diff: u64 = 0;
+        for (a, b) in live.iter().zip(self.data.iter()) {
+            diff += (*a as i32 - *b as i32).unsigned_abs() as u64;
+        }
+        let max = 255u64.saturating_mul(live.len() as u64).max(1);
+        Some(diff as f32 / max as f32)
+    }
+}
+
+fn downsample_grayscale(
+    frame: &crate::platform::FrameBuffer,
+    target_w: u32,
+    target_h: u32,
+) -> Option<Vec<u8>> {
+    if target_w == 0 || target_h == 0 {
+        return None;
+    }
+    let src_w = frame.width as usize;
+    let src_h = frame.height as usize;
+    if src_w == 0 || src_h == 0 || frame.pixels.is_empty() {
+        return None;
+    }
+    let stride = frame.row_stride();
+    if stride == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((target_w * target_h) as usize);
+
+    for ty in 0..target_h as usize {
+        let y0 = ty * src_h / target_h as usize;
+        let y1 = ((ty + 1) * src_h / target_h as usize).max(y0 + 1);
+        for tx in 0..target_w as usize {
+            let x0 = tx * src_w / target_w as usize;
+            let x1 = ((tx + 1) * src_w / target_w as usize).max(x0 + 1);
+
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in y0..y1.min(src_h) {
+                let base_y = y * stride;
+                for x in x0..x1.min(src_w) {
+                    let idx = base_y + x * 4;
+                    if idx + 2 >= frame.pixels.len() {
+                        continue;
+                    }
+                    let b = frame.pixels[idx] as u64;
+                    let g = frame.pixels[idx + 1] as u64;
+                    let r = frame.pixels[idx + 2] as u64;
+                    sum += r + g + b;
+                    count += 1;
+                }
+            }
+            let avg = if count == 0 {
+                0
+            } else {
+                ((sum / count) / 3) as u8
+            };
+            out.push(avg);
+        }
+    }
+
+    // Stretch contrast so the template retains shape even if the box is dim.
+    if let (Some(min), Some(max)) = (out.iter().min(), out.iter().max()) {
+        if min != max {
+            let min = *min as i32;
+            let max = *max as i32;
+            for v in out.iter_mut() {
+                let scaled = ((*v as i32 - min) * 255) / (max - min);
+                *v = scaled.clamp(0, 255) as u8;
+            }
+        }
+    }
+
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ocr_detection_defaults_are_usable_and_explicit_values_survive() {
+        let defaults = super::DetectionConfig::default();
+        assert_eq!(defaults.pass_template_size, 32);
+        assert_eq!(defaults.match_threshold, 0.10);
+        assert_eq!(defaults.scan_interval_ms, 200);
+        assert_eq!(defaults.ocr_sample_interval_ms, 100);
+        assert_eq!(defaults.ocr_confirmations, 5);
+        assert!(defaults.pass_detection_enabled && defaults.ocr_enabled);
+        let missing: super::DetectionConfig = serde_json::from_str("{}").unwrap();
+        let disabled: super::DetectionConfig =
+            serde_json::from_str("{\"ocr_enabled\":false,\"pass_detection_enabled\":false}")
+                .unwrap();
+        assert!(missing.ocr_enabled);
+        assert!(!disabled.ocr_enabled && !disabled.pass_detection_enabled);
+    }
+
+    #[test]
+    fn legacy_detection_calibration_is_preserved_in_journal_mode() {
+        let mut raw = serde_json::to_value(super::UserConfig::default()).unwrap();
+        raw["focus_application"] = true.into();
+        raw["detection"] = serde_json::json!({"pass_region":{"x":1,"y":2,"width":30,"height":40},"pass_template":{"width":1,"height":1,"data":[23]},"match_threshold":0.14,"pass_colors":[{"r":1,"g":2,"b":3}]});
+        raw["detection_profiles"] = serde_json::json!([{ "name":"first", "detection":raw["detection"] }, {"name":"second", "detection":raw["detection"]}]);
+        raw["active_profile"] = "first".into();
+        raw["overlay"] = serde_json::json!({"show_pass_preview": true});
+        raw.as_object_mut().unwrap().remove("turn_method");
+        let dir = std::env::temp_dir().join(format!(
+            "wakfocus-ocr-config-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = super::ConfigPaths {
+            base_dir: dir.clone(),
+            config_file: dir.join("config.json"),
+            sounds_dir: dir.join("sounds"),
+            custom_sound: dir.join("sound.wav"),
+            legacy_properties: dir.join("config.properties"),
+        };
+        std::fs::write(&paths.config_file, serde_json::to_vec(&raw).unwrap()).unwrap();
+        let store = super::ConfigStore::load_with_paths(paths.clone()).unwrap();
+        assert_eq!(store.snapshot().turn_method, super::TurnMethod::Journal);
+        let reloaded = super::ConfigStore::load_with_paths(paths).unwrap();
+        reloaded.set_turn_method(super::TurnMethod::Ocr);
+        let saved = serde_json::to_value(reloaded.snapshot()).unwrap();
+        assert_eq!(saved["turn_method"], "ocr");
+        assert_eq!(
+            saved["detection"]["pass_template"]["data"],
+            serde_json::json!([23])
+        );
+        assert_eq!(
+            saved["detection"]["pass_region"],
+            raw["detection"]["pass_region"]
+        );
+        assert!((saved["detection"]["match_threshold"].as_f64().unwrap() - 0.14).abs() < 0.00001);
+        assert_eq!(saved["detection_profiles"].as_array().unwrap().len(), 2);
+        assert_eq!(saved["active_profile"], "first");
+        assert!(reloaded.load_detection_profile("second".into()).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     use serde_json::json;
 
     use super::*;
@@ -545,7 +1084,9 @@ mod tests {
         let saved = serde_json::to_value(config).unwrap();
         assert_eq!(saved["follow_turn"], false);
         assert_eq!(saved["notify_user"], true);
-        assert!(saved.get("detection").is_none());
+        assert_eq!(saved["detection"]["ocr_enabled"], true);
+        assert_eq!(saved["turn_method"], "journal");
+        assert!(saved.get("overlay").is_none());
     }
 
     #[test]
