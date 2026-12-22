@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use parking_lot::RwLock;
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::config::ConfigStore;
 use crate::events::{RuntimeSnapshot, TurnEvent, WindowSnapshot};
 use crate::platform::{PermissionState, Platform, WindowHandle, WindowInfo};
 
@@ -62,7 +63,8 @@ impl Drop for FocusRuntimeHandle {
 
 pub struct FocusRuntime;
 impl FocusRuntime {
-    pub fn spawn(platform: Arc<dyn Platform>) -> FocusRuntimeHandle {
+    pub fn spawn(platform: Arc<dyn Platform>, config: Arc<ConfigStore>) -> FocusRuntimeHandle {
+        let _ = &config;
         let (events, _) = broadcast::channel(64);
         let (facts, mut fact_rx) = mpsc::unbounded_channel();
         let (shutdown, mut shutdown_rx) = watch::channel(false);
@@ -173,12 +175,14 @@ impl State {
                         .is_some_and(|(active, _)| active.handle == w.handle),
                     in_fight: self.in_fight,
                     last_update: chrono::Utc::now(),
+                    screen: None,
                 })
                 .collect()
         };
         *shared.snapshot.write() = RuntimeSnapshot {
             permission: self.permission,
             windows,
+            ocr_models_missing: false,
         };
     }
     fn poll(
@@ -187,7 +191,7 @@ impl State {
         events: &broadcast::Sender<TurnEvent>,
         shared: &Shared,
     ) {
-        let permission = platform.permission_state();
+        let permission = platform.permission_state(false);
         if permission != self.permission {
             if permission == PermissionState::Granted {
                 Self::emit(events, TurnEvent::PermissionRestored);
@@ -433,7 +437,7 @@ fn is_owner_bound_phorreur_name(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::Rect;
+    use crate::platform::{CaptureRegion, FrameBuffer, Rect};
     use parking_lot::Mutex;
     #[derive(Default)]
     struct Fake {
@@ -458,6 +462,9 @@ mod tests {
                 anyhow::bail!("fail")
             }
             Ok(self.windows.lock().clone())
+        }
+        fn capture_region(&self, _: WindowHandle, _: CaptureRegion) -> anyhow::Result<FrameBuffer> {
+            anyhow::bail!("no capture expected")
         }
         fn focus_window(&self, h: WindowHandle) -> anyhow::Result<()> {
             self.focused.lock().push(h);

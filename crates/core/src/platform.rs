@@ -114,7 +114,14 @@ pub trait Platform: Send + Sync {
     fn foreground_identity(&self) -> anyhow::Result<Option<String>>;
     fn enumerate_windows(&self) -> anyhow::Result<Vec<WindowInfo>>;
     fn focus_window(&self, handle: WindowHandle) -> anyhow::Result<()>;
-    fn permission_state(&self) -> PermissionState {
+    /// Pixels of a window region, relative to the window. Used by the OCR method only.
+    fn capture_region(
+        &self,
+        handle: WindowHandle,
+        region: CaptureRegion,
+    ) -> anyhow::Result<FrameBuffer>;
+    /// Screen recording is only required when `needs_capture` is true.
+    fn permission_state(&self, _needs_capture: bool) -> PermissionState {
         PermissionState::Granted
     }
 }

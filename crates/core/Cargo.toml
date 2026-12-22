@@ -16,3 +16,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 directories = { workspace = true }
 wakfocus-combat-meter = { path = "../combat-meter" }
+ocrs = "0.7"
+rten = "0.9"
+rayon = { workspace = true }

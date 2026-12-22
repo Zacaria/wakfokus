@@ -1,7 +1,10 @@
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
-use wakfocus_core::{FocusRuntime, Platform, Rect, TurnEvent, WindowHandle, WindowInfo};
+use wakfocus_core::{
+    CaptureRegion, ConfigPaths, ConfigStore, FocusRuntime, FrameBuffer, Platform, Rect, TurnEvent,
+    WindowHandle, WindowInfo,
+};
 
 #[derive(Default)]
 struct Fake {
@@ -22,6 +25,9 @@ impl Platform for Fake {
             anyhow::bail!("enumeration failed")
         }
         Ok(self.windows.lock().clone())
+    }
+    fn capture_region(&self, _: WindowHandle, _: CaptureRegion) -> anyhow::Result<FrameBuffer> {
+        anyhow::bail!("no capture expected")
     }
     fn focus_window(&self, handle: WindowHandle) -> anyhow::Result<()> {
         self.focused.lock().push(handle);
@@ -45,7 +51,17 @@ fn facts_match_open_windows_even_when_other_app_is_foreground() {
     let fake = Arc::new(Fake::default());
     *fake.foreground.lock() = Some("Other".into());
     fake.windows.lock().push(window(1, "Nim-Aster"));
-    let runtime = FocusRuntime::spawn(fake.clone());
+    let dir = std::env::temp_dir().join(format!("wakfocus-log-runtime-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = ConfigStore::load_with_paths(ConfigPaths {
+        base_dir: dir.clone(),
+        config_file: dir.join("config.json"),
+        sounds_dir: dir.join("sounds"),
+        custom_sound: dir.join("sound.wav"),
+        legacy_properties: dir.join("config.properties"),
+    })
+    .unwrap();
+    let runtime = FocusRuntime::spawn(fake.clone(), Arc::new(config));
     let mut events = runtime.subscribe();
     runtime.turn_started("nim aster".into(), false);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -62,4 +78,5 @@ fn facts_match_open_windows_even_when_other_app_is_foreground() {
         matches!(event, TurnEvent::PlayerTurn { window, character_name, .. } if window.handle == WindowHandle(1) && character_name == "nim aster")
     );
     assert!(fake.focused.lock().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }

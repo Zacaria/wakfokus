@@ -288,7 +288,7 @@ impl ConfigStore {
         Self::load_with_paths(ConfigPaths::discover()?)
     }
 
-    fn load_with_paths(paths: ConfigPaths) -> Result<Self> {
+    pub fn load_with_paths(paths: ConfigPaths) -> Result<Self> {
         let mut state = load_config_from_disk(&paths).unwrap_or_default();
         normalize_ui_defaults(&mut state);
         normalize_profiles(&mut state);
