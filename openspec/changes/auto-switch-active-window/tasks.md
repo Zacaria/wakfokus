@@ -3,8 +3,14 @@
 - [x] 1.2 Follow all related log files across rotations and recover unfinished fights without focusing.
 - [x] 1.3 Match turns to windows, focus once per turn when enabled, and report errors and signal state.
 - [x] 1.4 Generate external logging configuration without modifying the game installation.
-- [x] 1.5 Remove OCR, calibration and capture-based turn detection.
 
-## 2. Validation
-- [x] 2.1 Run the requested Rust and macOS checks.
-- [ ] 2.2 Manual: run with two Wakfu windows and confirm one switch per matching turn, including after rotation.
+## 2. OCR fallback
+- [ ] 2.1 Store the method (Journal by default) and read existing calibrations and profiles.
+- [ ] 2.2 Run only the selected method; send both through the same window matching and focus.
+- [ ] 2.3 Never capture the screen nor ask for Screen Recording with Journal.
+- [ ] 2.4 Show the OCR settings, profiles and calibrator only with OCR.
+
+## 3. Validation
+- [ ] 3.1 Run the requested Rust, frontend and macOS checks.
+- [ ] 3.2 Manual: run with two Wakfu windows and confirm one switch per matching turn, including after rotation.
+- [ ] 3.3 Manual: same check with the OCR method.

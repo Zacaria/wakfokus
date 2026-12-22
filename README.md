@@ -30,7 +30,7 @@ There is no published binary yet: build it from source with Node.js 18+, pnpm an
 
 ### Know whose turn it is
 
-WakFocus watches every Wakfu window, shows which character has to play and brings that window forward, with an optional sound. It reads the start of each turn in the game's own log, once you add the Java option WakFocus gives you to the Ankama Launcher. When a window title changes after the turn line, matching is retried for 3 seconds. Selecting an archived `wakfu.log.N` reads the `wakfu.log` family root. No game file is modified.
+WakFocus watches every Wakfu window, shows which character has to play and brings that window forward, with an optional sound. It reads the start of each turn in the game's own log, once you add the Java option WakFocus gives you to the Ankama Launcher. When a window title changes after the turn line, matching is retried for 3 seconds. Selecting an archived `wakfu.log.N` reads the `wakfu.log` family root. No game file is modified. If that signal ever stops working, switch the detection method to OCR, which reads the screen instead ([details](docs/features.md#detection-method)).
 
 <img src="docs/img/feature-turn.png" alt="The settings window with the turn notification for Fae-Lin" width="100%">
 

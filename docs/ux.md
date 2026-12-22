@@ -18,11 +18,12 @@ Le Wakfu et la Stasis sont les deux énergies du jeu. Le turquoise porte ce que 
 
 | Surface | Fichier | Taille de fenêtre |
 | --- | --- | --- |
-| Fenêtre principale, onglets Paramètres, Kikimeter, Statistiques, Diagnostic, Journal | `apps/desktop/src/App.svelte` | 1040 × 720, minimum 820 × 620 |
+| Fenêtre principale, onglets Paramètres, Kikimeter, Statistiques, OCR (seulement avec la méthode OCR), Diagnostic, Journal | `apps/desktop/src/App.svelte` | 1040 × 720, minimum 820 × 620 |
 | Kikimeter par-dessus le jeu | `Kikimeter.svelte`, `KikiHead.svelte` | 420 × 260, redimensionnable |
 | Monstres et donjon (Stratfu) | `KikimeterStratfu.svelte` | dans le Kikimeter |
 | Pastille de réouverture | `KikimeterHandle.svelte` | 30 × 30 |
 | Notification de tour | `Overlay.svelte` | 420 × 180 |
+| Calibrateur OCR | `CalibrationOverlay.svelte` | plein écran |
 
 ## Règles tenues par chaque écran
 
@@ -55,3 +56,5 @@ Le script cherche le paquet `playwright` ; `PW_MODULE=<chemin>/playwright/index.
 
 Ce dépôt est public : les captures et les données de test ne contiennent que des personnages fictifs. Ne jamais y ajouter de noms de personnages, de combats ou de lignes de journal réels.
 « Suivre le tour » utilise le journal du jeu et recherche pendant 3 secondes le titre de fenêtre du héros, qui peut changer après la ligne de début de tour. Choisir une archive `wakfu.log.N` sélectionne la racine `wakfu.log` de sa famille. Les instructions pour ajouter l’option Java au lanceur restent accessibles depuis Paramètres ; aucun fichier du jeu n’est modifié.
+
+« Méthode de détection » choisit entre « Journal du jeu » (par défaut) et « OCR ». Les réglages OCR, le calibrateur et la demande « Enregistrement de l'écran » n'apparaissent qu'avec OCR ; les instructions du lanceur n'apparaissent qu'avec le journal.

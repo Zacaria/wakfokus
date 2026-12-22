@@ -29,15 +29,54 @@ The application SHALL generate its logging configuration outside the game instal
 - **WHEN** the external logging configuration cannot be generated
 - **THEN** the setting remains enabled and the application reports an error.
 
-## REMOVED Requirements
-### Requirement: OCR player-name capture on focused window
-**Reason**: Turn starts are read from logs instead of captured screens.
-**Migration**: None; calibration is removed.
+### Requirement: Turn detection method
+The application SHALL offer two turn detection methods, Journal and OCR, and SHALL use Journal unless the user selects OCR. Only the selected method SHALL report turns. Both methods SHALL use the same window matching, including the 3-second retry when a window title changes after the turn starts, and the same focus request.
 
-### Requirement: Map OCR text to window switching
-**Reason**: Turn-start messages identify the active fighter.
-**Migration**: None.
+#### Scenario: Existing or new installation
+- **WHEN** no method is stored
+- **THEN** Journal is used.
 
+#### Scenario: Journal never looks at the screen
+- **GIVEN** Journal is selected
+- **WHEN** the runtime polls windows during a fight
+- **THEN** no screen region is captured, no OCR model is loaded and Screen Recording is not requested.
+
+#### Scenario: OCR ignores the log's turns
+- **GIVEN** OCR is selected and the log is still read for the Kikimeter
+- **WHEN** a turn start is read from the log
+- **THEN** no turn event is emitted from it.
+
+#### Scenario: Changing method during a fight
+- **WHEN** the method changes while a turn is active
+- **THEN** that turn ends and only the new method reports the next ones.
+
+### Requirement: Screen detection with OCR
+With OCR selected and a Wakfu window in the foreground, the application SHALL detect the fight, the « Passer » button and the active character name in the calibrated regions, or in built-in regions when none is calibrated. It SHALL emit one turn per detected turn even when several signals or windows report the same character. A name that matches no Wakfu window MUST NOT request focus.
+
+#### Scenario: Two windows read the same name
+- **WHEN** two windows both read Fae-Lin
+- **THEN** one turn is emitted for the window of Fae-Lin.
+
+#### Scenario: Monster turn
+- **WHEN** the name read matches no Wakfu window
+- **THEN** no window is focused and the previous turn ends.
+
+#### Scenario: OCR models missing
+- **WHEN** the OCR models are not installed
+- **THEN** the « Passer » button is still detected and the application says that names cannot be read.
+
+### Requirement: Existing calibrations
+The application SHALL read detection settings, calibrated regions, the « Passer » template and named profiles stored by earlier versions, and SHALL keep them when Journal is selected.
+
+#### Scenario: Calibration kept
+- **GIVEN** a configuration with calibrated regions and profiles
+- **WHEN** the application starts with Journal, saves its settings, then OCR is selected
+- **THEN** the same regions, template and profiles are used.
+
+## MODIFIED Requirements
 ### Requirement: Surface OCR telemetry
-**Reason**: OCR is removed.
-**Migration**: None.
+The Diagnostic tab SHALL show, with OCR only, for each Wakfu window: whether a fight is detected, whether « Passer » is recognised, the measured difference and the name read.
+
+#### Scenario: Journal selected
+- **WHEN** Journal is selected
+- **THEN** the Diagnostic tab shows the log signal and no screen reading.

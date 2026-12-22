@@ -6,6 +6,15 @@ The README gives the overview; this page keeps the details.
 
 Player-turn notifications and Kikimeter use independent always-on-top windows; toggles, dropdowns, and diagnostics live inside the main settings window. Window-title matching retries for 3 seconds after the turn line to allow the hero title to appear.
 
+### Detection method
+
+Settings > « Méthode de détection » chooses how WakFocus learns that a turn starts. Only the chosen method runs; both bring windows forward the same way.
+
+- **Journal du jeu** (default) reads the game's log. It needs the Java option in the Ankama Launcher and never looks at the screen. On macOS it only needs Accessibility.
+- **OCR** is the fallback if the log signal stops working. It looks at the Wakfu windows while one is in front: the « Passer » button and the active character's name. It needs calibration (OCR tab > « Calibrer ») and, on macOS, Screen Recording. Named profiles keep one calibration per screen; calibrations from earlier versions are reused.
+
+Reading names needs the two [ocrs](https://github.com/robertknight/ocrs) models, `text-detection.rten` and `text-recognition.rten`, in `~/.cache/ocrs/` (or the folder set in `OCRS_MODELS_DIR`). Without them, OCR still detects the « Passer » button. The captures stay in memory and are neither stored nor sent.
+
 ## Kikimeter direct-metric slice
 
 Open Kikimeter from the main settings window. It discovers the local Wakfu log automatically on supported installations, or accepts an explicit log path from its options panel. Selecting an archived `wakfu.log.N` uses the `wakfu.log` family root. The settings show the path read and the usual location. The compact overlay exposes damage dealt, damage received, healing, and shields, with persistent opacity, scale, position, and click-through preferences. Click-through mode keeps a separate 30 × 30 move/recovery handle available.
