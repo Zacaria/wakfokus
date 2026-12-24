@@ -33,6 +33,8 @@ WakFocus opens « Mise en route » the first time and ticks each step when it se
 3. **Add the Java option.** In the Ankama Launcher, open Wakfu's settings, tick « Afficher les paramètres utilisateurs avancés », go to the end of the « Options Java » field, type a space and paste the text WakFocus gives you. Close every game window and start the game again: the step ticks once your characters are on screen.
 4. **Start a fight.** As soon as one of your characters has to play, its window comes forward.
 
+<img src="docs/img/feature-setup.png" alt="The first-launch guide: game found, Accessibility allowed, and the Java option to copy into the Ankama Launcher" width="100%">
+
 To undo it, remove that text from « Options Java » and restart the game. WakFocus never changes a game file ([where its setting lives](docs/features.md#first-launch)).
 
 ## Features

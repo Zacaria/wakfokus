@@ -11,12 +11,12 @@ fs.mkdirSync(path.join(out, 'frames'), { recursive: true });
 const pw = (await import(process.env.PW_MODULE ?? 'playwright')).default;
 const browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
 const external = new Set();
-async function open(width, height, { theme = 'dark', query = '', overlay = false, bg, settle = 1500 } = {}) {
+async function open(width, height, { signal = 'received', overrides, theme = 'dark', query = '', overlay = false, bg, settle = 1500 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, locale: 'fr-FR' });
   const page = await ctx.newPage();
   page.on('request', r => { const u = new URL(r.url()); if (!['127.0.0.1', 'localhost'].includes(u.hostname) && u.protocol.startsWith('http')) external.add(r.url()); });
   page.on('pageerror', e => console.error('pageerror', e.message));
-  await installMock(page, { s: fixture(theme, false, 'received'), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
+  await installMock(page, { s: fixture(theme, false, signal, 'journal', overrides), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
   if (bg) await page.addInitScript(bg => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.background = bg; }), bg);
   await page.goto(`${base}/index.html${query ? '?' + query : ''}`, { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
@@ -31,6 +31,12 @@ for (const theme of ['dark', 'light']) {
   const { page, ctx } = await open(1040, 720, { theme });
   await shot(page, `main-${theme}-parametres`);
   if (theme === 'dark') for (const [label, id] of [['Statistiques', 'statistiques'], ['Kikimeter', 'kikimeter'], ['Journal', 'journal'], ['Diagnostic', 'diagnostic']]) { await tab(page, label); await shot(page, `main-dark-${id}`); }
+  await ctx.close();
+}
+// First launch: the guide waits for the Java option.
+{
+  const { page, ctx } = await open(1040, 720, { signal: 'missing', overrides: { config: { setup_done: false } } });
+  await shot(page, 'main-dark-setup');
   await ctx.close();
 }
 // Turn notification, drawn over the game (transparent window: dark backdrop).
