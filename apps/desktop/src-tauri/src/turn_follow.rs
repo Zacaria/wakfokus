@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 use wakfocus_combat_meter::turns::{is_network_line, TurnStart, TurnTracker};
@@ -15,6 +15,8 @@ pub struct TurnFollowPayload {
     pub last_character: Option<String>,
     pub last_turn_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
+    pub game_dir: Option<String>,
+    pub needs_accessibility: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -32,6 +34,7 @@ pub struct TurnSignal {
     last_character: Option<String>,
     last_turn_at: Option<DateTime<Utc>>,
     java_option: String,
+    game_dir: Option<String>,
     error: Option<String>,
 }
 
@@ -43,6 +46,7 @@ impl TurnSignal {
             last_character: None,
             last_turn_at: None,
             java_option,
+            game_dir: None,
             error: None,
         }
     }
@@ -56,6 +60,9 @@ impl TurnSignal {
             self.last_character = Some(turn.name.clone());
             self.last_turn_at = Some(at);
         }
+    }
+    pub fn set_game_dir(&mut self, dir: Option<&Path>) {
+        self.game_dir = dir.map(|p| p.to_string_lossy().into_owned());
     }
     pub fn set_error(&mut self, error: Option<String>) {
         self.error = error;
@@ -80,6 +87,8 @@ impl TurnSignal {
             last_character: self.last_character.clone(),
             last_turn_at: self.last_turn_at,
             error: self.error.clone(),
+            game_dir: self.game_dir.clone(),
+            needs_accessibility: cfg!(target_os = "macos"),
         }
     }
 }
@@ -129,14 +138,31 @@ pub fn split_batch(tracker: &mut TurnTracker, lines: Vec<String>) -> BatchFacts 
     }
 }
 
-pub fn prepare_turn_log(candidates: &[PathBuf], dir: &Path) -> Option<String> {
-    let Some(source) = candidates.iter().find(|p| p.is_file()) else {
-        return Some("Wakfu est introuvable à son emplacement habituel.".into());
+pub fn prepare_turn_log(game_dir: Option<&Path>, dir: &Path, own: &Path) -> Option<String> {
+    let Some(game) = game_dir.filter(|p| p.join("log4j.properties").is_file()) else {
+        return Some("Wakfu est introuvable. Indiquez son dossier dans la mise en route.".into());
     };
     if !turn_log::java_option_is_usable(dir) {
-        return Some("Le dossier de WakFocus contient une espace dans son chemin : le lanceur ne peut pas lire l'option.".into());
+        return Some("Le dossier du réglage contient une espace dans son chemin : le lanceur ne peut pas lire l'option.".into());
     }
-    turn_log::write_turn_log_config(source, dir)
+    let result = (|| -> std::io::Result<()> {
+        if dir != own {
+            // Never create a directory inside the game, including through a parent symlink.
+            let parent = dir.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "dossier sans parent")
+            })?;
+            if std::fs::canonicalize(parent)?.starts_with(std::fs::canonicalize(game)?) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "le dossier du réglage est dans celui du jeu",
+                ));
+            }
+            wakfocus_core::private_dir::create_private_dir(dir)?;
+        }
+        turn_log::write_turn_log_config(&game.join("log4j.properties"), dir)?;
+        Ok(())
+    })();
+    result
         .err()
         .map(|error| format!("Impossible de préparer le réglage du signal : {error}"))
 }
@@ -214,7 +240,7 @@ mod tests {
         let p = s.payload(false, false, now);
         assert_eq!(
             serde_json::to_value(p).unwrap(),
-            serde_json::json!({"enabled":false,"java_option":"option","signal":"off","last_character":null,"last_turn_at":null,"error":null})
+            serde_json::json!({"enabled":false,"java_option":"option","signal":"off","last_character":null,"last_turn_at":null,"error":null,"game_dir":null,"needs_accessibility":cfg!(target_os="macos")})
         );
         for (signal, expected) in [
             (Signal::Off, "off"),
@@ -229,6 +255,7 @@ mod tests {
     #[test]
     fn all_settings_request_logs_independently() {
         let mut c = UserConfig::default();
+        c.follow_turn = false;
         assert!(!log_needed_for_turns(&c));
         c.follow_turn = true;
         assert!(log_needed_for_turns(&c));
@@ -307,19 +334,31 @@ mod tests {
         let src = root.join("game/log4j.properties");
         let out = root.join("output");
         assert_eq!(
-            prepare_turn_log(&[src.clone()], &out).as_deref(),
-            Some("Wakfu est introuvable à son emplacement habituel.")
+            prepare_turn_log(None, &out, &out).as_deref(),
+            Some("Wakfu est introuvable. Indiquez son dossier dans la mise en route.")
         );
         fs::write(&src, b"original=true\n").unwrap();
-        assert_eq!(prepare_turn_log(&[src.clone()], &root.join("with space")).as_deref(),Some("Le dossier de WakFocus contient une espace dans son chemin : le lanceur ne peut pas lire l'option."));
-        assert!(prepare_turn_log(&[src.clone()], &root.join("game/nested"))
-            .unwrap()
-            .starts_with("Impossible de préparer le réglage du signal : "));
+        let game = root.join("game");
+        let home = root.join("Jean Dupont");
+        let dir = turn_log::turn_log_location(&home, &root, "123");
+        assert!(turn_log::java_option_is_usable(&dir));
         assert_eq!(
-            prepare_turn_log(&[root.join("missing"), src.clone()], &out),
+            prepare_turn_log(Some(&game), &dir, &turn_log::turn_log_dir(&home)),
             None
         );
+        assert!(dir
+            .join("com/ankamagames/wakfu/client/log4j.properties")
+            .is_file());
         assert_eq!(fs::read(&src).unwrap(), b"original=true\n");
+        let spaced = root.join("with space");
+        assert_eq!(prepare_turn_log(Some(&game), &spaced, &spaced).as_deref(), Some("Le dossier du réglage contient une espace dans son chemin : le lanceur ne peut pas lire l'option."));
+        for own in [game.join("nested"), out.clone()] {
+            assert!(prepare_turn_log(Some(&game), &game.join("nested"), &own)
+                .unwrap()
+                .starts_with("Impossible de préparer le réglage du signal : "));
+            assert!(!game.join("nested").exists());
+        }
+        assert_eq!(prepare_turn_log(Some(&game), &out, &out), None);
         let bytes = fs::read(out.join("com/ankamagames/wakfu/client/log4j.properties")).unwrap();
         assert_eq!(
             bytes,

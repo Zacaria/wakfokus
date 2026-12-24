@@ -40,6 +40,8 @@ export interface DetectionProfile { name: string; detection: DetectionConfig }
 export interface CalibrationContext { window: {handle: number; title: string; bounds: Rect}; pass_region: CaptureRegion; name_region: CaptureRegion; timeline_region: CaptureRegion; pa_pm_region: CaptureRegion }
 export interface RegionCapture { width: number; height: number; rgba: number[] }
 export interface UserConfig {
+  setup_done: boolean;
+  game_dir?: string | null;
   turn_method: TurnMethod; detection: DetectionConfig; detection_profiles: DetectionProfile[]; active_profile?: string | null;
   follow_turn: boolean;
   notify_user: boolean;
@@ -185,6 +187,8 @@ export interface NotificationPayload {
 
 
 export interface TurnFollowPayload {
+  game_dir: string | null;
+  needs_accessibility: boolean;
   enabled: boolean;
   java_option: string;
   signal: 'off' | 'missing' | 'waiting' | 'received';

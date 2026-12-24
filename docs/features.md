@@ -2,6 +2,14 @@
 
 The README gives the overview; this page keeps the details.
 
+## First launch
+
+« Mise en route » opens when no configuration exists yet, and from Diagnostic afterwards. Every tick comes from a real state, checked again every 2 seconds: the game folder, the macOS permission, network lines in the game's log (the game runs with the Java option), then a first turn. A new installation follows the turn from the start; an existing one keeps its own setting. If the game has never run, WakFocus keeps looking for its log and picks it up as soon as the game creates it.
+
+- **Game folder**: the usual locations, or the folder you choose (`game_dir` in `config.json`). A chosen folder must contain the game's `log4j.properties`; picking the parent `Ankama` folder works too. WakFocus reads that file and never writes in the game's folder.
+- **Setting folder**: WakFocus's copy of that file goes to `~/.wakfocus/wakfu-log`, and the Java option points to it. The launcher cuts the option at spaces, so when the path contains one (« C:\Users\Jean Dupont ») the copy goes to `C:\ProgramData\WakFocus-<user SID>` on Windows or `/Users/Shared/WakFocus-<uid>` on macOS. The game loads what that folder contains, so only the player (and the system administrators on Windows) can modify it; WakFocus refuses a folder of that name created by someone else.
+- **Undo**: remove the text from « Options Java » and restart the game. The setting folder can then be deleted.
+
 ## Turn notifications
 
 Player-turn notifications and Kikimeter use independent always-on-top windows; toggles, dropdowns, and diagnostics live inside the main settings window. Window-title matching retries for 3 seconds after the turn line to allow the hero title to appear.

@@ -8,6 +8,8 @@
   import { enter, countTo } from "$lib/motion";
   import { buildLabel } from "$lib/build-version";
   import KikiHead from "./KikiHead.svelte";
+  import Setup from "./Setup.svelte";
+  import type { SetupStepId } from "$lib/setup";
   import { onMount, tick } from "svelte";
   import { open as openDialog } from "@tauri-apps/api/dialog";
   import { open as openExternal } from "@tauri-apps/api/shell";
@@ -122,7 +124,7 @@
   $: visibleProfiles = ($config?.detection_profiles ?? []).filter(profile => !$pendingRemovals.has(`profile:${profile.name}`));
   $: ocrView = $runtime && $config ? ocrStatusText($runtime, $config) : null;
   async function changeMethod(method: TurnMethod) {
-    try { config.set(await setTurnMethod(method)); instructionsOpen = false; }
+    try { config.set(await setTurnMethod(method)); closeSetup(); }
     catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); await tick(); document.querySelectorAll<HTMLInputElement>('input[name="turn-method"]').forEach(input => input.checked = input.value === ($config?.turn_method ?? "journal")); }
   }
   // Sans fenêtre de jeu ouverte, il est normal de ne rien recevoir.
@@ -163,18 +165,34 @@
   let scanInterval = 200;
   let ocrSampleInterval = 100;
   let ocrConfirmations = 5;
-  let instructionsOpen = false;
-  let copied = false;
+  let setupOpen = false;
+  let startupConsidered = false;
+  let setupInitialStep: SetupStepId | null = null;
+  let setupOpener: HTMLElement | null = null;
+  $: if ($ready && $config && !startupConsidered) {
+    startupConsidered = true;
+    if ($config.setup_done === false && method === 'journal') openSetup();
+  }
+  function openSetup(step: SetupStepId | null = null) {
+    setupOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setupInitialStep = step;
+    setupOpen = true;
+  }
+  function closeSetup() {
+    if (!setupOpen) return;
+    setupOpen = false;
+    void tick().then(() => setupOpener?.focus());
+  }
+  function inertWhenOpen(node: HTMLElement, open: boolean) {
+    node.inert = open;
+    return { update(value: boolean) { node.inert = value; } };
+  }
   $: signalView = $turnFollow ? turnFollowText($turnFollow) : null;
   async function changeFollow(enabled: boolean) {
-    try { const result = await setFollowTurn(enabled); turnFollow.set(result); config.update(current => current ? { ...current, follow_turn: result.enabled } : current); if (method === "journal" && enabled && result.signal === "missing") instructionsOpen = true; }
+    try { const result = await setFollowTurn(enabled); turnFollow.set(result); config.update(current => current ? { ...current, follow_turn: result.enabled } : current); if (method === "journal" && enabled && result.signal === "missing") openSetup(); }
     catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); }
   }
-  async function copyJavaOption() {
-    try { await navigator.clipboard.writeText($turnFollow?.java_option ?? ""); copied = true; setTimeout(() => copied = false, 2000); }
-    catch (error) { toast({ title: "La copie a échoué", description: String(error), variant: "error" }); }
-  }
-  function showInstructions() { writeRoute({ tab: "parametres" }); instructionsOpen = true; }
+  function showInstructions() { openSetup('java'); }
   let kikimeterOpacity = 42;
   let kikimeterScale = 100;
   let classPickerCharacter: string | null = null;
@@ -556,7 +574,6 @@
   }
 
   function handleClassPickerKeydown(event: KeyboardEvent) {
-    if (instructionsOpen && event.key === "Escape") { event.preventDefault(); instructionsOpen = false; return; }
     if (classPickerCharacter && event.key === "Escape") {
       event.preventDefault();
       closeClassPicker();
@@ -638,6 +655,7 @@
 <div class="h-screen w-full overflow-hidden bg-transparent text-foreground">
   <div
     class="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground"
+    use:inertWhenOpen={setupOpen}
   >
     <header
       class="titlebar flex items-center justify-between py-1.5 pl-4 pr-2"
@@ -1652,7 +1670,7 @@
               {#if $runtime && permissionAwaited}<Button on:click={() => $runtime && handlePermissionLink($runtime.permission)}>Ouvrir les Préférences Système</Button>{/if}
             </div>
           </section>
-          {#if method === "journal"}<section class="settings-card"><h2 class="section-title">Signal du tour</h2>{#if signalView}<p role="status">{signalView.text}</p>{:else}<p>État non mesuré</p>{/if}</section>{:else}<section class="settings-card"><h2 class="section-title">Lecture de l'écran</h2>{#each $runtime?.windows ?? [] as window}<p>{window.character_name} · {!window.screen ? "Combat non mesuré" : window.screen.in_fight ? "En combat" : "Hors combat"} · {!window.screen ? "Passer non mesuré" : window.screen.pass_visible ? "Passer reconnu" : "Passer non reconnu"} · Écart : {window.screen?.pass_similarity == null ? "non mesuré" : window.screen.pass_similarity.toFixed(2)} / tolérance {($config?.detection.match_threshold ?? 0).toFixed(2)} · Nom lu : {window.screen?.name_read ?? "non mesuré"}</p>{/each}{#if $runtime?.ocr_models_missing}<p>Modèles absents : placez text-detection.rten et text-recognition.rten dans ~/.cache/ocrs/.</p>{/if}</section>{/if}
+          {#if method === "journal"}<section class="settings-card"><h2 class="section-title">Signal du tour</h2>{#if signalView}<p role="status">{signalView.text}</p>{:else}<p>État non mesuré</p>{/if}<button type="button" class="instruction-summary" on:click={() => openSetup()}>Ouvrir la mise en route</button></section>{:else}<section class="settings-card"><h2 class="section-title">Lecture de l'écran</h2>{#each $runtime?.windows ?? [] as window}<p>{window.character_name} · {!window.screen ? "Combat non mesuré" : window.screen.in_fight ? "En combat" : "Hors combat"} · {!window.screen ? "Passer non mesuré" : window.screen.pass_visible ? "Passer reconnu" : "Passer non reconnu"} · Écart : {window.screen?.pass_similarity == null ? "non mesuré" : window.screen.pass_similarity.toFixed(2)} / tolérance {($config?.detection.match_threshold ?? 0).toFixed(2)} · Nom lu : {window.screen?.name_read ?? "non mesuré"}</p>{/each}{#if $runtime?.ocr_models_missing}<p>Modèles absents : placez text-detection.rten et text-recognition.rten dans ~/.cache/ocrs/.</p>{/if}</section>{/if}
           <section class="settings-card"><h2 class="section-title">Fenêtres Wakfu</h2>{#if $runtime?.windows.length}<ul>{#each $runtime.windows as window}<li>{window.character_name} · {window.is_player_turn ? "Son tour" : "En attente"} · {window.in_fight ? "En combat" : "Hors combat"}</li>{/each}</ul>{:else}<p>Aucune fenêtre Wakfu détectée.</p>{/if}</section>
         </TabsContent>
 
@@ -1668,14 +1686,7 @@
     <footer class="build-version num" title="Version de WakFocus" data-build-version>{buildLabel(__WAKFOCUS_VERSION__, __WAKFOCUS_COMMIT__)}</footer>
   </div>
 
-  {#if instructionsOpen && $turnFollow}
-    <div class="instruction-backdrop" role="presentation">
-      <section class="instruction-dialog" role="dialog" aria-modal="true" aria-labelledby="instruction-title">
-        <div class="flex items-center justify-between gap-2"><h2 id="instruction-title" class="section-title">Ajouter l'option dans le lanceur</h2><Button on:click={() => { instructionsOpen = false; }}>Fermer</Button></div>
-        <div class="instructions"><ol><li>Dans l'Ankama Launcher, ouvrez les paramètres de Wakfu et cochez « Afficher les paramètres utilisateurs avancés ».</li><li>Dans « Options Java », ajoutez à la fin, après une espace :<div class="java-option"><input aria-label="Option Java" readonly value={$turnFollow.java_option} /><Button on:click={copyJavaOption}>{copied ? "Copié" : "Copier"}</Button></div></li><li>Relancez chaque fenêtre du jeu.</li></ol><p>Aucun fichier du jeu n'est modifié.</p></div>
-      </section>
-    </div>
-  {/if}
+  {#if setupOpen}<Setup initialStep={setupInitialStep} on:close={closeSetup} />{/if}
   <Toaster />
 </div>
 <style>
@@ -1725,7 +1736,4 @@
 .signal-dot { width:8px; height:8px; flex:none; border-radius:50%; background:hsl(var(--muted-foreground)); }
 .signal-dot.warning { background:var(--warn); } .signal-dot.success { background:var(--ok); } .signal-dot.error { background:var(--danger); }
 .instruction-summary { cursor:pointer; min-height:44px; display:flex; align-items:center; font-size:12px; text-decoration:underline; }
-.instructions { max-height:60vh; overflow:auto; font-size:12px; } .instructions ol { list-style:decimal; padding-left:20px; } .instructions li { margin-bottom:8px; } .java-option { display:flex; gap:6px; align-items:center; } .java-option input { min-height:44px; min-width:0; flex:1; color:hsl(var(--foreground)); background:hsl(var(--background)); font-family:monospace; padding:8px; }
-.instruction-backdrop { position:fixed; z-index:100; inset:0; display:grid; place-items:center; background:rgba(0,0,0,.7); padding:24px; }
-.instruction-dialog { width:min(580px,100%); background:hsl(var(--card)); color:hsl(var(--foreground)); border:1px solid hsl(var(--border)); border-radius:12px; padding:20px; }
 </style>

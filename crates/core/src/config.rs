@@ -16,6 +16,10 @@ const LEGACY_FOLDER_NAME: &str = ".wakfocus";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserConfig {
     #[serde(default)]
+    pub game_dir: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    pub setup_done: bool,
+    #[serde(default)]
     pub follow_turn: bool,
     #[serde(default)]
     pub turn_method: TurnMethod,
@@ -43,7 +47,9 @@ pub struct UserConfig {
 impl Default for UserConfig {
     fn default() -> Self {
         Self {
-            follow_turn: false,
+            game_dir: None,
+            setup_done: false,
+            follow_turn: true,
             turn_method: TurnMethod::default(),
             detection: DetectionConfig::default(),
             detection_profiles: Vec::new(),
@@ -467,6 +473,14 @@ impl ConfigStore {
             normalize_profiles(cfg);
             cfg.clone()
         })
+    }
+
+    pub fn set_game_dir(&self, dir: Option<PathBuf>) {
+        self.update(|cfg| cfg.game_dir = dir);
+    }
+
+    pub fn finish_setup(&self) {
+        self.update(|cfg| cfg.setup_done = true);
     }
 
     pub fn set_follow_turn(&self, enabled: bool) -> bool {
@@ -1072,6 +1086,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn first_run_defaults_differ_from_existing_config() {
+        let fresh = UserConfig::default();
+        assert!(fresh.follow_turn);
+        assert!(!fresh.setup_done);
+        let mut old = serde_json::to_value(&fresh).unwrap();
+        old.as_object_mut().unwrap().remove("follow_turn");
+        old.as_object_mut().unwrap().remove("setup_done");
+        old.as_object_mut().unwrap().remove("game_dir");
+        let existing: UserConfig = serde_json::from_value(old).unwrap();
+        assert!(!existing.follow_turn);
+        assert!(existing.setup_done);
+        assert!(existing.game_dir.is_none());
+    }
 
     #[test]
     fn removed_configuration_keys_are_ignored_and_following_defaults_off() {

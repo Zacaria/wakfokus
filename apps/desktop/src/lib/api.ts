@@ -18,6 +18,8 @@ export function loadInitialState() {
 
 export function setFollowTurn(enabled: boolean) { return invoke<TurnFollowPayload>("set_follow_turn", { enabled }); }
 export function getTurnFollow() { return invoke<TurnFollowPayload>("get_turn_follow"); }
+export function setGameDir(path: string) { return invoke<TurnFollowPayload>("set_game_dir", { path }); }
+export function finishSetup() { return invoke<UserConfig>("finish_setup"); }
 
 export function toggleNotify() {
   return invoke<UserConfig>("toggle_notify");

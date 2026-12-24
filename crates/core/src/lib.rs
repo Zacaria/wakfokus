@@ -1,6 +1,7 @@
 pub mod config;
 pub mod events;
 pub mod platform;
+pub mod private_dir;
 pub mod rules;
 pub mod runtime;
 mod screen;

@@ -24,6 +24,17 @@ cd apps/desktop && pnpm install && pnpm tauri build
 
 There is no published binary yet: build it from source with Node.js 18+, pnpm and Rust 1.78+. The bundles land in `target/release/bundle/` (`.app` and DMG on macOS, MSI and NSIS on Windows). WakFocus opens its settings window; turn notifications and the Kikimeter run in their own always-on-top windows, and your settings are saved in `~/.wakfocus/config.json` (or the macOS Application Support folder). `pnpm tauri dev` runs it with hot reload.
 
+### First launch, step by step
+
+WakFocus opens « Mise en route » the first time and ticks each step when it sees it done. You can close it with « Plus tard » and reopen it from the Diagnostic tab.
+
+1. **Find Wakfu.** The usual install folder is detected. If the game is elsewhere, click « Choisir le dossier de Wakfu » and pick the `Wakfu` folder created by the Ankama Launcher.
+2. **Allow Accessibility** (macOS only). WakFocus needs it to read window names and bring them forward.
+3. **Add the Java option.** In the Ankama Launcher, open Wakfu's settings, tick « Afficher les paramètres utilisateurs avancés », go to the end of the « Options Java » field, type a space and paste the text WakFocus gives you. Close every game window and start the game again: the step ticks once your characters are on screen.
+4. **Start a fight.** As soon as one of your characters has to play, its window comes forward.
+
+To undo it, remove that text from « Options Java » and restart the game. WakFocus never changes a game file ([where its setting lives](docs/features.md#first-launch)).
+
 ## Features
 
 <p align="center"><img src="docs/img/demo.gif" alt="The Kikimeter during a replayed fight: bars filling, the ranking reordering and each character's head reacting to kills, hits and heals" width="520"></p>

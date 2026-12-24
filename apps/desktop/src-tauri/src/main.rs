@@ -534,7 +534,7 @@ fn main() {
             combat_watcher: Arc::clone(&combat_watcher),
             stratfu: Arc::clone(&stratfu),
             journal: Mutex::new(VecDeque::new()),
-            turn_signal: Mutex::new(TurnSignal::new(turn_log::java_option(&turn_log_directory()))),
+            turn_signal: Mutex::new(TurnSignal::new(turn_log_directory().map(|dir| turn_log::java_option(&dir)).unwrap_or_default())),
             turn_follow_sent: Mutex::new(None),
             kikimeter_content_height: Mutex::new(260.0),
             kikimeter_programmatic_position: Mutex::new(None),
@@ -667,6 +667,8 @@ fn main() {
             focus_next_window,
             set_follow_turn,
             get_turn_follow,
+            set_game_dir,
+            finish_setup,
             toggle_notify,
             toggle_notify_end,
             toggle_sound,
@@ -760,6 +762,15 @@ fn start_runtime_tasks(handle: AppHandle) {
         let mut interval = tokio::time::interval(Duration::from_millis(750));
         loop {
             interval.tick().await;
+            let state = snapshot_handle.state::<AppState>();
+            let config = state.config.snapshot();
+            if log_needed(&config)
+                && config.kikimeter.log_path.is_none()
+                && discover_log_file().is_some()
+            {
+                configure_kikimeter_watcher(&snapshot_handle);
+                broadcast_kikimeter(&snapshot_handle, &state);
+            }
             let payload = RuntimeBroadcast {
                 runtime: serialize_runtime(runtime_snapshots.snapshot()),
                 logs: snapshot_handle
@@ -1603,8 +1614,18 @@ fn handle_kikimeter_log_event(
 }
 
 /// WakFocus's own log settings, outside the game's directory.
-fn turn_log_directory() -> PathBuf {
-    turn_log::turn_log_dir(&home_directory().unwrap_or_default())
+fn turn_log_directory() -> std::io::Result<PathBuf> {
+    let home = home_directory().unwrap_or_default();
+    let own = turn_log::turn_log_dir(&home);
+    if turn_log::java_option_is_usable(&own) {
+        return Ok(own);
+    }
+    let user_id = wakfocus_core::private_dir::current_user_id()?;
+    Ok(turn_log::turn_log_location(
+        &home,
+        &wakfocus_core::private_dir::shared_dir(),
+        &user_id,
+    ))
 }
 
 fn home_directory() -> Option<PathBuf> {
@@ -1613,12 +1634,26 @@ fn home_directory() -> Option<PathBuf> {
 
 fn prepare_turn_signal(state: &AppState) {
     let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let candidates = turn_log::game_log_config_candidates(
-        home_directory().as_deref(),
-        local_app_data.as_deref(),
-    );
-    let error = prepare_turn_log(&candidates, &turn_log_directory());
-    state.turn_signal.lock().set_error(error);
+    let config = state.config.snapshot();
+    let candidates = turn_log::game_dir_candidates(local_app_data.as_deref());
+    let game = turn_log::find_game_dir(config.game_dir.as_deref(), &candidates);
+    let error = if log_needed_for_turns(&config) {
+        match turn_log_directory() {
+            Ok(dir) => prepare_turn_log(
+                game.as_deref(),
+                &dir,
+                &turn_log::turn_log_dir(&home_directory().unwrap_or_default()),
+            ),
+            Err(error) => Some(format!(
+                "Impossible de préparer le réglage du signal : {error}"
+            )),
+        }
+    } else {
+        None
+    };
+    let mut signal = state.turn_signal.lock();
+    signal.set_game_dir(game.as_deref());
+    signal.set_error(error);
 }
 
 fn turn_follow_payload(state: &AppState) -> TurnFollowPayload {
@@ -2855,10 +2890,28 @@ fn set_follow_turn(
 
 #[tauri::command]
 fn get_turn_follow(state: State<'_, AppState>) -> TurnFollowPayload {
-    if log_needed_for_turns(&state.config.snapshot()) {
-        prepare_turn_signal(&state);
-    }
+    prepare_turn_signal(&state);
     turn_follow_payload(&state)
+}
+
+#[tauri::command]
+fn set_game_dir(
+    path: String,
+    state: State<'_, AppState>,
+    app_handle: AppHandle,
+) -> Result<TurnFollowPayload, String> {
+    let dir = turn_log::game_dir_in(Path::new(&path)).ok_or_else(|| "Wakfu n'est pas dans ce dossier. Choisissez le dossier « Wakfu » créé par l'Ankama Launcher.".to_string())?;
+    state.config.set_game_dir(Some(dir));
+    prepare_turn_signal(&state);
+    let payload = broadcast_turn_follow(&app_handle);
+    broadcast_config(&app_handle, &state.config);
+    Ok(payload)
+}
+
+#[tauri::command]
+fn finish_setup(state: State<'_, AppState>, app_handle: AppHandle) -> UserConfig {
+    state.config.finish_setup();
+    broadcast_config(&app_handle, &state.config)
 }
 
 #[tauri::command]

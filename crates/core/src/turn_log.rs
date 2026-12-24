@@ -25,33 +25,51 @@ pub fn java_option_is_usable(dir: &Path) -> bool {
     !option.chars().any(char::is_whitespace)
 }
 
-pub fn game_log_config_candidates(
-    _home: Option<&Path>,
-    local_app_data: Option<&Path>,
-) -> Vec<PathBuf> {
+pub fn game_dir_candidates(local_app_data: Option<&Path>) -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let _ = local_app_data;
-        vec![PathBuf::from("/Applications/Ankama/Wakfu/log4j.properties")]
+        vec![PathBuf::from("/Applications/Ankama/Wakfu")]
     }
     #[cfg(target_os = "windows")]
     {
         let mut paths = Vec::new();
         if let Some(local) = local_app_data {
-            paths.push(local.join("Ankama").join("Wakfu").join("log4j.properties"));
+            paths.push(local.join("Ankama/Wakfu"));
         }
-        paths.push(PathBuf::from(
-            r"C:\Program Files\Ankama\Wakfu\log4j.properties",
-        ));
-        paths.push(PathBuf::from(
-            r"C:\Program Files (x86)\Ankama\Wakfu\log4j.properties",
-        ));
+        paths.push(PathBuf::from(r"C:\Program Files\Ankama\Wakfu"));
+        paths.push(PathBuf::from(r"C:\Program Files (x86)\Ankama\Wakfu"));
         paths
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = local_app_data;
         Vec::new()
+    }
+}
+
+pub fn game_dir_in(chosen: &Path) -> Option<PathBuf> {
+    [
+        chosen.to_path_buf(),
+        chosen.join("Wakfu"),
+        chosen.join("Ankama/Wakfu"),
+    ]
+    .into_iter()
+    .find(|dir| dir.join("log4j.properties").is_file())
+}
+
+pub fn find_game_dir(chosen: Option<&Path>, candidates: &[PathBuf]) -> Option<PathBuf> {
+    chosen
+        .and_then(game_dir_in)
+        .or_else(|| candidates.iter().find_map(|p| game_dir_in(p)))
+}
+
+pub fn turn_log_location(home: &Path, shared: &Path, user_id: &str) -> PathBuf {
+    let own = turn_log_dir(home);
+    if java_option_is_usable(&own) {
+        own
+    } else {
+        shared.join(format!("WakFocus-{user_id}"))
     }
 }
 
@@ -251,6 +269,25 @@ mod tests {
     }
 
     #[test]
+    fn selected_game_and_private_location() {
+        let tmp = Temp::new();
+        let game = tmp.0.join("Ankama/Wakfu");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("log4j.properties"), b"original").unwrap();
+        assert_eq!(game_dir_in(&tmp.0), Some(game.clone()));
+        assert_eq!(find_game_dir(Some(&tmp.0), &[]), Some(game.clone()));
+        assert_eq!(
+            find_game_dir(Some(&tmp.0.join("missing")), &[game.clone()]),
+            Some(game)
+        );
+        let shared = tmp.0.join("shared");
+        assert_eq!(
+            turn_log_location(&tmp.0.join("a b"), &shared, "123"),
+            shared.join("WakFocus-123")
+        );
+    }
+
+    #[test]
     fn turn_log_paths_and_options() {
         #[cfg(not(windows))]
         let dir = Path::new("/tmp/example");
@@ -266,17 +303,16 @@ mod tests {
         assert!(!java_option_is_usable(Path::new("/tmp/a\tb")));
         #[cfg(target_os = "macos")]
         assert_eq!(
-            game_log_config_candidates(None, None),
-            vec![PathBuf::from("/Applications/Ankama/Wakfu/log4j.properties")]
+            game_dir_candidates(None),
+            vec![PathBuf::from("/Applications/Ankama/Wakfu")]
         );
         #[cfg(target_os = "windows")]
         assert_eq!(
-            game_log_config_candidates(None, Some(Path::new(r"C:\\Users\\Test\\AppData\\Local")))
-                .len(),
+            game_dir_candidates(Some(Path::new(r"C:\\Users\\Test\\AppData\\Local"))).len(),
             3
         );
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        assert!(game_log_config_candidates(None, None).is_empty());
+        assert!(game_dir_candidates(None).is_empty());
     }
 
     #[test]

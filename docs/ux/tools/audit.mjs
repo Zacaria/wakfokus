@@ -18,7 +18,7 @@ const tabs = [['Paramètres','parametres'],['Kikimeter','kikimeter'],['Statistiq
 const report = { base, surfaces: {}, offline: { pass: true, details: [] }, unstubbed: [], events: [], errors: [] };
 const external = new Set(), allowedExternal = new Set(), unknown = new Set(), events = new Set();
 const browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
-async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false, signal = 'waiting', method = 'journal' } = {}) {
+async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false, signal = 'waiting', method = 'journal', overrides = {} } = {}) {
   const surface = report.surfaces[name] = { checks: {}, errors: [], calls: [], events: [], unstubbed: [] };
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'fr-FR', reducedMotion: motion });
   const page = await ctx.newPage();
@@ -26,7 +26,7 @@ async function open(name, width, height, { theme = 'dark', empty = false, query 
   if (name === 'kikimeter-stratfu') await page.route('**/*', route => { const url = new URL(route.request().url()); return !['127.0.0.1','localhost'].includes(url.hostname) && route.request().resourceType() === 'image' ? route.abort() : route.continue(); });
   page.on('pageerror', e => { surface.errors.push({ type: 'pageerror', message: e.message }); });
   page.on('console', msg => { if (msg.type() === 'error') surface.errors.push({ type: 'console', message: msg.text() }); });
-  await installMock(page, { s: fixture(theme, empty, signal, method), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
+  await installMock(page, { s: fixture(theme, empty, signal, method, overrides), label: query.match(/window=([^&]+)/)?.[1] ?? 'main', overlay });
   try { await page.goto(`${base}/index.html${query ? '?' + query : ''}`, { waitUntil: 'domcontentloaded', timeout: 15000 }); await page.waitForTimeout(1000); }
   catch (e) { surface.errors.push({ type: 'navigation', message: String(e) }); }
   return { page, ctx, surface };
@@ -143,7 +143,7 @@ try {
         const closedAtLaunch = await p.page.getByRole('dialog').count() === 0;
         await p.page.getByRole('button', {name:"Ajouter l'option dans le lanceur"}).click();
         await screenshot(p.surface,p.page,`signal-instructions-${theme}.png`);
-        await p.page.getByRole('button', {name:'Fermer', exact:true}).click();
+        await p.page.getByRole('button', {name:'Plus tard', exact:true}).click();
         return {pass: closedAtLaunch, details:{closedAtLaunch}};
       });
       await screenshot(p.surface,p.page,`signal-${signal}-${theme}.png`);
@@ -152,6 +152,30 @@ try {
       });
       await finish(p, `signal-${signal}-${theme}`);
     }
+    const setupStates = {
+      game: { turnFollow:{game_dir:null, signal:'missing'} },
+      accessibility: { runtime:{permission:'accessibility_required'}, turnFollow:{signal:'missing'} },
+      java: { turnFollow:{signal:'missing'} },
+      done: { turnFollow:{signal:'received', last_character:'Fae-Lin', last_turn_at:'2026-12-22T12:30:00Z'} },
+    };
+    for (const theme of ['dark','light']) for (const [w,h] of [[1040,720],[820,620],[390,800]]) for (const [state, overrides] of Object.entries(setupStates)) {
+      const name = `setup-${state}-${theme}-${w}`;
+      const p = await open(name,w,h,{theme,overrides:{...overrides,config:{setup_done:false}}});
+      await check(p.surface,'startup',async () => ({pass:await p.page.getByRole('dialog',{name:'Mise en route'}).isVisible(),details:'First run opens setup'}));
+      await check(p.surface,'step',async () => { const expected={game:'Trouver Wakfu',accessibility:"Autoriser l'accessibilité",java:"Ajouter l'option Java"}[state]; const button=expected && p.page.getByRole('button',{name:new RegExp(expected)}); const expanded=button ? await button.getAttribute('aria-expanded') : null; const done=state !== 'done' || await p.page.getByRole('button',{name:'Terminer'}).isVisible(); return {pass:done && (!button || expanded==='true'),details:{expected,expanded,done}}; });
+      await screenshot(p.surface,p.page,`${name}.png`);
+      await measurements(p.surface,p.page,false);
+      await check(p.surface,'modal',async () => p.page.evaluate(() => { const d=document.querySelector('[role=dialog]'), r=d?.getBoundingClientRect(); return {pass:!!d && !!document.querySelector('[inert]') && d.contains(document.activeElement) && r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth,details:{rect:r?.toJSON(),active:document.activeElement?.tagName}}; }));
+      if (state !== 'done') await check(p.surface,'later',async () => { await p.page.getByRole('button',{name:'Plus tard'}).click(); await p.page.getByRole('dialog').waitFor({state:'detached'}); return {pass:await p.page.getByRole('dialog').count()===0 && (await p.page.evaluate(()=>window.__audit.calls)).includes('finish_setup'),details:'Plus tard persists and closes'}; });
+      else await check(p.surface,'finish',async () => { await p.page.getByRole('button',{name:'Terminer'}).click(); await p.page.getByRole('dialog').waitFor({state:'detached'}); return {pass:await p.page.getByRole('dialog').count()===0 && (await p.page.evaluate(()=>window.__audit.calls)).includes('finish_setup'),details:'Terminer persists and closes'}; });
+      await finish(p,name);
+    }
+    const esc = await open('setup-escape',1040,720,{overrides:{config:{setup_done:false},turnFollow:{game_dir:null,signal:'missing'}}});
+    await check(esc.surface,'escape',async () => { await esc.page.keyboard.press('Escape'); await esc.page.getByRole('dialog').waitFor({state:'detached'}); return {pass:await esc.page.getByRole('dialog').count()===0 && (await esc.page.evaluate(()=>window.__audit.calls)).includes('finish_setup'),details:'Escape persists and closes'}; }); await finish(esc,'setup-escape');
+    const progress = await open('setup-progress',1040,720,{overrides:{config:{setup_done:false},turnFollow:{game_dir:null,signal:'missing'}}});
+    await check(progress.surface,'poll',async () => { const p=progress.page; const before=(await p.evaluate(()=>window.__audit.calls.filter(c=>c==='get_turn_follow').length)); await p.evaluate(()=>window.__setTurn({game_dir:'/demo/Wakfu'})); await p.waitForTimeout(2300); const expanded=await p.getByRole('button',{name:/Ajouter l'option Java/}).getAttribute('aria-expanded'); const after=(await p.evaluate(()=>window.__audit.calls.filter(c=>c==='get_turn_follow').length)); return {pass:expanded==='true' && after>before,details:{expanded,before,after}}; }); await finish(progress,'setup-progress');
+    const focus = await open('setup-focus',1040,720,{signal:'missing'});
+    await check(focus.surface,'focus',async () => { const p=focus.page, opener=p.getByRole('button',{name:"Ajouter l'option dans le lanceur"}); await opener.click(); const expanded=await p.getByRole('button',{name:/Ajouter l'option Java/}).getAttribute('aria-expanded'); await p.keyboard.press('Escape'); await p.getByRole('dialog').waitFor({state:'detached'}); const restored=await opener.evaluate(e=>document.activeElement===e); return {pass:expanded==='true' && restored,details:{expanded,restored}}; }); await finish(focus,'setup-focus');
     const p = await open('keyboard',1280,800);
     await check(p.surface,'keyboard',async () => {
       const steps = []; const record = async (step,id) => { const v = await p.page.evaluate(() => ({ hash:location.hash, selected:document.querySelector('[role=tab][aria-selected=true]')?.textContent?.trim(), focused:document.activeElement?.textContent?.trim(), focusedRole:document.activeElement?.getAttribute('role') })); const label = tabs.find(t=>t[1]===id)[0]; steps.push({step,expected:id,...v,pass:v.hash===`#onglet=${id}` && (label==='Journal' ? /^(Journal|Logs)$/.test(v.selected||'') : v.selected===label) && (step==='back' || v.focused===v.selected && v.focusedRole==='tab')}); };
