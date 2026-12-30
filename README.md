@@ -18,11 +18,15 @@ A desktop companion for Wakfu multi-accounting on macOS and Windows: it tells yo
 
 ## Install
 
+**macOS on Apple silicon:** [download the latest release](https://github.com/Zacaria/wakfokus/releases/latest), unzip it and move WakFocus to Applications.
+
+**Windows, or from source:** with Node.js 18+, pnpm and Rust 1.78+:
+
 ```bash
 cd apps/desktop && pnpm install && pnpm tauri build
 ```
 
-Check [GitHub Releases](https://github.com/Zacaria/wakfokus/releases) for downloads. There is no published binary yet: build it from source with Node.js 18+, pnpm and Rust 1.78+. The bundles land in `target/release/bundle/` (`.app` and DMG on macOS, MSI and NSIS on Windows). WakFocus opens its settings window; turn notifications and the Kikimeter run in their own always-on-top windows, and your settings are saved in `~/.wakfocus/config.json` (or the macOS Application Support folder). `pnpm tauri dev` runs it with hot reload.
+The bundles land in `target/release/bundle/` (`.app` and DMG on macOS, MSI and NSIS on Windows). WakFocus opens its settings window; turn notifications and the Kikimeter run in their own always-on-top windows, and your settings are saved in `~/.wakfocus/config.json` (or the macOS Application Support folder). `pnpm tauri dev` runs it with hot reload.
 
 ### First launch, step by step
 
