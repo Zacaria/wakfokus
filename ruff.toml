@@ -1,0 +1,2 @@
+# The Java application is a third-party reference copy, not project code.
+extend-exclude = ["reference/java-app"]

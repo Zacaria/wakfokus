@@ -1,0 +1,24 @@
+commit-msg:
+  jobs:
+    - name: commitlint
+      run: npx --yes --package @commitlint/cli@21.3.0 --package @commitlint/config-conventional@21.3.0 commitlint --edit {1}
+pre-commit:
+  parallel: true
+  jobs:
+    - name: ruff
+      glob: "*.py"
+      run: uvx ruff@0.17.8 check --force-exclude {staged_files}
+    - name: biome
+      glob: "*.{js,mjs,cjs,jsx,ts,tsx,svelte,css,html,svg,json}"
+      run: npx --yes @biomejs/biome@2.6.12 lint --no-errors-on-unmatched {staged_files}
+pre-push:
+  parallel: true
+  jobs:
+    - name: ruff
+      run: uvx ruff@0.17.8 check .
+    - name: biome
+      run: npx --yes @biomejs/biome@2.6.12 lint .
+    - name: clippy
+      only:
+        - os: darwin
+      run: mkdir -p apps/desktop/dist && cargo clippy --workspace --locked --all-targets -- -D warnings

@@ -14,9 +14,9 @@
     {/if}
   </div>
   {#if toast.action}
-    <button class="min-h-[44px] rounded-md border border-current px-3 font-semibold" on:click={() => { toast.action?.run(); dismiss(toast.id); }}>{toast.action.label}</button>
+    <button type="button" class="min-h-[44px] rounded-md border border-current px-3 font-semibold" on:click={() => { toast.action?.run(); dismiss(toast.id); }}>{toast.action.label}</button>
   {/if}
-  <button aria-label="Fermer" class="min-h-[44px] min-w-[44px] text-sm opacity-80 transition hover:opacity-100" on:click={() => dismiss(toast.id)}>
+  <button type="button" aria-label="Fermer" class="min-h-[44px] min-w-[44px] text-sm opacity-80 transition hover:opacity-100" on:click={() => dismiss(toast.id)}>
     ×
   </button>
 </div>

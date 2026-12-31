@@ -7,8 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
-from PIL import Image, ImageDraw
 import smiley
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
@@ -50,7 +50,7 @@ def placer(rest, icon):
 
 
 def render(code, anim, eyes, step=STEP):
-    kw = dict(eyes=eyes, step=step)
+    kw = {"eyes": eyes, "step": step}
     normal = smiley.frames(code, anim, **kw)
     hair = smiley.frames(code, anim, hair=(0, 0, 0), **kw)
     skin = smiley.frames(code, anim, skin=(0, 0, 0), **kw)
@@ -97,7 +97,7 @@ def colours(triple, tinted, references):
             continue
         shade = np.clip(rgb[select] / (ref * chroma), 1 / 255, 1)
         c = np.clip(np.median(tinted[select] / shade, axis=0), 0, 255).round().astype(int)
-        result.append('#%02x%02x%02x' % tuple(c))
+        result.append('#{:02x}{:02x}{:02x}'.format(*c))
     return result
 
 

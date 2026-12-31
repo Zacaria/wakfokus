@@ -76,7 +76,7 @@
     <div class="flex items-center gap-2">
       <p class="notice-title min-w-0 flex-1 truncate" title={currentName === "En attente…" ? "En attente du prochain tour" : describeEvent("player_turn", currentName)}>{currentName === "En attente…" ? "En attente du prochain tour" : describeEvent("player_turn", currentName)}</p>
       <div class="flex shrink-0 items-center gap-1">
-        <button
+        <button type="button"
           class="notice-button"
           on:click={() => void focusNextWindow().catch(error => noticeError = String(error))}
         >
@@ -85,7 +85,6 @@
         <div
           class="drag-handle inline-flex items-center gap-1 rounded-full bg-primary/20 px-2 py-1 text-[11px] text-primary shadow-sm"
           data-tauri-drag-region
-          aria-label="Déplacer la notification"
           title="Déplacer la notification"
         >
           <span data-tauri-drag-region class="text-xs">::</span>

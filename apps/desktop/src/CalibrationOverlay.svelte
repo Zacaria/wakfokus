@@ -429,11 +429,12 @@ import { appWindow } from '@tauri-apps/api/window';
     <div class="mt-3 space-y-2">
       <div>
         <p class="text-xs uppercase tracking-wide text-muted-foreground">Coordonnées</p>
-        <div class="zone-tabs flex items-center gap-1" aria-label="Zone à calibrer">
-          <button aria-pressed={target === 'pass'} on:click={() => selectTarget('pass')}>Passer</button>
-          <button aria-pressed={target === 'name'} on:click={() => selectTarget('name')}>Nom</button>
-          <button aria-pressed={target === "timeline"} on:click={() => selectTarget("timeline")}>Initiative</button>
-          <button aria-pressed={target === "pa_pm"} on:click={() => selectTarget("pa_pm")}>PA/PM</button>
+        <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+        <div role="group" class="zone-tabs flex items-center gap-1" aria-label="Zone à calibrer">
+          <button type="button" aria-pressed={target === 'pass'} on:click={() => selectTarget('pass')}>Passer</button>
+          <button type="button" aria-pressed={target === 'name'} on:click={() => selectTarget('name')}>Nom</button>
+          <button type="button" aria-pressed={target === "timeline"} on:click={() => selectTarget("timeline")}>Initiative</button>
+          <button type="button" aria-pressed={target === "pa_pm"} on:click={() => selectTarget("pa_pm")}>PA/PM</button>
         </div>
       </div>
       <div class="grid grid-cols-2 gap-2">

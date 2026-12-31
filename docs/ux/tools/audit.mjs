@@ -19,7 +19,7 @@ const report = { base, surfaces: {}, offline: { pass: true, details: [] }, unstu
 const external = new Set(), allowedExternal = new Set(), unknown = new Set(), events = new Set();
 const browser = await pw.chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium', args: ['--no-sandbox'] });
 async function open(name, width, height, { theme = 'dark', empty = false, query = '', motion = 'no-preference', overlay = false, signal = 'waiting', method = 'journal', overrides = {} } = {}) {
-  const surface = report.surfaces[name] = { checks: {}, errors: [], calls: [], events: [], unstubbed: [] };
+  const surface = { checks: {}, errors: [], calls: [], events: [], unstubbed: [] }; report.surfaces[name] = surface;
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'fr-FR', reducedMotion: motion });
   const page = await ctx.newPage();
   page.on('request', req => { try { const u = new URL(req.url()); if (['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) && !['127.0.0.1','localhost'].includes(u.hostname)) (name === 'kikimeter-stratfu' && req.resourceType() === 'image' ? allowedExternal : external).add(req.url()); } catch {} });
@@ -46,7 +46,7 @@ async function renderCheck(page) {
 }
 async function finish({page,ctx,surface}, name) {
   await check(surface, 'render', () => renderCheck(page));
-  try { const a = await page.evaluate(() => window.__audit); if (a) { Object.assign(surface, a); a.unstubbed.forEach(x => unknown.add(x)); a.events.forEach(x => events.add(x)); } } catch (e) { surface.errors.push({ type: 'collection', message: String(e) }); }
+  try { const a = await page.evaluate(() => window.__audit); if (a) { Object.assign(surface, a); a.unstubbed.forEach(x => { unknown.add(x); }); a.events.forEach(x => { events.add(x); }); } } catch (e) { surface.errors.push({ type: 'collection', message: String(e) }); }
   surface.checks.errors = { pass: !surface.errors.some(e => e.type === 'pageerror' || e.type === 'navigation' || e.type === 'collection'), details: surface.errors };
   surface.checks.unstubbed = { pass: surface.unstubbed.length === 0, details: surface.unstubbed };
   surface.pass = Object.values(surface.checks).every(c => c.pass);
@@ -103,7 +103,7 @@ try {
       const p = await open(`main-${theme}-${w}`,w,h,{theme});
       // Each tab is independently named and checked, even if a click fails.
       for (const [label,id] of tabs) {
-        const name = `main-${theme}-${w}-${id}`, s = report.surfaces[name] = { checks:{}, errors:p.surface.errors, calls:[], events:[], unstubbed:[] };
+        const name = `main-${theme}-${w}-${id}`, s = { checks:{}, errors:p.surface.errors, calls:[], events:[], unstubbed:[] }; report.surfaces[name] = s;
         await check(s,'tab',async () => { const semantic = await clickTab(p.page,label); return {pass:semantic,details:semantic ? label : `${label}: role=tab missing; clicked legacy button`}; });
         await check(s,'theme',async () => { const classes = await p.page.locator('html').getAttribute('class'); return {pass:(classes || '').split(/\s+/).includes(theme),details:{expected:theme,classes}}; });
         if ([1040,1280].includes(w)) await check(s,'noscroll',() => p.page.evaluate((id) => {
@@ -126,7 +126,7 @@ try {
     for (const theme of ['dark','light']) for (const [w,h] of [[1280,800],[1040,720],[820,620],[390,800]]) {
       const p = await open(`ocr-${theme}-${w}`, w,h,{theme,method:'ocr'});
       for (const [label,id] of [['Paramètres','parametres'],['OCR','ocr'],['Diagnostic','diagnostic']]) {
-        const name = `ocr-${theme}-${w}-${id}`, s = report.surfaces[name] = {checks:{}, errors:p.surface.errors, calls:[],events:[],unstubbed:[]};
+        const name = `ocr-${theme}-${w}-${id}`, s = {checks:{}, errors:p.surface.errors, calls:[],events:[],unstubbed:[]}; report.surfaces[name] = s;
         await check(s,'tab',async () => ({pass:await clickTab(p.page,label),details:label}));
         if ([1040,1280].includes(w) && id !== 'ocr') await check(s,'noscroll',() => p.page.evaluate(() => { const panel=document.querySelector('[role=tabpanel]:not([hidden])'); return {pass:!!panel && panel.scrollHeight <= panel.clientHeight+1,details:{scrollHeight:panel?.scrollHeight,clientHeight:panel?.clientHeight}}; }));
         await screenshot(s,p.page,`${name}.png`); await measurements(s,p.page,true); await check(s,'render',() => renderCheck(p.page));

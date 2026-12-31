@@ -17,7 +17,7 @@
   class={cn('inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap px-4 text-sm font-medium transition-colors', current === value ? 'text-foreground' : 'text-muted-foreground hover:text-foreground', className)}
   on:click={() => ctx.setValue(value)}>
   <slot />
-  {#if badge > 0}<span class="badge" aria-label={`${badge} en attente`}>{badge}</span>{/if}
+  {#if badge > 0}<span role="img" class="badge" aria-label={`${badge} en attente`}>{badge}</span>{/if}
 </button>
 <style>
 .badge { border-radius: 999px; padding: 1px 7px; color: hsl(var(--primary-foreground)); background: hsl(var(--primary)); font-size: 0.75rem; }

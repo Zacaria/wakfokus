@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.environ["WAKFU_MOD_DIR"])
-import wakfu_mod as w  # noqa: E402
-from PIL import Image  # noqa: E402
+import wakfu_mod as w
+from PIL import Image
 
 SM = Path(os.environ.get("KIKI_FACES_GAME_DIR", ".")) / "sm"
 SCALE = 2.3

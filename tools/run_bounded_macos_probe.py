@@ -6,10 +6,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 APP = Path("/Applications/WakFocus.app")
 EXECUTABLE = APP / "Contents/MacOS/WakFocus"

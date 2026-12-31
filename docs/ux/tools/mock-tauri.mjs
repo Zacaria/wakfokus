@@ -34,7 +34,7 @@ export function installMock(page, { s, label, overlay }) {
     window.__audit = { calls: [], unstubbed: [], events: [] };
     window.__handlers = {};
     window.__setTurn = (changes) => Object.assign(s.turnFollow, changes);
-    window.__emitAudit = (event, payload) => (window.__handlers[event] || []).forEach(id => window[`_${id}`]?.({event, id: 1, payload}));
+    window.__emitAudit = (event, payload) => (window.__handlers[event] || []).forEach(id => { window[`_${id}`]?.({event, id: 1, payload}); });
     window.__TAURI_IPC__ = m => {
       let r = null; const c = m.cmd; window.__audit.calls.push(c);
       if (c === 'get_initial_state') r = s.initial;
@@ -58,7 +58,7 @@ export function installMock(page, { s, label, overlay }) {
       else if (c === 'get_dungeon_catalog') r = JSON.stringify({ generatedAt: '', dungeons: [] });
       else if (c === 'get_monster_sheets') r = JSON.stringify({ monsters: {} });
       else if (['get_stratfu_state','select_dungeon','refresh_dungeon_catalog'].includes(c)) r = { dungeonSlug: null, manual: false, monsters: [], monsterData: { generatedAt:'', fetchedAt:null, checkedAt:null, status:'seed', message:'' }, catalog: { version:'', generatedAt:'', fetchedAt:null, checkedAt:null, status:'seed', message:'' } };
-      else if (c === 'tauri') { if (m.__tauriModule === 'Event') { if (m.message?.event) window.__audit.events.push(m.message.event); if (m.message?.cmd === 'listen') (window.__handlers[m.message.event] ||= []).push(m.message.handler); r = 1; } }
+      else if (c === 'tauri') { if (m.__tauriModule === 'Event') { if (m.message?.event) window.__audit.events.push(m.message.event); if (m.message?.cmd === 'listen') { window.__handlers[m.message.event] ||= []; window.__handlers[m.message.event].push(m.message.handler); } r = 1; } }
       else window.__audit.unstubbed.push(c);
       setTimeout(() => window[`_${m.callback}`]?.(r), 0);
     };

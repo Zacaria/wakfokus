@@ -14,7 +14,7 @@ import re
 import sys
 import unicodedata
 
-ENTRY = re.compile(r"^\s*'((?:[^'\\]|\\.)+)':\s*\{(.*)\},?\s*$", re.M)
+ENTRY = re.compile(r"^\s*'((?:[^'\\]|\\.)+)':\s*\{(.*)\},?\s*$", re.MULTILINE)
 HINT = re.compile(r"(damage|heal|armor):\[(\d+),'((?:[^'\\]|\\.)*)'\]")
 KINDS = {"damage": "Damage", "heal": "Heal", "armor": "Armor"}
 
@@ -25,7 +25,8 @@ def fold(value):
 
 
 def main(source, output):
-    text = open(source, encoding="utf-8").read()
+    with open(source, encoding="utf-8") as source_file:
+        text = source_file.read()
     block = text[text.index("var EFFECT_HINTS") :]
     block = block[: block.index("};")]
     rows = []

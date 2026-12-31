@@ -22,6 +22,6 @@ export function installDither(root: HTMLElement = document.documentElement): voi
     // `--accent` is a shadcn HSL triple in the app; the brand turquoise lives in `--wakfu-accent`.
     const color = computed.getPropertyValue(name === 'accent' ? '--wakfu-accent' : `--${name}`).trim();
     if (!color) continue;
-    [4, 8, 12].forEach((level, i) => root.style.setProperty(`--dz-${name}-${i + 1}`, ditherUrl(color, level)));
+    [4, 8, 12].forEach((level, i) => { root.style.setProperty(`--dz-${name}-${i + 1}`, ditherUrl(color, level)); });
   }
 }

@@ -17,7 +17,8 @@ from PIL import Image
 
 
 def main(webroot, catalog_path, out_dir):
-    catalog = json.load(open(catalog_path, encoding="utf-8"))
+    with open(catalog_path, encoding="utf-8") as catalog_file:
+        catalog = json.load(catalog_file)
     paths = set()
     for dungeon in catalog["dungeons"]:
         paths.add(dungeon["icon"])
