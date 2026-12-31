@@ -264,7 +264,7 @@ fn resolve_base_dir() -> PathBuf {
         dir.push("Application Support");
         dir.push("WakFocus");
         fs::create_dir_all(&dir).expect("unable to create WakFocus app support folder");
-        return dir;
+        dir
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -1019,11 +1019,7 @@ fn downsample_grayscale(
                     count += 1;
                 }
             }
-            let avg = if count == 0 {
-                0
-            } else {
-                ((sum / count) / 3) as u8
-            };
+            let avg = (sum.checked_div(count).unwrap_or(0) / 3) as u8;
             out.push(avg);
         }
     }
