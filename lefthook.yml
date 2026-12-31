@@ -7,17 +7,23 @@ pre-commit:
   jobs:
     - name: ruff
       glob: "*.py"
-      run: uvx ruff@0.17.8 check --force-exclude {staged_files}
+      run: uvx ruff@0.17.8 format --force-exclude {staged_files} && uvx ruff@0.17.8 check --force-exclude {staged_files}
+      stage_fixed: true
     - name: biome
       glob: "*.{js,mjs,cjs,jsx,ts,tsx,svelte,css,html,svg,json}"
-      run: npx --yes @biomejs/biome@2.6.12 lint --no-errors-on-unmatched {staged_files}
+      run: npx --yes @biomejs/biome@2.6.12 format --write --no-errors-on-unmatched {staged_files} && npx --yes @biomejs/biome@2.6.12 lint --no-errors-on-unmatched {staged_files}
+      stage_fixed: true
 pre-push:
   parallel: true
   jobs:
     - name: ruff
-      run: uvx ruff@0.17.8 check .
+      run: uvx ruff@0.17.8 check . && uvx ruff@0.17.8 format --check .
     - name: biome
-      run: npx --yes @biomejs/biome@2.6.12 lint .
+      run: npx --yes @biomejs/biome@2.6.12 ci .
+    - name: rustfmt
+      only:
+        - run: command -v cargo >/dev/null
+      run: cargo fmt --all -- --check
     - name: clippy
       only:
         - run: test "$(uname -s)" = Darwin && command -v cargo >/dev/null && command -v xcrun >/dev/null

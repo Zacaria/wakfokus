@@ -79,8 +79,4 @@ Your combat log stays on your machine: the Kikimeter reads it locally, and raw l
 
 ## Releases
 
-Publish GitHub releases with generated release notes:
-
-```sh
-gh release create <tag> --generate-notes
-```
+See [CHANGELOG.md](CHANGELOG.md) for published versions and [CONTRIBUTING.md](CONTRIBUTING.md#releases) for the release steps.
