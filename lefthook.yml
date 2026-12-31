@@ -20,5 +20,5 @@ pre-push:
       run: npx --yes @biomejs/biome@2.6.12 lint .
     - name: clippy
       only:
-        - os: darwin
+        - run: test "$(uname -s)" = Darwin && command -v cargo >/dev/null && command -v xcrun >/dev/null
       run: mkdir -p apps/desktop/dist && cargo clippy --workspace --locked --all-targets -- -D warnings

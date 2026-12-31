@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(game_dir_in(&tmp.0), Some(game.clone()));
         assert_eq!(find_game_dir(Some(&tmp.0), &[]), Some(game.clone()));
         assert_eq!(
-            find_game_dir(Some(&tmp.0.join("missing")), &[game.clone()]),
+            find_game_dir(Some(&tmp.0.join("missing")), std::slice::from_ref(&game)),
             Some(game)
         );
         let shared = tmp.0.join("shared");

@@ -79,6 +79,7 @@ mod imp {
         }
     }
 
+    #[derive(Default)]
     pub struct MacPlatform {
         window_pids: Mutex<HashMap<u64, i32>>,
         window_origins: Mutex<HashMap<u64, (i32, i32)>>,
@@ -1271,6 +1272,7 @@ mod imp {
 pub use imp::{ensure_accessibility_permission, ensure_screen_capture_permission, MacPlatform};
 
 #[cfg(not(target_os = "macos"))]
+#[derive(Default)]
 pub struct MacPlatform;
 
 #[cfg(not(target_os = "macos"))]
