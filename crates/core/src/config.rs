@@ -667,8 +667,10 @@ fn load_config_from_disk(paths: &ConfigPaths) -> Result<UserConfig> {
 fn save_config(path: &Path, config: &UserConfig) -> Result<()> {
     let data = serde_json::to_string_pretty(config)?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, data).with_context(|| format!("unable to write temp config at {}", tmp.display()))?;
-    fs::rename(&tmp, path).with_context(|| format!("unable to replace config at {}", path.display()))
+    fs::write(&tmp, data)
+        .with_context(|| format!("unable to write temp config at {}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("unable to replace config at {}", path.display()))
 }
 
 fn migrate_legacy_properties(path: &Path) -> Result<Option<UserConfig>> {
@@ -1284,10 +1286,8 @@ mod tests {
 
     #[test]
     fn corrupt_config_is_backed_up_before_defaults_are_written() {
-        let dir = std::env::temp_dir().join(format!(
-            "wakfokus-corrupt-config-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("wakfokus-corrupt-config-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let config_file = dir.join("config.json");
@@ -1304,7 +1304,11 @@ mod tests {
         let _store = ConfigStore::load_with_paths(paths).unwrap();
 
         let backup = dir.join("config.json.bak");
-        assert!(backup.exists(), "expected corrupt config backup at {}", backup.display());
+        assert!(
+            backup.exists(),
+            "expected corrupt config backup at {}",
+            backup.display()
+        );
         assert_eq!(fs::read(&backup).unwrap(), raw);
         let written = fs::read_to_string(&config_file).unwrap();
         let _: UserConfig = serde_json::from_str(&written).unwrap();

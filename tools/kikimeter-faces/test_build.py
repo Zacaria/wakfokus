@@ -1,4 +1,5 @@
 """Regression tests for relative-chroma head shading and compositing."""
+
 import unittest
 
 import build
@@ -24,11 +25,10 @@ class RelativeChromaTest(unittest.TestCase):
         shading = np.array(rows[2])[0]
         self.assertAlmostEqual(int(shading[0, 0]), int(shading[0, 1]), delta=1)
         self.assertGreater(int(shading[1, 0]), int(shading[1, 1]))
-        for colour in ('#e0b090', '#8d5524'):
+        for colour in ("#e0b090", "#8d5524"):
             pixels = np.array(build.composite(rows, None, colour))[0, :, :3].astype(float)
             # Red is retained while green/blue are reduced relative to rest.
-            self.assertGreater(pixels[1, 0] / max(1, pixels[1, 1]),
-                               pixels[0, 0] / max(1, pixels[0, 1]))
+            self.assertGreater(pixels[1, 0] / max(1, pixels[1, 1]), pixels[0, 0] / max(1, pixels[0, 1]))
 
     def test_strong_effect_is_preserved_in_base(self):
         rest = triple([(160, 120, 100), (160, 120, 100)])
@@ -37,7 +37,7 @@ class RelativeChromaTest(unittest.TestCase):
         rows = build.layers(blush, build.refs(rest), lambda im: im, original)
         self.assertEqual(np.array(rows[0])[0, 0, 3], 0)
         self.assertEqual(np.array(rows[2])[0, 1, 3], 0)
-        for colour in ('#e0b090', '#8d5524'):
+        for colour in ("#e0b090", "#8d5524"):
             pixel = np.array(build.composite(rows, None, colour))[0, 1]
             np.testing.assert_array_equal(pixel, [210, 80, 75, 255])
 
@@ -50,5 +50,5 @@ class RelativeChromaTest(unittest.TestCase):
         np.testing.assert_allclose(result[0, :, :3], np.array(tinted)[0, :, :3], atol=2)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

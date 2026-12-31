@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const source = (name: string) => readFileSync(new URL(`../${name}.svelte`, import.meta.url), 'utf8');
+const source = (name: string) =>
+  readFileSync(new URL(`../${name}.svelte`, import.meta.url), 'utf8');
 
 test('Kikimeter garde les maxima indépendants et une animation ralentie', () => {
   const meter = source('Kikimeter');
@@ -36,9 +37,10 @@ test('Kikimeter : jauges pleines sans trame, pour lire le chiffre', () => {
   assert.doesNotMatch(app, /--bar-dither|\.history-bar::after/);
 });
 
-test('Kikimeter : poignée dans la barre d\'outils, entre la navigation et les boutons, sans chevauchement', () => {
+test("Kikimeter : poignée dans la barre d'outils, entre la navigation et les boutons, sans chevauchement", () => {
   const meter = source('Kikimeter');
-  const toolbar = meter.match(/<div class="meter-toolbar"[\s\S]*?<section class="ranked">/)?.[0] ?? '';
+  const toolbar =
+    meter.match(/<div class="meter-toolbar"[\s\S]*?<section class="ranked">/)?.[0] ?? '';
   const nav = toolbar.indexOf('class="history-nav"');
   const handle = toolbar.indexOf('class="overlay-drag-handle"');
   const tail = toolbar.indexOf('class="toolbar-tail"');
@@ -48,7 +50,13 @@ test('Kikimeter : poignée dans la barre d\'outils, entre la navigation et les b
 
 test('Kikimeter : boutons discrets (26 px) et têtes de 40 px', () => {
   const meter = source('Kikimeter');
-  assert.match(meter, /\.overlay-drag-handle, \.next-window, \.history-arrow \{[^}]*width: 26px;[^}]*height: 26px;/);
+  assert.match(
+    meter,
+    /\.overlay-drag-handle, \.next-window, \.history-arrow \{[^}]*width: 26px;[^}]*height: 26px;/,
+  );
   assert.match(meter, /<KikiHead className="class-face" size=\{40\}/);
-  assert.match(meter, /:global\(\.class-face\), \.class-fallback \{ width: 40px; height: 40px; flex: 0 0 40px; \}/);
+  assert.match(
+    meter,
+    /:global\(\.class-face\), \.class-fallback \{ width: 40px; height: 40px; flex: 0 0 40px; \}/,
+  );
 });

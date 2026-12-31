@@ -23,9 +23,7 @@ RELAUNCH_GRACE_SECONDS = 3.0
 
 
 def matching_wakfocus_pids() -> list[int]:
-    result = subprocess.run(
-        ["pgrep", "-x", "WakFocus"], capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(["pgrep", "-x", "WakFocus"], capture_output=True, text=True, check=False)
     matching: list[int] = []
     for value in result.stdout.split():
         pid = int(value)
@@ -64,9 +62,7 @@ def process_sample(pid: int) -> tuple[float, int] | None:
 
 
 def windowserver_cpu() -> float:
-    result = subprocess.run(
-        ["ps", "-Ao", "%cpu=,comm="], capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(["ps", "-Ao", "%cpu=,comm="], capture_output=True, text=True, check=False)
     for line in result.stdout.splitlines():
         try:
             cpu, command = line.strip().split(None, 1)
@@ -84,9 +80,7 @@ def stop_pids(pids: list[int]) -> None:
         except ProcessLookupError:
             pass
     deadline = time.monotonic() + 3.0
-    while time.monotonic() < deadline and any(
-        process_sample(pid) is not None for pid in pids
-    ):
+    while time.monotonic() < deadline and any(process_sample(pid) is not None for pid in pids):
         time.sleep(0.1)
     for pid in pids:
         if process_sample(pid) is not None:
@@ -197,15 +191,9 @@ def main() -> int:
         "samples": samples,
         "watchdog_fired": watchdog_reason is not None,
         "watchdog_reason": watchdog_reason,
-        "max_wakfocus_cpu_percent": max(
-            (sample["wakfocus_cpu_percent"] for sample in samples), default=0.0
-        ),
-        "max_wakfocus_rss_kb": max(
-            (sample["wakfocus_rss_kb"] for sample in samples), default=0
-        ),
-        "max_windowserver_cpu_percent": max(
-            (sample["windowserver_cpu_percent"] for sample in samples), default=0.0
-        ),
+        "max_wakfocus_cpu_percent": max((sample["wakfocus_cpu_percent"] for sample in samples), default=0.0),
+        "max_wakfocus_rss_kb": max((sample["wakfocus_rss_kb"] for sample in samples), default=0),
+        "max_windowserver_cpu_percent": max((sample["windowserver_cpu_percent"] for sample in samples), default=0.0),
     }
     print(json.dumps(report, indent=2))
     return 1 if watchdog_reason is not None else 0

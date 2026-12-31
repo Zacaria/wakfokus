@@ -1,17 +1,8 @@
 export type PermissionState =
-  | 'granted'
-  | 'screen_recording_required'
-  | 'accessibility_required'
-  | 'unknown';
+  'granted' | 'screen_recording_required' | 'accessibility_required' | 'unknown';
 
 export type NotificationPosition =
-  | 'top_left'
-  | 'top'
-  | 'top_right'
-  | 'center'
-  | 'bottom_left'
-  | 'bottom'
-  | 'bottom_right';
+  'top_left' | 'top' | 'top_right' | 'center' | 'bottom_left' | 'bottom' | 'bottom_right';
 
 export type Theme = 'dark' | 'light';
 export type KikimeterMetric = 'dealt' | 'received' | 'healing' | 'shields';
@@ -28,21 +19,50 @@ export interface AuxWindowConfig {
 }
 
 export type TurnMethod = 'journal' | 'ocr';
-export interface Rect { x: number; y: number; width: number; height: number }
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 export type CaptureRegion = Rect;
 export interface DetectionConfig {
-  pass_region?: CaptureRegion | null; pass_template?: {width: number; height: number; data: number[]} | null;
-  pass_template_size?: number; match_threshold?: number; pass_detection_enabled?: boolean;
-  player_name_region?: CaptureRegion | null; timeline_region?: CaptureRegion | null; pa_pm_region?: CaptureRegion | null;
-  scan_interval_ms?: number; ocr_enabled?: boolean; ocr_sample_interval_ms?: number; ocr_confirmations?: number;
+  pass_region?: CaptureRegion | null;
+  pass_template?: { width: number; height: number; data: number[] } | null;
+  pass_template_size?: number;
+  match_threshold?: number;
+  pass_detection_enabled?: boolean;
+  player_name_region?: CaptureRegion | null;
+  timeline_region?: CaptureRegion | null;
+  pa_pm_region?: CaptureRegion | null;
+  scan_interval_ms?: number;
+  ocr_enabled?: boolean;
+  ocr_sample_interval_ms?: number;
+  ocr_confirmations?: number;
 }
-export interface DetectionProfile { name: string; detection: DetectionConfig }
-export interface CalibrationContext { window: {handle: number; title: string; bounds: Rect}; pass_region: CaptureRegion; name_region: CaptureRegion; timeline_region: CaptureRegion; pa_pm_region: CaptureRegion }
-export interface RegionCapture { width: number; height: number; rgba: number[] }
+export interface DetectionProfile {
+  name: string;
+  detection: DetectionConfig;
+}
+export interface CalibrationContext {
+  window: { handle: number; title: string; bounds: Rect };
+  pass_region: CaptureRegion;
+  name_region: CaptureRegion;
+  timeline_region: CaptureRegion;
+  pa_pm_region: CaptureRegion;
+}
+export interface RegionCapture {
+  width: number;
+  height: number;
+  rgba: number[];
+}
 export interface UserConfig {
   setup_done: boolean;
   game_dir?: string | null;
-  turn_method: TurnMethod; detection: DetectionConfig; detection_profiles: DetectionProfile[]; active_profile?: string | null;
+  turn_method: TurnMethod;
+  detection: DetectionConfig;
+  detection_profiles: DetectionProfile[];
+  active_profile?: string | null;
   follow_turn: boolean;
   notify_user: boolean;
   notify_user_end_turn: boolean;
@@ -79,7 +99,7 @@ export interface KikimeterPlayer {
   suffered_kos: number;
 }
 
-export type KikimeterFaceReaction = "hit" | "heal_given" | "healed" | "berserk" | "kill" | "ko";
+export type KikimeterFaceReaction = 'hit' | 'heal_given' | 'healed' | 'berserk' | 'kill' | 'ko';
 
 export interface KikimeterFace {
   reaction?: KikimeterFaceReaction | null;
@@ -146,7 +166,12 @@ export interface WindowSnapshot {
   is_player_turn: boolean;
   last_update: string;
   in_fight: boolean;
-  screen?: { in_fight: boolean; pass_visible: boolean; pass_similarity?: number | null; name_read?: string | null } | null;
+  screen?: {
+    in_fight: boolean;
+    pass_visible: boolean;
+    pass_similarity?: number | null;
+    name_read?: string | null;
+  } | null;
 }
 
 export interface RuntimeSnapshot {
@@ -163,7 +188,13 @@ export interface AppStatePayload {
 }
 
 export interface TurnEventPayload {
-  kind: 'player_turn' | 'active_character_observed' | 'active_character_cleared' | 'end_turn' | 'permission_required' | 'permission_restored';
+  kind:
+    | 'player_turn'
+    | 'active_character_observed'
+    | 'active_character_cleared'
+    | 'end_turn'
+    | 'permission_required'
+    | 'permission_restored';
   character_name?: string;
   timestamp: string;
   window_handle?: number;
@@ -184,7 +215,6 @@ export interface NotificationPayload {
   position: NotificationPosition;
   duration_ms: number;
 }
-
 
 export interface TurnFollowPayload {
   game_dir: string | null;

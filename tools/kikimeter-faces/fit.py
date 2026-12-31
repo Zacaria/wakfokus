@@ -1,4 +1,5 @@
 """Pick the sex matching our icon and fit hair/skin tints against the game's emote icon."""
+
 import json
 import os
 import sys
@@ -14,9 +15,27 @@ GAME = Path(os.environ.get("KIKI_FACES_GAME_DIR", "."))
 ICONS = Path(__file__).resolve().parents[2] / "apps/desktop/public/assets/kikimeter/classes"
 EMO = GAME / "emo/icons/emoteIcons/Players"
 # game breed id -> slug
-SLUGS = {1: "feca", 2: "osamodas", 3: "enutrof", 4: "sram", 5: "xelor", 6: "ecaflip", 7: "eniripsa", 8: "iop",
-         9: "cra", 10: "sadida", 11: "sacrieur", 12: "pandawa", 13: "roublard", 14: "zobal", 15: "ouginak",
-         16: "steamer", 18: "eliotrope", 19: "huppermage", 20: "bellaphone"}
+SLUGS = {
+    1: "feca",
+    2: "osamodas",
+    3: "enutrof",
+    4: "sram",
+    5: "xelor",
+    6: "ecaflip",
+    7: "eniripsa",
+    8: "iop",
+    9: "cra",
+    10: "sadida",
+    11: "sacrieur",
+    12: "pandawa",
+    13: "roublard",
+    14: "zobal",
+    15: "ouginak",
+    16: "steamer",
+    18: "eliotrope",
+    19: "huppermage",
+    20: "bellaphone",
+}
 OLD_ICON = {15: "ouginak", 16: "steamer", 18: "eliotrope", 19: "huppermage"}
 
 
@@ -77,6 +96,12 @@ for breed, slug in SLUGS.items():
         sex = min(d, key=d.get)
         ref = Image.open(EMO / f"{breed:02d}{sex}.tga").convert("RGBA").resize((128, 128), Image.LANCZOS)
     code = f"{breed}{sex}"
-    out[breed] = {"slug": slug, "code": code, "hair": fit_tint(code, ref, "hair"), "skin": fit_tint(code, ref, "skin"), "eyes": fit_tint(code, ref, "eyes")}
+    out[breed] = {
+        "slug": slug,
+        "code": code,
+        "hair": fit_tint(code, ref, "hair"),
+        "skin": fit_tint(code, ref, "skin"),
+        "eyes": fit_tint(code, ref, "eyes"),
+    }
     print(breed, out[breed])
 (ROOT / "tints.json").write_text(json.dumps(out, indent=1))

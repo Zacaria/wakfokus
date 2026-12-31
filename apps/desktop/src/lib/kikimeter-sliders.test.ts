@@ -1,12 +1,12 @@
-import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import test from "node:test";
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
 
-import { storedValueChanges } from "./kikimeter.ts";
+import { storedValueChanges } from './kikimeter.ts';
 
-const appSource = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
+const appSource = readFileSync(new URL('../App.svelte', import.meta.url), 'utf8');
 
-test("a combat snapshot does not pull a slider back while it is dragged", () => {
+test('a combat snapshot does not pull a slider back while it is dragged', () => {
   const opacityChange = storedValueChanges<number>();
   let slider = 42;
 
@@ -31,7 +31,7 @@ test("a combat snapshot does not pull a slider back while it is dragged", () => 
   assert.equal(slider, 30);
 });
 
-test("the opacity and size sliders follow stored changes only", () => {
+test('the opacity and size sliders follow stored changes only', () => {
   assert.doesNotMatch(appSource, /kikimeterOpacity = \$kikimeter\.config\.opacity/);
   assert.doesNotMatch(appSource, /kikimeterScale = \$kikimeter\.config\.scale/);
   assert.match(appSource, /opacityChange\(\$kikimeter\?\.config\?\.opacity\)/);

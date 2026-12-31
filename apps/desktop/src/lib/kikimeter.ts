@@ -1,4 +1,4 @@
-import manifest from "./kikimeter-heads.json" with { type: "json" };
+import manifest from './kikimeter-heads.json' with { type: 'json' };
 import type {
   KikimeterCharacterHistory,
   KikimeterConfig,
@@ -8,56 +8,52 @@ import type {
   KikimeterMetric,
   KikimeterPlayer,
   KikimeterSnapshot,
-} from "$lib/types";
+} from '$lib/types';
 
-export type KikimeterHistoryMetric =
-  | "damage_dealt"
-  | "damage_received"
-  | "healing"
-  | "shields";
+export type KikimeterHistoryMetric = 'damage_dealt' | 'damage_received' | 'healing' | 'shields';
 
 const BREED_SLUGS: Record<number, string> = {
-  1: "feca",
-  2: "osamodas",
-  3: "enutrof",
-  4: "sram",
-  5: "xelor",
-  6: "ecaflip",
-  7: "eniripsa",
-  8: "iop",
-  9: "cra",
-  10: "sadida",
-  11: "sacrieur",
-  12: "pandawa",
-  13: "roublard",
-  14: "zobal",
-  15: "ouginak",
-  16: "steamer",
-  18: "eliotrope",
-  19: "huppermage",
-  20: "bellaphone",
+  1: 'feca',
+  2: 'osamodas',
+  3: 'enutrof',
+  4: 'sram',
+  5: 'xelor',
+  6: 'ecaflip',
+  7: 'eniripsa',
+  8: 'iop',
+  9: 'cra',
+  10: 'sadida',
+  11: 'sacrieur',
+  12: 'pandawa',
+  13: 'roublard',
+  14: 'zobal',
+  15: 'ouginak',
+  16: 'steamer',
+  18: 'eliotrope',
+  19: 'huppermage',
+  20: 'bellaphone',
 };
 
 export const KIKIMETER_CLASSES = [
-  { id: 1, label: "Féca" },
-  { id: 2, label: "Osamodas" },
-  { id: 3, label: "Enutrof" },
-  { id: 4, label: "Sram" },
-  { id: 5, label: "Xélor" },
-  { id: 6, label: "Ecaflip" },
-  { id: 7, label: "Eniripsa" },
-  { id: 8, label: "Iop" },
-  { id: 9, label: "Crâ" },
-  { id: 10, label: "Sadida" },
-  { id: 11, label: "Sacrieur" },
-  { id: 12, label: "Pandawa" },
-  { id: 13, label: "Roublard" },
-  { id: 14, label: "Zobal" },
-  { id: 15, label: "Ouginak" },
-  { id: 16, label: "Steamer" },
-  { id: 18, label: "Eliotrope" },
-  { id: 19, label: "Huppermage" },
-  { id: 20, label: "Bellaphone" },
+  { id: 1, label: 'Féca' },
+  { id: 2, label: 'Osamodas' },
+  { id: 3, label: 'Enutrof' },
+  { id: 4, label: 'Sram' },
+  { id: 5, label: 'Xélor' },
+  { id: 6, label: 'Ecaflip' },
+  { id: 7, label: 'Eniripsa' },
+  { id: 8, label: 'Iop' },
+  { id: 9, label: 'Crâ' },
+  { id: 10, label: 'Sadida' },
+  { id: 11, label: 'Sacrieur' },
+  { id: 12, label: 'Pandawa' },
+  { id: 13, label: 'Roublard' },
+  { id: 14, label: 'Zobal' },
+  { id: 15, label: 'Ouginak' },
+  { id: 16, label: 'Steamer' },
+  { id: 18, label: 'Eliotrope' },
+  { id: 19, label: 'Huppermage' },
+  { id: 20, label: 'Bellaphone' },
 ] as const;
 
 export const KIKIMETER_METRICS: Array<{
@@ -66,10 +62,30 @@ export const KIKIMETER_METRICS: Array<{
   color: string;
   icon: string;
 }> = [
-  { id: "dealt", label: "Dégâts infligés", color: "var(--dealt)", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
-  { id: "received", label: "Dégâts reçus", color: "var(--received)", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
-  { id: "healing", label: "Soins", color: "var(--healing)", icon: "/assets/kikimeter/metrics/HP.png" },
-  { id: "shields", label: "Armure donnée", color: "var(--shields)", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
+  {
+    id: 'dealt',
+    label: 'Dégâts infligés',
+    color: 'var(--dealt)',
+    icon: '/assets/kikimeter/metrics/DMG_IN_PERCENT.png',
+  },
+  {
+    id: 'received',
+    label: 'Dégâts reçus',
+    color: 'var(--received)',
+    icon: '/assets/kikimeter/metrics/BERSERK_DMG.png',
+  },
+  {
+    id: 'healing',
+    label: 'Soins',
+    color: 'var(--healing)',
+    icon: '/assets/kikimeter/metrics/HP.png',
+  },
+  {
+    id: 'shields',
+    label: 'Armure donnée',
+    color: 'var(--shields)',
+    icon: '/assets/kikimeter/metrics/ARMOR_GIVEN.png',
+  },
 ];
 
 export function newestEncounters(
@@ -83,7 +99,7 @@ function encounterMatchesSnapshot(
   encounter: KikimeterEncounterHistory,
 ): boolean {
   if (
-    snapshot.status !== "ended" ||
+    snapshot.status !== 'ended' ||
     snapshot.partial !== encounter.partial ||
     snapshot.players.length !== encounter.players.length
   ) {
@@ -91,7 +107,8 @@ function encounterMatchesSnapshot(
   }
   return snapshot.players.every((player, index) => {
     const archived = encounter.players[index];
-    return archived !== undefined &&
+    return (
+      archived !== undefined &&
       player.name === archived.name &&
       player.breed === archived.breed &&
       player.player_id === archived.player_id &&
@@ -100,7 +117,8 @@ function encounterMatchesSnapshot(
       player.healing === archived.healing &&
       player.shields === archived.shields &&
       player.eliminations === archived.eliminations &&
-      player.suffered_kos === archived.suffered_kos;
+      player.suffered_kos === archived.suffered_kos
+    );
   });
 }
 
@@ -147,18 +165,26 @@ export function shouldReturnToLive(
 export const KIKIMETER_HISTORY_METRICS: Array<{
   id: keyof Pick<
     KikimeterCharacterHistory,
-    "damage_dealt" | "damage_received" | "healing" | "shields" | "fights" | "suffered_kos"
+    'damage_dealt' | 'damage_received' | 'healing' | 'shields' | 'fights' | 'suffered_kos'
   >;
   label: string;
   icon?: string;
-  uiIcon?: "swords" | "skull";
+  uiIcon?: 'swords' | 'skull';
 }> = [
-  { id: "damage_dealt", label: "Dégâts infligés", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png" },
-  { id: "damage_received", label: "Dégâts reçus", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png" },
-  { id: "healing", label: "Soins", icon: "/assets/kikimeter/metrics/HP.png" },
-  { id: "shields", label: "Armure donnée", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png" },
-  { id: "fights", label: "Combats complets", uiIcon: "swords" },
-  { id: "suffered_kos", label: "KO subis", uiIcon: "skull" },
+  {
+    id: 'damage_dealt',
+    label: 'Dégâts infligés',
+    icon: '/assets/kikimeter/metrics/DMG_IN_PERCENT.png',
+  },
+  {
+    id: 'damage_received',
+    label: 'Dégâts reçus',
+    icon: '/assets/kikimeter/metrics/BERSERK_DMG.png',
+  },
+  { id: 'healing', label: 'Soins', icon: '/assets/kikimeter/metrics/HP.png' },
+  { id: 'shields', label: 'Armure donnée', icon: '/assets/kikimeter/metrics/ARMOR_GIVEN.png' },
+  { id: 'fights', label: 'Combats complets', uiIcon: 'swords' },
+  { id: 'suffered_kos', label: 'KO subis', uiIcon: 'skull' },
 ];
 
 export const KIKIMETER_COMPARISON_METRICS: Array<{
@@ -167,10 +193,30 @@ export const KIKIMETER_COMPARISON_METRICS: Array<{
   icon: string;
   color: string;
 }> = [
-  { id: "damage_dealt", label: "Dégâts infligés", icon: "/assets/kikimeter/metrics/DMG_IN_PERCENT.png", color: "var(--dealt)" },
-  { id: "damage_received", label: "Dégâts reçus", icon: "/assets/kikimeter/metrics/BERSERK_DMG.png", color: "var(--received)" },
-  { id: "healing", label: "Soins", icon: "/assets/kikimeter/metrics/HP.png", color: "var(--healing)" },
-  { id: "shields", label: "Armure donnée", icon: "/assets/kikimeter/metrics/ARMOR_GIVEN.png", color: "var(--shields)" },
+  {
+    id: 'damage_dealt',
+    label: 'Dégâts infligés',
+    icon: '/assets/kikimeter/metrics/DMG_IN_PERCENT.png',
+    color: 'var(--dealt)',
+  },
+  {
+    id: 'damage_received',
+    label: 'Dégâts reçus',
+    icon: '/assets/kikimeter/metrics/BERSERK_DMG.png',
+    color: 'var(--received)',
+  },
+  {
+    id: 'healing',
+    label: 'Soins',
+    icon: '/assets/kikimeter/metrics/HP.png',
+    color: 'var(--healing)',
+  },
+  {
+    id: 'shields',
+    label: 'Armure donnée',
+    icon: '/assets/kikimeter/metrics/ARMOR_GIVEN.png',
+    color: 'var(--shields)',
+  },
 ];
 
 export function toggleHistoryMetric(
@@ -181,9 +227,9 @@ export function toggleHistoryMetric(
   const next = selected.includes(metric)
     ? selected.filter((candidate) => candidate !== metric)
     : [...selected, metric];
-  return KIKIMETER_COMPARISON_METRICS
-    .map((candidate) => candidate.id)
-    .filter((candidate) => next.includes(candidate));
+  return KIKIMETER_COMPARISON_METRICS.map((candidate) => candidate.id).filter((candidate) =>
+    next.includes(candidate),
+  );
 }
 
 export function historyMetricValue(
@@ -203,17 +249,12 @@ export function rankHistoryCharacters(
 ): KikimeterCharacterHistory[] {
   return [...characters].sort((left, right) => {
     const difference =
-      historyMetricValue(right, metric, perFight) -
-      historyMetricValue(left, metric, perFight);
+      historyMetricValue(right, metric, perFight) - historyMetricValue(left, metric, perFight);
     return difference || left.name.localeCompare(right.name);
   });
 }
 
-export function toggleHistorySelection(
-  selected: string[],
-  name: string,
-  maximum = 6,
-): string[] {
+export function toggleHistorySelection(selected: string[], name: string, maximum = 6): string[] {
   if (selected.includes(name)) {
     return selected.filter((candidate) => candidate !== name);
   }
@@ -222,11 +263,11 @@ export function toggleHistorySelection(
 
 export function metricValue(player: KikimeterPlayer, metric: KikimeterMetric): number {
   switch (metric) {
-    case "received":
+    case 'received':
       return player.damage_received;
-    case "healing":
+    case 'healing':
       return player.healing;
-    case "shields":
+    case 'shields':
       return player.shields;
     default:
       return player.damage_dealt;
@@ -235,14 +276,17 @@ export function metricValue(player: KikimeterPlayer, metric: KikimeterMetric): n
 
 export function maximumMetricValues(players: KikimeterPlayer[]): Record<KikimeterMetric, number> {
   return {
-    dealt: Math.max(0, ...players.map((player) => metricValue(player, "dealt"))),
-    received: Math.max(0, ...players.map((player) => metricValue(player, "received"))),
-    healing: Math.max(0, ...players.map((player) => metricValue(player, "healing"))),
-    shields: Math.max(0, ...players.map((player) => metricValue(player, "shields"))),
+    dealt: Math.max(0, ...players.map((player) => metricValue(player, 'dealt'))),
+    received: Math.max(0, ...players.map((player) => metricValue(player, 'received'))),
+    healing: Math.max(0, ...players.map((player) => metricValue(player, 'healing'))),
+    shields: Math.max(0, ...players.map((player) => metricValue(player, 'shields'))),
   };
 }
 
-export function rankPlayers(players: KikimeterPlayer[], metric: KikimeterMetric): KikimeterPlayer[] {
+export function rankPlayers(
+  players: KikimeterPlayer[],
+  metric: KikimeterMetric,
+): KikimeterPlayer[] {
   return [...players].sort((left, right) => {
     const metricDifference = metricValue(right, metric) - metricValue(left, metric);
     return metricDifference || left.name.localeCompare(right.name);
@@ -257,13 +301,13 @@ export function percentOfMax(value: number, maximum: number): number {
 export function keyboardNudge(key: string, shifted: boolean): { x: number; y: number } | null {
   const distance = shifted ? 24 : 8;
   switch (key) {
-    case "ArrowLeft":
+    case 'ArrowLeft':
       return { x: -distance, y: 0 };
-    case "ArrowRight":
+    case 'ArrowRight':
       return { x: distance, y: 0 };
-    case "ArrowUp":
+    case 'ArrowUp':
       return { x: 0, y: -distance };
-    case "ArrowDown":
+    case 'ArrowDown':
       return { x: 0, y: distance };
     default:
       return null;
@@ -311,33 +355,61 @@ export function trackFaceReactions(
   return next;
 }
 
-export type HeadSex = "male" | "female";
-export type HeadExpression = KikimeterFaceReaction | "rest" | "ko_idle" | "berserk_idle";
-type HeadSpec = { slug: string; default_sex: HeadSex; hair: string | null; skin: string; frames: Record<HeadSex, Record<HeadExpression, number>> };
+export type HeadSex = 'male' | 'female';
+export type HeadExpression = KikimeterFaceReaction | 'rest' | 'ko_idle' | 'berserk_idle';
+type HeadSpec = {
+  slug: string;
+  default_sex: HeadSex;
+  hair: string | null;
+  skin: string;
+  frames: Record<HeadSex, Record<HeadExpression, number>>;
+};
 export const HEAD_MANIFEST = manifest as unknown as Record<number, HeadSpec>;
-export function resolveAppearance(breed: number | null | undefined, character?: Pick<KikimeterCharacterHistory, "sex" | "hair_color" | "skin_color"> | null) {
+export function resolveAppearance(
+  breed: number | null | undefined,
+  character?: Pick<KikimeterCharacterHistory, 'sex' | 'hair_color' | 'skin_color'> | null,
+) {
   const spec = breed ? HEAD_MANIFEST[breed] : undefined;
   if (!spec) return null;
-  return { sex: character?.sex ?? spec.default_sex, hair: character?.hair_color ?? spec.hair, skin: character?.skin_color ?? spec.skin };
+  return {
+    sex: character?.sex ?? spec.default_sex,
+    hair: character?.hair_color ?? spec.hair,
+    skin: character?.skin_color ?? spec.skin,
+  };
 }
-export function headSheet(breed: number | null | undefined, sex: HeadSex, expression: HeadExpression): string | null {
+export function headSheet(
+  breed: number | null | undefined,
+  sex: HeadSex,
+  expression: HeadExpression,
+): string | null {
   const spec = breed ? HEAD_MANIFEST[breed] : undefined;
-  return spec ? `/assets/kikimeter/heads/${spec.slug}/${sex === "male" ? "m" : "f"}/${expression}.webp` : null;
+  return spec
+    ? `/assets/kikimeter/heads/${spec.slug}/${sex === 'male' ? 'm' : 'f'}/${expression}.webp`
+    : null;
 }
-export function headFrames(breed: number | null | undefined, sex: HeadSex, expression: HeadExpression): number {
+export function headFrames(
+  breed: number | null | undefined,
+  sex: HeadSex,
+  expression: HeadExpression,
+): number {
   return (breed && HEAD_MANIFEST[breed]?.frames[sex][expression]) || 1;
 }
-export function headExpression(face: KikimeterFace | undefined, playing: PlayingReaction | undefined, now: number, viewingHistory = false): HeadExpression {
-  if (viewingHistory) return "rest";
+export function headExpression(
+  face: KikimeterFace | undefined,
+  playing: PlayingReaction | undefined,
+  now: number,
+  viewingHistory = false,
+): HeadExpression {
+  if (viewingHistory) return 'rest';
   if (playing?.reaction && playing.until > now) return playing.reaction;
-  if (face?.knocked_out) return "ko_idle";
-  if (face?.berserk) return "berserk_idle";
-  return "rest";
+  if (face?.knocked_out) return 'ko_idle';
+  if (face?.berserk) return 'berserk_idle';
+  return 'rest';
 }
 
 export function normalizeKikimeterConfig(
-  config: Pick<KikimeterConfig, "opacity" | "scale" | "click_through" | "selected_metric">,
-): Pick<KikimeterConfig, "opacity" | "scale" | "click_through" | "selected_metric"> {
+  config: Pick<KikimeterConfig, 'opacity' | 'scale' | 'click_through' | 'selected_metric'>,
+): Pick<KikimeterConfig, 'opacity' | 'scale' | 'click_through' | 'selected_metric'> {
   return {
     opacity: Math.max(0, Math.min(100, config.opacity)),
     scale: Math.max(60, Math.min(140, config.scale)),

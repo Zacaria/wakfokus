@@ -15,7 +15,10 @@ export async function watchTheme(): Promise<() => void> {
   applyTheme('dark');
   let updated = false;
   const unsubscribe = config.subscribe((value) => {
-    if (value?.theme) { updated = true; applyTheme(value.theme); }
+    if (value?.theme) {
+      updated = true;
+      applyTheme(value.theme);
+    }
   });
   let unlisten = () => {};
   try {
@@ -28,5 +31,8 @@ export async function watchTheme(): Promise<() => void> {
   } catch {
     // Browser preview has no Tauri IPC; the initial dark theme remains usable.
   }
-  return () => { unsubscribe(); unlisten(); };
+  return () => {
+    unsubscribe();
+    unlisten();
+  };
 }

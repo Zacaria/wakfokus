@@ -1,23 +1,20 @@
-import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import test from "node:test";
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
 
-const overlaySource = readFileSync(new URL("../Kikimeter.svelte", import.meta.url), "utf8");
+const overlaySource = readFileSync(new URL('../Kikimeter.svelte', import.meta.url), 'utf8');
 const notificationOverlaySource = readFileSync(
-  new URL("../Overlay.svelte", import.meta.url),
-  "utf8",
+  new URL('../Overlay.svelte', import.meta.url),
+  'utf8',
 );
-const nativeSource = readFileSync(
-  new URL("../../src-tauri/src/main.rs", import.meta.url),
-  "utf8",
-);
+const nativeSource = readFileSync(new URL('../../src-tauri/src/main.rs', import.meta.url), 'utf8');
 
-test("Kikimeter avoids live backdrop effects over the game", () => {
+test('Kikimeter avoids live backdrop effects over the game', () => {
   assert.doesNotMatch(overlaySource, /backdrop-filter:/);
   assert.doesNotMatch(overlaySource, /-webkit-backdrop-filter:/);
 });
 
-test("Kikimeter follows the combat log through file-change notifications", () => {
+test('Kikimeter follows the combat log through file-change notifications', () => {
   assert.match(nativeSource, /RecommendedWatcher/);
   assert.match(nativeSource, /Watcher::new/);
   assert.match(nativeSource, /LogFollower::read/);
@@ -28,38 +25,38 @@ test("Kikimeter follows the combat log through file-change notifications", () =>
   );
 });
 
-test("hidden Kikimeter keeps history monitoring while the module stays enabled", () => {
+test('hidden Kikimeter keeps history monitoring while the module stays enabled', () => {
   assert.match(
     nativeSource,
     /if !log_needed\(&config\) \{[\s\S]*combat_watcher\.lock\(\)\.take\(\)/,
   );
-  assert.doesNotMatch(
-    nativeSource,
-    /if !meter_config\.enabled \|\| !meter_config\.visible/,
-  );
+  assert.doesNotMatch(nativeSource, /if !meter_config\.enabled \|\| !meter_config\.visible/);
   const visibilityCommand = nativeSource.slice(
-    nativeSource.indexOf("fn set_kikimeter_visible"),
-    nativeSource.indexOf("fn set_kikimeter_log_path"),
+    nativeSource.indexOf('fn set_kikimeter_visible'),
+    nativeSource.indexOf('fn set_kikimeter_log_path'),
   );
   assert.doesNotMatch(visibilityCommand, /configure_kikimeter_watcher/);
 });
 
-test("log-path reconfiguration delegates runtime changes to the transactional watcher setup", () => {
+test('log-path reconfiguration delegates runtime changes to the transactional watcher setup', () => {
   const pathCommand = nativeSource.slice(
-    nativeSource.indexOf("fn set_kikimeter_log_path"),
-    nativeSource.indexOf("fn set_kikimeter_opacity"),
+    nativeSource.indexOf('fn set_kikimeter_log_path'),
+    nativeSource.indexOf('fn set_kikimeter_opacity'),
   );
   assert.match(pathCommand, /configure_kikimeter_watcher/);
   assert.doesNotMatch(pathCommand, /runtime\.(log_path|follower|meter)/);
 });
 
-test("Focus runtime events do not fan out into Kikimeter webviews", () => {
+test('Focus runtime events do not fan out into Kikimeter webviews', () => {
   assert.doesNotMatch(nativeSource, /emit_all\("runtime_snapshot"/);
   assert.doesNotMatch(nativeSource, /emit_all\("turn_event"/);
 });
 
-test("combat-log updates only refresh the main settings window when history or health changes", () => {
-  assert.match(nativeSource, /\(history_changed \|\| health_changed\)\s*\.then\(\|\| kikimeter_payload/);
+test('combat-log updates only refresh the main settings window when history or health changes', () => {
+  assert.match(
+    nativeSource,
+    /\(history_changed \|\| health_changed\)\s*\.then\(\|\| kikimeter_payload/,
+  );
   assert.match(
     nativeSource,
     /if let Some\(payload\) = main_payload \{[\s\S]*emit_to\("main", "kikimeter_snapshot"/,
@@ -68,23 +65,18 @@ test("combat-log updates only refresh the main settings window when history or h
   assert.match(nativeSource, /emit_to\("kikimeter", "kikimeter_snapshot", &live_payload\)/);
   assert.match(nativeSource, /pending_detected_players/);
   const detectedCharacterPersistence = nativeSource.slice(
-    nativeSource.indexOf("fn persist_detected_characters"),
-    nativeSource.indexOf("fn queue_detected_characters"),
+    nativeSource.indexOf('fn persist_detected_characters'),
+    nativeSource.indexOf('fn queue_detected_characters'),
   );
-  assert.doesNotMatch(
-    detectedCharacterPersistence,
-    /runtime\.meter\.snapshot\(\)\.players/,
-  );
+  assert.doesNotMatch(detectedCharacterPersistence, /runtime\.meter\.snapshot\(\)\.players/);
 });
 
-test("overflow preserves encounters completed before the skipped suffix", () => {
-  const overflowBranch = nativeSource.match(
-    /if batch\.dropped_data \{[\s\S]*?\n\s*}/,
-  )?.[0] ?? "";
+test('overflow preserves encounters completed before the skipped suffix', () => {
+  const overflowBranch = nativeSource.match(/if batch\.dropped_data \{[\s\S]*?\n\s*}/)?.[0] ?? '';
   assert.doesNotMatch(overflowBranch, /discard_completed_encounters/);
   assert.match(overflowBranch, /mark_partial/);
 });
 
-test("notification flash updates are event-driven", () => {
+test('notification flash updates are event-driven', () => {
   assert.doesNotMatch(notificationOverlaySource, /setInterval\(/);
 });

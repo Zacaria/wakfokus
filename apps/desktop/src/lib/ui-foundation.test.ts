@@ -16,9 +16,15 @@ test('motion module is safe without window and slows reduced motion', () => {
   assert.equal(motionScale(), 1);
   const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
   try {
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: { matchMedia: () => ({ matches: true }) } });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { matchMedia: () => ({ matches: true }) },
+    });
     assert.equal(motionScale(), 1.6);
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: { matchMedia: () => ({ matches: false }) } });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { matchMedia: () => ({ matches: false }) },
+    });
     assert.equal(motionScale(), 1);
   } finally {
     if (original) Object.defineProperty(globalThis, 'window', original);
