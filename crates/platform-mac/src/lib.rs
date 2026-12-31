@@ -766,6 +766,10 @@ mod imp {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Pass the existing AX matching and focus attributes through unchanged"
+    )]
     fn focus_from_system_windows(
         app: AXUIElementRef,
         window_id: u64,
@@ -846,6 +850,10 @@ mod imp {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Window matching and focus require the existing AX attributes"
+    )]
     fn focus_from_window_array(
         app: AXUIElementRef,
         array: &CFArray<CFTypeRef>,
@@ -864,7 +872,7 @@ mod imp {
         title_attr: &CFString,
         bool_true: &CFBoolean,
     ) -> Result<bool> {
-        if array.len() == 0 {
+        if array.is_empty() {
             tracing::trace!(source = source, "AX window array empty");
             return Ok(false);
         }
@@ -969,6 +977,10 @@ mod imp {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Focusing requires separate application and window AX attributes"
+    )]
     fn focus_ax_window(
         app: AXUIElementRef,
         ax_window: AXUIElementRef,
@@ -1043,6 +1055,10 @@ mod imp {
         Title,
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the window by ID, title or geometry using their AX attributes"
+    )]
     fn window_matches(
         ax_window: AXUIElementRef,
         attr: &CFString,
