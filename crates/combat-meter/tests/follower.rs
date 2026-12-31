@@ -70,6 +70,40 @@ fn rotations_keep_unread_and_continuing_writers_in_order() {
     assert!(f.read().unwrap().lines.is_empty());
 }
 
+#[cfg(windows)]
+#[test]
+fn distinct_rotated_files_with_equal_creation_times_keep_separate_offsets() {
+    use std::fs::{File, FileTimes};
+    use std::os::windows::fs::FileTimesExt;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("wakfu.log");
+    let rotated = d.path().join("wakfu.log.1");
+    let times = FileTimes::new().set_created(UNIX_EPOCH + Duration::from_secs(1_600_000_000));
+    fs::write(&p, "old\n").unwrap();
+    File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+    let (mut f, _) = LogFollower::open(&p).unwrap();
+    append(&p, "tail\n");
+    fs::rename(&p, &rotated).unwrap();
+    fs::write(&p, "fresh\n").unwrap();
+    File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+    let mut lines = f.read().unwrap().lines;
+    lines.sort();
+    assert_eq!(lines, ["fresh", "tail"]);
+    assert!(f.read().unwrap().lines.is_empty());
+}
+
 #[test]
 fn partial_line_and_truncation() {
     let d = tempfile::tempdir().unwrap();

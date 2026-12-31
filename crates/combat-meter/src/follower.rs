@@ -18,7 +18,7 @@ pub struct FollowerOpening {
 
 pub struct LogFollower {
     root: PathBuf,
-    files: BTreeMap<u128, State>,
+    files: BTreeMap<(u64, u128), State>,
     current: Option<PathBuf>,
 }
 
@@ -27,14 +27,17 @@ struct State {
     offset: u64,
     carry: Vec<u8>,
     discarding: bool,
+    // Keep the identity allocated until its saved offset is retired.
+    _identity_handle: Option<std::sync::Arc<File>>,
 }
 
 struct Entry {
     path: PathBuf,
     metadata: Metadata,
+    file: File,
 }
 
-type OpenedFile = (u128, State, Vec<String>, Vec<String>, bool);
+type OpenedFile = ((u64, u128), State, Vec<String>, Vec<String>, bool);
 
 fn family(root: &Path) -> io::Result<(Vec<Entry>, bool)> {
     let parent = root
@@ -53,8 +56,12 @@ fn family(root: &Path) -> io::Result<(Vec<Entry>, bool)> {
         if !is_related_log_path(root, &path) {
             continue;
         }
-        match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => entries.push(Entry { path, metadata }),
+        match File::open(&path).and_then(|file| file.metadata().map(|metadata| (file, metadata))) {
+            Ok((file, metadata)) if metadata.is_file() => entries.push(Entry {
+                path,
+                metadata,
+                file,
+            }),
             Err(_) => uncertain = true,
             _ => {}
         }
@@ -98,9 +105,9 @@ impl LogFollower {
         let mut recovery_stamp = None;
         for entry in entries {
             let result = (|| -> io::Result<OpenedFile> {
-                let mut file = File::open(&entry.path)?;
+                let mut file = entry.file;
                 let metadata = file.metadata()?;
-                let id = file_identity(&metadata);
+                let id = file_identity(&file)?;
                 let end = metadata.len();
                 let mut joins = Vec::new();
                 let mut reader = BufReader::new((&mut file).take(end));
@@ -175,6 +182,7 @@ impl LogFollower {
                         offset: end,
                         carry,
                         discarding,
+                        _identity_handle: Some(std::sync::Arc::new(file.try_clone()?)),
                     },
                     joins,
                     recovery,
@@ -231,13 +239,10 @@ impl LogFollower {
         let mut successes = 0;
         let mut last_error = None;
         for entry in entries {
-            let listed_id = file_identity(&entry.metadata);
-            seen.insert(listed_id);
-            let result = (|| -> io::Result<(u128, Vec<String>, bool)> {
-                let mut file = File::open(&entry.path)?;
+            let result = (|| -> io::Result<((u64, u128), Vec<String>, bool)> {
+                let mut file = entry.file;
                 let metadata = file.metadata()?;
-                let id = file_identity(&metadata);
-                // A concurrent rename can replace the listed path. Do not lose either identity.
+                let id = file_identity(&file)?;
                 seen.insert(id);
                 let mut state = self.files.get(&id).cloned().unwrap_or_default();
                 if metadata.len() < state.offset {
@@ -259,6 +264,9 @@ impl LogFollower {
                     state.offset = end;
                     state.carry.clear();
                     state.discarding = last[0] != b'\n';
+                }
+                if state._identity_handle.is_none() {
+                    state._identity_handle = Some(std::sync::Arc::new(file.try_clone()?));
                 }
                 self.files.insert(id, state);
                 Ok((id, lines, dropped))

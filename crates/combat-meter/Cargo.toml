@@ -10,4 +10,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3.23"
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.57", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
