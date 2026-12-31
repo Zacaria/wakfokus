@@ -1,7 +1,6 @@
 import importlib.util
-from pathlib import Path
 import unittest
-
+from pathlib import Path
 
 MODULE_PATH = Path(__file__).with_name("run_bounded_macos_probe.py")
 SPEC = importlib.util.spec_from_file_location("run_bounded_macos_probe", MODULE_PATH)

@@ -1,5 +1,8 @@
+/* biome-ignore lint/suspicious/noUnknownAtRules: Tailwind expands this directive. */
 @tailwind base;
+/* biome-ignore lint/suspicious/noUnknownAtRules: Tailwind expands this directive. */
 @tailwind components;
+/* biome-ignore lint/suspicious/noUnknownAtRules: Tailwind expands this directive. */
 @tailwind utilities;
 
 :root, .dark {

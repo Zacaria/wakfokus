@@ -20,6 +20,7 @@ mod imp {
         WindowInfo,
     };
 
+    #[derive(Default)]
     pub struct WindowsPlatform;
 
     impl WindowsPlatform {
@@ -211,6 +212,7 @@ mod imp {
 pub use imp::WindowsPlatform;
 
 #[cfg(not(windows))]
+#[derive(Default)]
 pub struct WindowsPlatform;
 
 #[cfg(not(windows))]

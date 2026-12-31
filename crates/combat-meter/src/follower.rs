@@ -241,7 +241,7 @@ impl LogFollower {
         let mut successes = 0;
         let mut last_error = None;
         for entry in entries {
-            let result = (|| -> io::Result<((u64, u128, u64), Vec<String>, bool)> {
+            let result = (|| -> io::Result<(Vec<String>, bool)> {
                 let mut file = entry.file;
                 let metadata = file.metadata()?;
                 let id = file_identity(&file)?;
@@ -272,10 +272,10 @@ impl LogFollower {
                     state._identity_handle = Some(std::sync::Arc::new(file.try_clone()?));
                 }
                 self.files.insert(id, state);
-                Ok((id, lines, dropped))
+                Ok((lines, dropped))
             })();
             match result {
-                Ok((_, lines, dropped)) => {
+                Ok((lines, dropped)) => {
                     successes += 1;
                     current = Some(entry.path);
                     dropped_data |= dropped;

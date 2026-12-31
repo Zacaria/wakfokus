@@ -125,7 +125,7 @@ impl KikimeterParentWatcher {
             libc::kevent {
                 ident: directory.as_raw_fd() as libc::uintptr_t,
                 filter: libc::EVFILT_VNODE,
-                flags: (libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR) as u16,
+                flags: libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR,
                 fflags: libc::NOTE_WRITE | libc::NOTE_RENAME | libc::NOTE_DELETE,
                 data: 0,
                 udata: std::ptr::null_mut(),
@@ -133,7 +133,7 @@ impl KikimeterParentWatcher {
             libc::kevent {
                 ident: stop_reader.as_raw_fd() as libc::uintptr_t,
                 filter: libc::EVFILT_READ,
-                flags: (libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR) as u16,
+                flags: libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR,
                 fflags: 0,
                 data: 0,
                 udata: std::ptr::null_mut(),
@@ -637,10 +637,10 @@ fn main() {
 
             if std::env::var("TAURI_DEVTOOLS").is_ok() {
                 if let Some(window) = handle.get_window("main") {
-                    let _ = window.open_devtools();
+                    window.open_devtools();
                 }
                 if let Some(window) = handle.get_window("notify") {
-                    let _ = window.open_devtools();
+                    window.open_devtools();
                 }
             }
             Ok(())
@@ -2389,11 +2389,7 @@ fn frame_to_rgba(frame: FrameBuffer) -> RegionCapture {
     let mut packed = Vec::with_capacity(expected);
     let row_bytes = frame.width as usize * 4;
     let height = frame.height as usize;
-    let stride = if height > 0 {
-        frame.pixels.len() / height
-    } else {
-        row_bytes
-    };
+    let stride = frame.pixels.len().checked_div(height).unwrap_or(row_bytes);
 
     for row in 0..height {
         let start = row * stride;
@@ -2412,7 +2408,7 @@ fn frame_to_rgba(frame: FrameBuffer) -> RegionCapture {
 
     packed.resize(expected, 0);
 
-    for chunk in packed.chunks_exact_mut(4) {
+    for chunk in packed.as_chunks_mut::<4>().0 {
         chunk.swap(0, 2);
         chunk[3] = 255;
     }

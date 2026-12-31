@@ -264,7 +264,7 @@ fn resolve_base_dir() -> PathBuf {
         dir.push("Application Support");
         dir.push("WakFocus");
         fs::create_dir_all(&dir).expect("unable to create WakFocus app support folder");
-        return dir;
+        dir
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -681,6 +681,8 @@ fn migrate_legacy_properties(path: &Path) -> Result<Option<UserConfig>> {
     let reader = BufReader::new(file);
     let mut map = HashMap::new();
 
+    // Preserve legacy migration's behavior of skipping unreadable lines.
+    #[allow(clippy::lines_filter_map_ok)]
     for line in reader.lines().flatten() {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
@@ -1017,11 +1019,7 @@ fn downsample_grayscale(
                     count += 1;
                 }
             }
-            let avg = if count == 0 {
-                0
-            } else {
-                ((sum / count) / 3) as u8
-            };
+            let avg = (sum.checked_div(count).unwrap_or(0) / 3) as u8;
             out.push(avg);
         }
     }
@@ -1143,8 +1141,10 @@ mod tests {
 
     #[test]
     fn archived_log_path_is_normalized_on_config_load() {
-        let mut config = KikimeterConfig::default();
-        config.log_path = Some(PathBuf::from("/logs/wakfu.log.1"));
+        let mut config = KikimeterConfig {
+            log_path: Some(PathBuf::from("/logs/wakfu.log.1")),
+            ..Default::default()
+        };
         normalize_kikimeter(&mut config);
         assert_eq!(config.log_path, Some(PathBuf::from("/logs/wakfu.log")));
     }

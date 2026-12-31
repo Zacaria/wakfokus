@@ -420,30 +420,32 @@ mod tests {
                 height: 1000,
             },
         };
-        let mut config = DetectionConfig::default();
-        config.pa_pm_region = Some(CaptureRegion {
-            x: 2,
-            y: 0,
-            width: 10,
-            height: 10,
-        });
-        config.timeline_region = Some(CaptureRegion {
-            x: 3,
-            y: 0,
-            width: 10,
-            height: 10,
-        });
-        config.ocr_enabled = false;
+        let config = DetectionConfig {
+            pa_pm_region: Some(CaptureRegion {
+                x: 2,
+                y: 0,
+                width: 10,
+                height: 10,
+            }),
+            timeline_region: Some(CaptureRegion {
+                x: 3,
+                y: 0,
+                width: 10,
+                height: 10,
+            }),
+            ocr_enabled: false,
+            ..Default::default()
+        };
         let mut detector = ScreenDetector::new();
         let now = Instant::now();
         assert_eq!(
-            detector.scan(&fake, &[window.clone()], &config, now),
+            detector.scan(&fake, std::slice::from_ref(&window), &config, now),
             vec![ScreenFact::Fight(true)]
         );
         fake.0.store(false, Ordering::Relaxed);
         for _ in 0..4 {
             assert!(detector
-                .scan(&fake, &[window.clone()], &config, now)
+                .scan(&fake, std::slice::from_ref(&window), &config, now)
                 .is_empty());
         }
         assert_eq!(

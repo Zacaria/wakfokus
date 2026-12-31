@@ -958,6 +958,29 @@ fn expected_log_path_for(
     }
 }
 
+pub fn candidate_log_paths(home: Option<&Path>, app_data: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+
+    if let Some(home) = home {
+        candidates.extend([
+            home.join("Library/Logs/zaap/wakfu/logs/wakfu.log"),
+            home.join("Library/Logs/zaap/wakfu-beta/logs/wakfu.log"),
+            home.join("SteamLibrary/steamapps/common/Wakfu/preferences/logs/wakfu.log"),
+            home.join("Library/Application Support/Steam/steamapps/common/Wakfu/preferences/logs/wakfu.log"),
+            home.join("Library/Application Support/zaap/gamesLogs/wakfu/logs/wakfu.log"),
+            home.join(".local/share/Steam/steamapps/common/Wakfu/preferences/logs/wakfu.log"),
+        ]);
+    }
+    if let Some(app_data) = app_data {
+        candidates.extend([
+            app_data.join("zaap/gamesLogs/wakfu/logs/wakfu.log"),
+            app_data.join("Wakfu/logs/wakfu.log"),
+        ]);
+    }
+
+    candidates
+}
+
 #[cfg(test)]
 mod expected_location_tests {
     use super::*;
@@ -980,27 +1003,4 @@ mod expected_location_tests {
         );
         assert_eq!(expected_log_path_for("windows", Some(home), None), None);
     }
-}
-
-pub fn candidate_log_paths(home: Option<&Path>, app_data: Option<&Path>) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Some(home) = home {
-        candidates.extend([
-            home.join("Library/Logs/zaap/wakfu/logs/wakfu.log"),
-            home.join("Library/Logs/zaap/wakfu-beta/logs/wakfu.log"),
-            home.join("SteamLibrary/steamapps/common/Wakfu/preferences/logs/wakfu.log"),
-            home.join("Library/Application Support/Steam/steamapps/common/Wakfu/preferences/logs/wakfu.log"),
-            home.join("Library/Application Support/zaap/gamesLogs/wakfu/logs/wakfu.log"),
-            home.join(".local/share/Steam/steamapps/common/Wakfu/preferences/logs/wakfu.log"),
-        ]);
-    }
-    if let Some(app_data) = app_data {
-        candidates.extend([
-            app_data.join("zaap/gamesLogs/wakfu/logs/wakfu.log"),
-            app_data.join("Wakfu/logs/wakfu.log"),
-        ]);
-    }
-
-    candidates
 }

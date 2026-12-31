@@ -5,9 +5,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import numpy as np  # noqa: E402
-from PIL import Image  # noqa: E402
-import smiley  # noqa: E402
+import numpy as np
+import smiley
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 GAME = Path(os.environ.get("KIKI_FACES_GAME_DIR", "."))

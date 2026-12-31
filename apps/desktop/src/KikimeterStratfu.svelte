@@ -150,21 +150,23 @@
 <div class="panel-shell">
 <section class="panel" bind:this={panel} style:max-height={`${maxHeight}px`} aria-label="Monstres et donjon">
   <div class="tabs" role="tablist" aria-label="Aide de combat">
-    <button role="tab" aria-selected={tab === 'monsters'} tabindex={tab === 'monsters' ? 0 : -1} class:active={tab === 'monsters'} on:keydown={tabKeys} on:click={() => tab = 'monsters'}>Monstres</button>
-    <button role="tab" aria-selected={tab === 'dungeon'} tabindex={tab === 'dungeon' ? 0 : -1} class:active={tab === 'dungeon'} on:keydown={tabKeys} on:click={() => tab = 'dungeon'}>Donjon</button>
+    <button type="button" role="tab" aria-selected={tab === 'monsters'} tabindex={tab === 'monsters' ? 0 : -1} class:active={tab === 'monsters'} on:keydown={tabKeys} on:click={() => tab = 'monsters'}>Monstres</button>
+    <button type="button" role="tab" aria-selected={tab === 'dungeon'} tabindex={tab === 'dungeon' ? 0 : -1} class:active={tab === 'dungeon'} on:keydown={tabKeys} on:click={() => tab = 'dungeon'}>Donjon</button>
     {#if tab === 'monsters'}<div class="spacer"></div><button type="button" class="difficulty" data-testid="difficulty-trigger" bind:this={settingsTrigger} aria-expanded={settingsOpen} aria-controls="kiki-difficulty" title="Difficulté utilisée pour les PV et les dégâts" on:click={() => settingsOpen = !settingsOpen}><span>Stasis <b>{stasis}</b> · {curveLabel}</span><svg class:open={settingsOpen} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>{/if}
   </div>
   {#if tab === 'monsters' && settingsOpen}
     <div class="settings" id="kiki-difficulty">
       <span class="settings-label" id="kiki-stasis-label">Stasis</span>
+      <!-- biome-ignore lint/a11y/useSemanticElements: Custom radio buttons implement roving focus and arrow-key selection. -->
       <div class="segmented stasis" role="radiogroup" aria-label="Stasis">{#each stasisLevels as level}<button type="button" role="radio" aria-checked={stasis === level} tabindex={stasis === level ? 0 : -1} on:click={() => setDifficulty(level, curve)} on:keydown={event => radioKeys(event, stasisLevels.length, stasisLevels.indexOf(stasis), index => setDifficulty(stasisLevels[index], curve))}>{level}</button>{/each}</div>
       <span class="settings-label">Donjon</span>
+      <!-- biome-ignore lint/a11y/useSemanticElements: Custom radio buttons implement roving focus and arrow-key selection. -->
       <div class="segmented" role="radiogroup" aria-label="Type de donjon">{#each curves as option}<button type="button" role="radio" aria-checked={curve === option.value} tabindex={curve === option.value ? 0 : -1} title={option.label} on:click={() => setDifficulty(stasis, option.value)} on:keydown={event => radioKeys(event, curves.length, curves.findIndex(c => c.value === curve), index => setDifficulty(stasis, curves[index].value))}>{option.label}</button>{/each}</div>
     </div>
   {/if}
   {#if loading}<p class="muted" role="status">Chargement des données…</p>{/if}
-  {#if offline}<p class="warning" role="alert">Fiches indisponibles hors ligne <button class="text-button" on:click={retryData} disabled={busy}>Réessayer</button></p>{/if}
-  {#if error}<p class="warning" role="alert">{error} <button class="text-button" on:click={refresh}>Réessayer</button></p>{/if}
+  {#if offline}<p class="warning" role="alert">Fiches indisponibles hors ligne <button type="button" class="text-button" on:click={retryData} disabled={busy}>Réessayer</button></p>{/if}
+  {#if error}<p class="warning" role="alert">{error} <button type="button" class="text-button" on:click={refresh}>Réessayer</button></p>{/if}
   {#if tab === 'monsters'}
     {#if !loading && !grouped.length}<p class="muted empty">Aucun monstre en combat</p>{/if}
     {#each fighters as {mob, info} (mob.breed)}
@@ -197,20 +199,22 @@
       </article>
     {/each}
     {#if inert.length}
-      <div class="inert" aria-label="Objets et invocations sans sorts">{#each inert as {mob, info} (mob.breed)}{@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}<span class="inert-chip" title={`${info?.name || mob.name} : aucun sort`}>{#if source}{#key source}<img src={source} alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{/if}{info?.name || mob.name}{#if mob.count > 1} ×{mob.count}{/if}</span>{/each}</div>
+      <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+      <div role="group" class="inert" aria-label="Objets et invocations sans sorts">{#each inert as {mob, info} (mob.breed)}{@const source = monsterImages(info?.image, portrait(info?.name || mob.name))[imageStep[mob.breed] || 0]}<span class="inert-chip" title={`${info?.name || mob.name} : aucun sort`}>{#if source}{#key source}<img src={source} alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer" on:error={() => nextImage(String(mob.breed))} />{/key}{/if}{info?.name || mob.name}{#if mob.count > 1} ×{mob.count}{/if}</span>{/each}</div>
     {/if}
   {:else}
-    <div class="row entry">{#if dungeon && imagePath(dungeon.icon) && failedIcon !== dungeon.icon}<img class="portrait" src={imagePath(dungeon.icon)} alt="" on:error={() => failedIcon = dungeon?.icon ?? ''} />{:else if dungeon}<span class="portrait mob-fallback" aria-hidden="true"></span>{/if}<div><strong class="name">{dungeon?.name || 'Donjon'}</strong><div class="muted">{dungeon ? `Boss · ${dungeon.bossName}` : 'Choisir un donjon'}</div></div><div class="spacer"></div>{#if dungeon}<button class="text-button" on:click={() => picker = !picker}>Changer</button>{/if}{#if state.manual}<button class="text-button" on:click={() => pick(null)}>Auto</button>{/if}</div>
-    {#if picker || !dungeon}<input type="search" placeholder="Rechercher un donjon" aria-label="Rechercher un donjon" bind:value={search} /><div class="choices">{#each filtered as option}<button class="text-button" on:click={() => pick(option.slug)}>{option.name}</button>{:else}<span class="muted">Aucun résultat</span>{/each}</div>
+    <div class="row entry">{#if dungeon && imagePath(dungeon.icon) && failedIcon !== dungeon.icon}<img class="portrait" src={imagePath(dungeon.icon)} alt="" on:error={() => failedIcon = dungeon?.icon ?? ''} />{:else if dungeon}<span class="portrait mob-fallback" aria-hidden="true"></span>{/if}<div><strong class="name">{dungeon?.name || 'Donjon'}</strong><div class="muted">{dungeon ? `Boss · ${dungeon.bossName}` : 'Choisir un donjon'}</div></div><div class="spacer"></div>{#if dungeon}<button type="button" class="text-button" on:click={() => picker = !picker}>Changer</button>{/if}{#if state.manual}<button type="button" class="text-button" on:click={() => pick(null)}>Auto</button>{/if}</div>
+    {#if picker || !dungeon}<input type="search" placeholder="Rechercher un donjon" aria-label="Rechercher un donjon" bind:value={search} /><div class="choices">{#each filtered as option}<button type="button" class="text-button" on:click={() => pick(option.slug)}>{option.name}</button>{:else}<span class="muted">Aucun résultat</span>{/each}</div>
     {:else}
       {#if dungeon.mechanic && (dungeon.mechanic.title || dungeon.mechanic.text)}<section class="entry"><strong>{stripMarkup(dungeon.mechanic.title)}</strong><p>{stripMarkup(dungeon.mechanic.text)}</p>{#if dungeon.mechanic.warning}<p class="warning">{stripMarkup(dungeon.mechanic.warning)}</p>{/if}{#each dungeon.mechanic.items || [] as item}<p><strong>{stripMarkup(item.title)}</strong> {stripMarkup(item.text)}</p>{/each}</section>{/if}
       {#each dungeon.monsters as monster (monster.id)}<article class="entry"><strong>{stripMarkup(monster.name)}</strong><p>{stripMarkup(monster.text)}</p>{#if monster.warning}<p class="warning">{stripMarkup(monster.warning)}</p>{/if}{#each monster.phases || [] as phase}<details><summary>{stripMarkup(phase.title || phase.label)}</summary><p>{stripMarkup(phase.text)}</p>{#if phase.warning}<p class="warning">{stripMarkup(phase.warning)}</p>{/if}</details>{/each}{#each monster.customSections || [] as section}{#each section.choices || [] as choice}<details><summary>{stripMarkup(choice.label || choice.title)}</summary><p>{stripMarkup(choice.text)}</p>{#if choice.warning}<p class="warning">{stripMarkup(choice.warning)}</p>{/if}</details>{/each}{/each}{#each monster.items || [] as item}<p><strong>{stripMarkup(item.title)}</strong> {stripMarkup(item.text)}</p>{/each}</article>{/each}
     {/if}
   {/if}
-  <footer><span title={`Stratégies Stratfu du ${dateFr(generated)} · vérifiées à ${timeFr(state.catalog.checkedAt)} · données Stratf'Overlay du ${dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}`}>{status}{state.catalog.checkedAt ? ` · vérifiées à ${timeFr(state.catalog.checkedAt)}` : ''} · source stratfu.fr</span><button class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></footer>
+  <footer><span title={`Stratégies Stratfu du ${dateFr(generated)} · vérifiées à ${timeFr(state.catalog.checkedAt)} · données Stratf'Overlay du ${dateFr(state.monsterData?.fetchedAt || state.monsterData?.generatedAt || '')}`}>{status}{state.catalog.checkedAt ? ` · vérifiées à ${timeFr(state.catalog.checkedAt)}` : ''} · source stratfu.fr</span><button type="button" class="text-button" on:click={refresh} disabled={busy}>Actualiser</button></footer>
 </section>
 <!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
-<div class="resize-grip" class:dragging={drag !== null} role="separator" tabindex="0" aria-label="Régler la hauteur du panneau" title="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
+<!-- biome-ignore lint/a11y/useSemanticElements: This focusable separator supports pointer and keyboard resizing. -->
+<div class="resize-grip" class:dragging={drag !== null} role="separator" aria-valuemin={PANEL_MIN_HEIGHT} aria-valuemax={autoMax} aria-valuenow={maxHeight} tabindex="0" aria-label="Régler la hauteur du panneau" title="Régler la hauteur du panneau" aria-orientation="horizontal" on:pointerdown={startResize} on:pointermove={moveResize} on:pointerup={endResize} on:pointercancel={endResize} on:keydown={keyboardResize} on:dblclick={resetHeight}><span></span></div>
 </div>
 
 <style>

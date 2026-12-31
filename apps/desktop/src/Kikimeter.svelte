@@ -218,7 +218,7 @@
       observer?.disconnect();
       cancelAnimationFrame(frame);
       clearTimeout(faceTimer);
-      unlisten.forEach((stop) => stop());
+      unlisten.forEach((stop) => { stop(); });
     };
   });
 
@@ -311,7 +311,8 @@
     aria-label={viewingHistory ? "Kikimeter combat archivé" : "Kikimeter combat en direct"}
   >
     <div class="meter-toolbar">
-      <div class="history-nav" aria-label="Navigation dans l'historique des combats">
+      <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+      <div role="group" class="history-nav" aria-label="Navigation dans l'historique des combats">
         <button
           class="history-arrow"
           type="button"
@@ -381,14 +382,15 @@
               <div class="metric-grid">
                 {#each KIKIMETER_METRICS as metric}
                   {@const value = metricValue(player, metric.id)}
-                  <div
+                  <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+                  <div role="group"
                     class="metric-item"
                     style={`--metric-color:var(--${metric.id});--motion-scale:${motionScale()}`}
                     aria-label={`${metric.label}: ${value == null ? 'non mesuré' : formatter.format(value)}`}
                   >
                     <img class="metric-icon" src={metric.icon} alt="" title={metric.label} />
                     {#if value == null}
-                      <strong aria-label="non mesuré" title="non mesuré">—</strong>
+                      <strong role="img" aria-label="non mesuré" title="non mesuré">—</strong>
                     {:else}
                       <div class="bar">
                         <span class="bar-fill" style={`--value:${percentOfMax(value, maximumValues[metric.id])}%`}></span>

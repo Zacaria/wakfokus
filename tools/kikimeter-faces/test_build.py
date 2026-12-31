@@ -1,10 +1,9 @@
 """Regression tests for relative-chroma head shading and compositing."""
 import unittest
 
+import build
 import numpy as np
 from PIL import Image
-
-import build
 
 
 def triple(rgb):

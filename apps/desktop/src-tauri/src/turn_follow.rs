@@ -106,6 +106,7 @@ pub struct BatchFacts {
     pub network_seen: bool,
     pub last_turn: Option<TurnStart>,
     pub turns: Vec<TurnStart>,
+    #[cfg(test)]
     pub in_fight: bool,
 }
 
@@ -134,6 +135,7 @@ pub fn split_batch(tracker: &mut TurnTracker, lines: Vec<String>) -> BatchFacts 
         network_seen,
         last_turn,
         turns,
+        #[cfg(test)]
         in_fight,
     }
 }
@@ -254,8 +256,10 @@ mod tests {
     }
     #[test]
     fn all_settings_request_logs_independently() {
-        let mut c = UserConfig::default();
-        c.follow_turn = false;
+        let mut c = UserConfig {
+            follow_turn: false,
+            ..Default::default()
+        };
         assert!(!log_needed_for_turns(&c));
         c.follow_turn = true;
         assert!(log_needed_for_turns(&c));
@@ -271,12 +275,14 @@ mod tests {
     }
     #[test]
     fn ocr_turns_do_not_need_the_log_even_with_all_turn_options() {
-        let mut c = UserConfig::default();
-        c.turn_method = TurnMethod::Ocr;
-        c.follow_turn = true;
-        c.notify_user = true;
-        c.notify_user_end_turn = true;
-        c.enable_song = true;
+        let mut c = UserConfig {
+            turn_method: TurnMethod::Ocr,
+            follow_turn: true,
+            notify_user: true,
+            notify_user_end_turn: true,
+            enable_song: true,
+            ..Default::default()
+        };
         c.kikimeter.enabled = true;
         assert!(!log_needed_for_turns(&c));
         assert!(super::super::log_needed(&c));

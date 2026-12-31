@@ -125,7 +125,7 @@
   $: ocrView = $runtime && $config ? ocrStatusText($runtime, $config) : null;
   async function changeMethod(method: TurnMethod) {
     try { config.set(await setTurnMethod(method)); closeSetup(); }
-    catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); await tick(); document.querySelectorAll<HTMLInputElement>('input[name="turn-method"]').forEach(input => input.checked = input.value === ($config?.turn_method ?? "journal")); }
+    catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); await tick(); document.querySelectorAll<HTMLInputElement>('input[name="turn-method"]').forEach(input => { input.checked = input.value === ($config?.turn_method ?? "journal"); }); }
   }
   // Sans fenêtre de jeu ouverte, il est normal de ne rien recevoir.
   $: signalAwaited = method === "journal" && !!$config?.follow_turn && $turnFollow?.signal === "missing" && !!$runtime?.windows.length;
@@ -746,7 +746,7 @@
             <section class="settings-card"><h2 class="section-title">Quand c'est mon tour</h2>
               <div class="setting-row"><span><strong>Suivre le tour</strong><small>Amène au premier plan la fenêtre du personnage dès que son tour commence.</small></span><Switch ariaLabel="Suivre le tour" checked={$config?.follow_turn ?? false} on:change={(event) => changeFollow(event.detail)} /></div>
               <div class="method-row"><div><strong>Méthode de détection</strong><small>{method === "journal" ? "Par défaut. Lit le début de chaque tour dans le journal de Wakfu." : "En secours. Regarde l'écran pendant que Wakfu est au premier plan."}</small></div><div class="method-options" role="radiogroup" aria-label="Méthode de détection">{#each ["journal", "ocr"] as option}<label><input type="radio" name="turn-method" value={option} checked={method === option} on:change={() => changeMethod(option === 'ocr' ? 'ocr' : 'journal')} /><span>{option === "journal" ? "Journal du jeu" : "OCR"}</span></label>{/each}</div></div>
-              {#if method === "ocr" && ocrView}<p class="signal" role="status"><span class={`signal-dot ${ocrView.tone}`}></span>{ocrView.text}</p><button class="instruction-summary" on:click={() => writeRoute({tab: "ocr"})}>Régler l'OCR</button>{/if}
+              {#if method === "ocr" && ocrView}<p class="signal" role="status"><span class={`signal-dot ${ocrView.tone}`}></span>{ocrView.text}</p><button type="button" class="instruction-summary" on:click={() => writeRoute({tab: "ocr"})}>Régler l'OCR</button>{/if}
               {#if method === "journal" && $turnFollow && ($config?.follow_turn || $config?.enable_song || $config?.notify_user || $config?.notify_user_end_turn)}
                 {#if signalView}<p class="signal" role="status"><span class={`signal-dot ${signalView.tone}`}></span>{signalView.text}</p>{/if}
                 <button type="button" class="instruction-summary" on:click={showInstructions}>Ajouter l'option dans le lanceur</button>
@@ -777,15 +777,16 @@
                 <h2 class="section-title">Kikimeter en jeu</h2>
                 <p class="text-xs text-muted-foreground">Le compteur reste local et affiche uniquement le combat en cours.</p>
                 <p role="status" class="mt-2 text-sm font-medium" style:color={$kikimeter.log_healthy ? 'var(--ok)' : 'var(--warn)'}>{$kikimeter.log_healthy ? "Journal de combat lu" : "Journal de combat introuvable"}</p>
-                <label class="setting-row"><span><strong>Afficher le Kikimeter en jeu</strong></span>
+                <div class="setting-row"><span><strong>Afficher le Kikimeter en jeu</strong></span>
                   <Switch checked={$kikimeter.config.visible} ariaLabel="Afficher le Kikimeter en jeu" on:change={(event) => void handleKikimeterAction(() => setKikimeterVisible(event.detail))} />
-                </label>
+                </div>
               </div>
 
               <div class="grid gap-4 md:grid-cols-2">
                 <div class="space-y-2">
                   <p class="text-sm font-medium">Trier les personnages par</p>
-                  <div class="flex flex-wrap gap-2" aria-label="Tri des personnages">
+                  <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+                  <div role="group" class="flex flex-wrap gap-2" aria-label="Tri des personnages">
                     {#each KIKIMETER_METRICS as metric}
                       <button
                         type="button"
@@ -868,8 +869,8 @@
               </div>
 
               <div class="grid gap-3 md:grid-cols-2">
-                <label class="setting-row"><span><strong>Toujours au premier plan</strong><small>Garde le Kikimeter en jeu devant Wakfu.</small></span><Switch checked={$kikimeter.config.always_on_top} ariaLabel="Toujours au premier plan" on:change={(event) => void handleKikimeterAction(() => setKikimeterAlwaysOnTop(event.detail))} /></label>
-                <label class="setting-row"><span><strong>Clic au travers</strong><small>Laisse les clics atteindre le jeu.</small></span><Switch checked={$kikimeter.config.click_through} ariaLabel="Clic au travers" on:change={(event) => void handleKikimeterAction(() => setKikimeterClickThrough(event.detail))} /></label>
+                <div class="setting-row"><span><strong>Toujours au premier plan</strong><small>Garde le Kikimeter en jeu devant Wakfu.</small></span><Switch checked={$kikimeter.config.always_on_top} ariaLabel="Toujours au premier plan" on:change={(event) => void handleKikimeterAction(() => setKikimeterAlwaysOnTop(event.detail))} /></div>
+                <div class="setting-row"><span><strong>Clic au travers</strong><small>Laisse les clics atteindre le jeu.</small></span><Switch checked={$kikimeter.config.click_through} ariaLabel="Clic au travers" on:change={(event) => void handleKikimeterAction(() => setKikimeterClickThrough(event.detail))} /></div>
               </div>
 
               <div class="flex flex-wrap items-center gap-2 border-t border-border/30 pt-3">
@@ -914,7 +915,8 @@
             {#if statisticsCharacters.length > 0 || statisticsEncounters.length > 0}
             <div class="flex flex-col gap-3 md:min-h-0 md:flex-1">
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="flex rounded-lg border border-border/40 bg-win p-1 text-xs" aria-label="Vue des statistiques">
+                <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+                <div role="group" class="flex rounded-lg border border-border/40 bg-win p-1 text-xs" aria-label="Vue des statistiques">
                   <button
                     type="button"
                     value="characters"
@@ -1004,15 +1006,15 @@
                         <span class="min-w-0 flex-1">
                           <span class="block truncate text-xs font-semibold" title={character.name}>{character.name}</span>
                           <span class="flex items-center gap-1 text-[10px] tabular-nums text-muted-foreground">
-                            <span class="inline-flex items-center gap-0.5" aria-label={`${character.fights} combat${character.fights === 1 ? "" : "s"}`} title="Combats complets">
+                            <span role="img" class="inline-flex items-center gap-0.5" aria-label={`${character.fights} combat${character.fights === 1 ? "" : "s"}`} title="Combats complets">
                               <img class="h-3 w-3 object-contain" src={statisticsIcons.fights} alt="" />
                               {numberFormatter.format(character.fights)}
                             </span>
-                            <span class="inline-flex items-center gap-0.5" aria-label={`${character.eliminations} élimination${character.eliminations === 1 ? "" : "s"}`} title="Éliminations attribuées">
+                            <span role="img" class="inline-flex items-center gap-0.5" aria-label={`${character.eliminations} élimination${character.eliminations === 1 ? "" : "s"}`} title="Éliminations attribuées">
                               <img class="h-3 w-3 object-contain" src={statisticsIcons.eliminations} alt="" />
                               {numberFormatter.format(character.eliminations)}
                             </span>
-                            <span class="inline-flex items-center gap-0.5" aria-label={`${character.suffered_kos} KO subi${character.suffered_kos === 1 ? "" : "s"}`} title="KO subis">
+                            <span role="img" class="inline-flex items-center gap-0.5" aria-label={`${character.suffered_kos} KO subi${character.suffered_kos === 1 ? "" : "s"}`} title="KO subis">
                               <img class="h-3 w-3 object-contain" src={statisticsIcons.sufferedKo} alt="" />
                               {numberFormatter.format(character.suffered_kos)}
                             </span>
@@ -1075,7 +1077,8 @@
                   </div>
                 </div>
 
-                <div class="mt-3 flex flex-wrap gap-1.5" aria-label="Métriques comparées">
+                <!-- biome-ignore lint/a11y/useSemanticElements: Named display and action groups are not form fieldsets. -->
+                <div role="group" class="mt-3 flex flex-wrap gap-1.5" aria-label="Métriques comparées">
                   {#each KIKIMETER_COMPARISON_METRICS as metric}
                     <button
                       type="button"
@@ -1120,15 +1123,15 @@
                               {/if}
                               <span class="truncate font-semibold">{character.name}</span>
                               <span class="ml-auto flex shrink-0 items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
-                                <span class="inline-flex items-center gap-0.5" aria-label={`${character.fights} combat${character.fights === 1 ? "" : "s"}`} title="Combats complets">
+                                <span role="img" class="inline-flex items-center gap-0.5" aria-label={`${character.fights} combat${character.fights === 1 ? "" : "s"}`} title="Combats complets">
                                   <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.fights} alt="" />
                                   {numberFormatter.format(character.fights)}
                                 </span>
-                                <span class="inline-flex items-center gap-0.5" aria-label={`${character.eliminations} élimination${character.eliminations === 1 ? "" : "s"}`} title="Éliminations attribuées">
+                                <span role="img" class="inline-flex items-center gap-0.5" aria-label={`${character.eliminations} élimination${character.eliminations === 1 ? "" : "s"}`} title="Éliminations attribuées">
                                   <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.eliminations} alt="" />
                                   {numberFormatter.format(character.eliminations)}
                                 </span>
-                                <span class="inline-flex items-center gap-0.5" aria-label={`${character.suffered_kos} KO subi${character.suffered_kos === 1 ? "" : "s"}`} title="KO subis">
+                                <span role="img" class="inline-flex items-center gap-0.5" aria-label={`${character.suffered_kos} KO subi${character.suffered_kos === 1 ? "" : "s"}`} title="KO subis">
                                   <img class="h-[18px] w-[18px] object-contain" src={statisticsIcons.sufferedKo} alt="" />
                                   {numberFormatter.format(character.suffered_kos)}
                                 </span>
@@ -1489,8 +1492,8 @@
             class="settings-card space-y-3"
           >
             <h2 class="section-title">Détection</h2>
-            <label class="setting-row"><span><strong>Détecter le bouton Passer</strong><small>Repère votre tour quand le bouton Passer apparaît en jeu. Si la lecture du nom est aussi désactivée, WakFocus ne détecte plus votre tour.</small></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></label>
-            <label class="setting-row"><span><strong>Lire le nom du personnage</strong><small>Lit le nom affiché en combat pour dire quel personnage doit jouer. Désactivé, les alertes n'indiquent plus de nom.</small></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></label>
+            <div class="setting-row"><span><strong>Détecter le bouton Passer</strong><small>Repère votre tour quand le bouton Passer apparaît en jeu. Si la lecture du nom est aussi désactivée, WakFocus ne détecte plus votre tour.</small></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></div>
+            <div class="setting-row"><span><strong>Lire le nom du personnage</strong><small>Lit le nom affiché en combat pour dire quel personnage doit jouer. Désactivé, les alertes n'indiquent plus de nom.</small></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></div>
             <div class="grid gap-3 md:grid-cols-3">
               <div class="space-y-1">
                 <label class="text-xs font-medium" for="scan-interval">Intervalle de détection (ms)</label>

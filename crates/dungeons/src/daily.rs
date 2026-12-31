@@ -16,7 +16,7 @@ fn last_check(dir: &Path) -> Option<DateTime<Utc>> {
 /// last check. A stored time in the future (clock moved back) counts as due.
 pub fn begin_check(dir: &Path, now: DateTime<Utc>, manual: bool) -> bool {
     let due = manual
-        || last_check(dir).map_or(true, |last| last > now || now - last >= Duration::hours(24));
+        || last_check(dir).is_none_or(|last| last > now || now - last >= Duration::hours(24));
     if due {
         let _ = fs::create_dir_all(dir);
         let _ = fs::write(dir.join(FILE), now.to_rfc3339());

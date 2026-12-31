@@ -82,7 +82,7 @@ export async function initAppState() {
 }
 
 export function disposeListeners() {
-  unlisten.forEach((fn) => fn());
+  unlisten.forEach((fn) => { fn(); });
   unlisten.length = 0;
   initialized = false;
 }
