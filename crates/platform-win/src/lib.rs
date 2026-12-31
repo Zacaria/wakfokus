@@ -3,15 +3,16 @@ mod imp {
     use std::mem;
 
     use anyhow::{anyhow, Result};
-    use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, RECT};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits,
-        SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
+        GetWindowDC, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+        SRCCOPY,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, IsWindowVisible, ReleaseDC, SetFocus, SetForegroundWindow, ShowWindow,
-        SW_RESTORE,
+        GetWindowTextW, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
 
     use wakfocus_core::platform::{
@@ -47,7 +48,6 @@ mod imp {
             unsafe {
                 let mut windows = Vec::new();
                 EnumWindows(Some(enum_callback), LPARAM(&mut windows as *mut _ as isize))
-                    .ok()
                     .map_err(|err| anyhow!("EnumWindows failed: {err}"))?;
                 Ok(windows)
             }
@@ -65,14 +65,12 @@ mod imp {
             unsafe {
                 let hwnd = HWND(handle.0 as isize);
                 // Restore if minimized
-                ShowWindow(hwnd, SW_RESTORE);
-                BringWindowToTop(hwnd)
-                    .ok()
-                    .map_err(|err| anyhow!("BringWindowToTop failed: {err}"))?;
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                BringWindowToTop(hwnd).map_err(|err| anyhow!("BringWindowToTop failed: {err}"))?;
                 SetForegroundWindow(hwnd)
                     .ok()
                     .map_err(|err| anyhow!("SetForegroundWindow failed: {err}"))?;
-                SetFocus(hwnd);
+                let _ = SetFocus(hwnd);
                 Ok(())
             }
         }
@@ -106,7 +104,7 @@ mod imp {
         let title = String::from_utf16_lossy(&buffer[..read as usize]);
 
         let mut rect = RECT::default();
-        if !GetWindowRect(hwnd, &mut rect).as_bool() {
+        if GetWindowRect(hwnd, &mut rect).is_err() {
             return None;
         }
 
@@ -128,9 +126,7 @@ mod imp {
     ) -> Result<FrameBuffer> {
         let hwnd = HWND(handle.0 as isize);
         let mut rect = RECT::default();
-        GetWindowRect(hwnd, &mut rect)
-            .ok()
-            .map_err(|err| anyhow!("GetWindowRect failed: {err}"))?;
+        GetWindowRect(hwnd, &mut rect).map_err(|err| anyhow!("GetWindowRect failed: {err}"))?;
 
         let width = region.width as i32;
         let height = region.height as i32;
@@ -138,7 +134,7 @@ mod imp {
             return Err(anyhow!("invalid capture size"));
         }
 
-        let hdc_window = windows::Win32::UI::WindowsAndMessaging::GetWindowDC(hwnd);
+        let hdc_window = GetWindowDC(hwnd);
         if hdc_window.0 == 0 {
             return Err(anyhow!("GetWindowDC failed"));
         }
@@ -150,7 +146,7 @@ mod imp {
 
         let hbitmap = CreateCompatibleBitmap(hdc_window, width, height);
         if hbitmap.0 == 0 {
-            DeleteDC(hdc_mem);
+            let _ = DeleteDC(hdc_mem);
             ReleaseDC(hwnd, hdc_window);
             return Err(anyhow!("CreateCompatibleBitmap failed"));
         }
@@ -163,12 +159,11 @@ mod imp {
         let copied = BitBlt(
             hdc_mem, 0, 0, width, height, hdc_window, src_x, src_y, SRCCOPY,
         )
-        .ok()
         .map_err(|err| anyhow!("BitBlt failed: {err}"));
         if let Err(error) = copied {
             SelectObject(hdc_mem, old);
-            DeleteObject(HANDLE(hbitmap.0));
-            DeleteDC(hdc_mem);
+            let _ = DeleteObject(hbitmap);
+            let _ = DeleteDC(hdc_mem);
             ReleaseDC(hwnd, hdc_window);
             return Err(error);
         }
@@ -181,7 +176,7 @@ mod imp {
                 biHeight: -height,
                 biPlanes: 1,
                 biBitCount: 32,
-                biCompression: windows::Win32::Graphics::Gdi::BI_RGB,
+                biCompression: windows::Win32::Graphics::Gdi::BI_RGB.0,
                 ..Default::default()
             },
             ..Default::default()
@@ -198,8 +193,8 @@ mod imp {
             DIB_RGB_COLORS,
         );
 
-        DeleteObject(HANDLE(hbitmap.0));
-        DeleteDC(hdc_mem);
+        let _ = DeleteObject(hbitmap);
+        let _ = DeleteDC(hdc_mem);
         ReleaseDC(hwnd, hdc_window);
         if rows != height {
             return Err(anyhow!("GetDIBits failed"));
