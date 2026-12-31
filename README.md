@@ -72,3 +72,15 @@ Diagnostic shows which Wakfu windows WakFocus sees and whether the turn signal i
 Your combat log stays on your machine: the Kikimeter reads it locally, and raw log lines are neither stored nor sent over the network. More in [docs/features.md](docs/features.md).
 
 <sub>All visuals are captures of the real app with fictional characters and a fictional install; no real account or log.</sub>
+
+## Contributors
+
+[![Contributors](https://contrib.rocks/image?repo=Zacaria/wakfokus)](https://github.com/Zacaria/wakfokus/graphs/contributors)
+
+## Releases
+
+Publish GitHub releases with generated release notes:
+
+```sh
+gh release create <tag> --generate-notes
+```
