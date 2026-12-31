@@ -14,6 +14,7 @@ use wakfocus_combat_meter::{log_family_root, MetricKind};
 const LEGACY_FOLDER_NAME: &str = ".wakfocus";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UserConfig {
     #[serde(default)]
     pub game_dir: Option<PathBuf>,
@@ -1123,6 +1124,19 @@ mod tests {
         assert!(!existing.follow_turn);
         assert!(existing.setup_done);
         assert!(existing.game_dir.is_none());
+    }
+
+    #[test]
+    fn missing_notification_settings_and_theme_preserve_game_dir() {
+        let config: UserConfig = serde_json::from_value(json!({"game_dir": "Wakfu"})).unwrap();
+        let defaults = UserConfig::default();
+
+        assert_eq!(config.game_dir.as_deref(), Some(Path::new("Wakfu")));
+        assert_eq!(config.notify_user, defaults.notify_user);
+        assert_eq!(config.notify_user_end_turn, defaults.notify_user_end_turn);
+        assert_eq!(config.enable_song, defaults.enable_song);
+        assert_eq!(config.notification_position, defaults.notification_position);
+        assert_eq!(config.theme, defaults.theme);
     }
 
     #[test]
