@@ -295,7 +295,28 @@ impl ConfigStore {
     }
 
     pub fn load_with_paths(paths: ConfigPaths) -> Result<Self> {
-        let mut state = load_config_from_disk(&paths).unwrap_or_default();
+        let mut state = match load_config_from_disk(&paths) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                tracing::error!(
+                    %err,
+                    path = %paths.config_file.display(),
+                    "failed to load config; backing up corrupt file before writing defaults"
+                );
+                if paths.config_file.exists() {
+                    let backup = paths.config_file.with_extension("json.bak");
+                    if let Err(backup_err) = fs::rename(&paths.config_file, &backup) {
+                        tracing::error!(
+                            %backup_err,
+                            from = %paths.config_file.display(),
+                            to = %backup.display(),
+                            "failed to back up unreadable config"
+                        );
+                    }
+                }
+                UserConfig::default()
+            }
+        };
         normalize_ui_defaults(&mut state);
         normalize_profiles(&mut state);
         normalize_kikimeter(&mut state.kikimeter);
@@ -645,7 +666,9 @@ fn load_config_from_disk(paths: &ConfigPaths) -> Result<UserConfig> {
 
 fn save_config(path: &Path, config: &UserConfig) -> Result<()> {
     let data = serde_json::to_string_pretty(config)?;
-    fs::write(path, data).with_context(|| format!("unable to write config at {}", path.display()))
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, data).with_context(|| format!("unable to write temp config at {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("unable to replace config at {}", path.display()))
 }
 
 fn migrate_legacy_properties(path: &Path) -> Result<Option<UserConfig>> {
@@ -1257,5 +1280,31 @@ mod tests {
 
         assert!(!decoded.aux_window.visible);
         assert_eq!(decoded.aux_window.position, original.aux_window.position);
+    }
+
+    #[test]
+    fn corrupt_config_is_backed_up_before_defaults_are_written() {
+        let dir = std::env::temp_dir().join(format!(
+            "wakfokus-corrupt-config-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let config_file = dir.join("config.json");
+        let raw = b"{ truncated json";
+        fs::write(&config_file, raw).unwrap();
+
+        let paths = ConfigPaths {
+            config_file: config_file.clone(),
+            legacy_properties: dir.join("legacy.properties"),
+        };
+        let _store = ConfigStore::load_with_paths(paths).unwrap();
+
+        let backup = dir.join("config.json.bak");
+        assert!(backup.exists(), "expected corrupt config backup at {}", backup.display());
+        assert_eq!(fs::read(&backup).unwrap(), raw);
+        let written = fs::read_to_string(&config_file).unwrap();
+        let _: UserConfig = serde_json::from_str(&written).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }
