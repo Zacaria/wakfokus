@@ -2,8 +2,22 @@
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": { "includes": ["**", "!!reference/java-app"] },
-  "formatter": { "enabled": false },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "lineWidth": 100,
+    "includes": [
+      "**",
+      "!apps/desktop/public/data/stratfu/monsters.json",
+      "!apps/desktop/public/demo/stratfu-*.json",
+      "!apps/desktop/src/lib/kikimeter-heads.json",
+      "!crates/dungeons/data/*.seed.json",
+      "!tools/kikimeter-faces/tints.json"
+    ]
+  },
   "assist": { "enabled": false },
-  "html": { "experimentalFullSupportEnabled": true },
+  "html": { "experimentalFullSupportEnabled": true, "formatter": { "enabled": false } },
+  "markdown": { "formatter": { "enabled": false } },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
   "css": { "parser": { "tailwindDirectives": true } }
 }

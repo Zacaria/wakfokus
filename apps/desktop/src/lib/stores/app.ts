@@ -32,8 +32,7 @@ export async function initAppState() {
   config.set(initial.config);
   runtime.set(initial.runtime);
   logs.set(initial.logs);
-  const auxIsVisible =
-    initial.config?.aux_window?.visible ?? initial.aux_visible ?? true;
+  const auxIsVisible = initial.config?.aux_window?.visible ?? initial.aux_visible ?? true;
   auxVisible.set(auxIsVisible);
   ready.set(true);
   initialized = true;
@@ -42,7 +41,7 @@ export async function initAppState() {
     await listen<{ runtime: RuntimeSnapshot; logs: string[] }>('runtime_snapshot', (event) => {
       runtime.set(event.payload.runtime);
       logs.set(event.payload.logs);
-    })
+    }),
   );
 
   unlisten.push(
@@ -51,7 +50,7 @@ export async function initAppState() {
       if (event.payload.aux_window?.visible !== undefined) {
         auxVisible.set(event.payload.aux_window.visible);
       }
-    })
+    }),
   );
 
   unlisten.push(
@@ -61,28 +60,32 @@ export async function initAppState() {
         title: event.payload.message,
         variant: event.payload.severity ?? 'default',
       });
-    })
+    }),
   );
 
   unlisten.push(
     await listen<TurnEventPayload>('turn_event', (event) => {
       lastEvent.set(event.payload);
-    })
+    }),
   );
 
   unlisten.push(
     await listen<KikimeterStatePayload>('kikimeter_snapshot', (event) => {
       kikimeter.set(event.payload);
-    })
+    }),
   );
 
-  unlisten.push(await listen<TurnFollowPayload>('turn_follow', event => turnFollow.set(event.payload)));
+  unlisten.push(
+    await listen<TurnFollowPayload>('turn_follow', (event) => turnFollow.set(event.payload)),
+  );
   turnFollow.set(await getTurnFollow());
   kikimeter.set(await getKikimeterState());
 }
 
 export function disposeListeners() {
-  unlisten.forEach((fn) => { fn(); });
+  unlisten.forEach((fn) => {
+    fn();
+  });
   unlisten.length = 0;
   initialized = false;
 }

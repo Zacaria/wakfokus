@@ -18,7 +18,12 @@ if (!target) {
 const params = new URLSearchParams(window.location.search);
 const mode = params.get('window') || params.get('mode');
 
-if (mode === 'notify' || mode === 'calibrate' || mode === 'kikimeter' || mode === 'kikimeter-handle') {
+if (
+  mode === 'notify' ||
+  mode === 'calibrate' ||
+  mode === 'kikimeter' ||
+  mode === 'kikimeter-handle'
+) {
   document.body.classList.add('overlay-window');
   document.documentElement.classList.add('overlay-window');
   target.classList.add('overlay-window');

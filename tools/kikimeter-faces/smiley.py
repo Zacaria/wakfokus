@@ -5,6 +5,7 @@ Usage as a module: frames(code, anim, hair=None, skin=None) -> list[PIL.Image]
 to the hair parts (Cheveux, CheveuxSourcile) and skin parts (CranePeau,
 TeinteCrane, Bouche*Peau).
 """
+
 import os
 import sys
 from pathlib import Path

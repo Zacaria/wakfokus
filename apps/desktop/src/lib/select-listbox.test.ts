@@ -25,14 +25,20 @@ test('Svelte sources contain no native select elements', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   async function walk(dir: string): Promise<string[]> {
     const entries = await readdir(dir, { withFileTypes: true });
-    const files = await Promise.all(entries.map(async (entry) => {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return walk(path);
-      if (entry.isFile() && path.endsWith('.svelte') && /<select\b/.test(await readFile(path, 'utf8'))) {
-        return [relative(root, path)];
-      }
-      return [];
-    }));
+    const files = await Promise.all(
+      entries.map(async (entry) => {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) return walk(path);
+        if (
+          entry.isFile() &&
+          path.endsWith('.svelte') &&
+          /<select\b/.test(await readFile(path, 'utf8'))
+        ) {
+          return [relative(root, path)];
+        }
+        return [];
+      }),
+    );
     return files.flat();
   }
   assert.deepEqual(await walk(root), []);

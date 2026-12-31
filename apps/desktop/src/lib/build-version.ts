@@ -15,5 +15,5 @@ export function resolveCommit(source: { env?: string; git: () => string; stamp: 
     // not a git checkout
   }
   const stamp = source.stamp.trim();
-  return stamp.startsWith("$Format") ? "" : stamp;
+  return stamp.startsWith('$Format') ? '' : stamp;
 }

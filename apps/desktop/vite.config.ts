@@ -8,7 +8,11 @@ import { resolveCommit } from './src/lib/build-version';
 const version = JSON.parse(readFileSync('./package.json', 'utf8')).version as string;
 const commit = resolveCommit({
   env: process.env.WAKFOCUS_COMMIT,
-  git: () => execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }),
+  git: () =>
+    execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }),
   stamp: readFileSync('./build-commit.txt', 'utf8'),
 });
 
