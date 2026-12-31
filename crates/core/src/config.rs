@@ -1295,7 +1295,10 @@ mod tests {
         fs::write(&config_file, raw).unwrap();
 
         let paths = ConfigPaths {
+            base_dir: dir.clone(),
             config_file: config_file.clone(),
+            sounds_dir: dir.join("sounds"),
+            custom_sound: dir.join("sound.wav"),
             legacy_properties: dir.join("legacy.properties"),
         };
         let _store = ConfigStore::load_with_paths(paths).unwrap();
