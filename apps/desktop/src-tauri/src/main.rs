@@ -3847,7 +3847,7 @@ mod kikimeter_window_tests {
 
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher = start_kikimeter_watcher(directory.clone(), log_path.clone(), move |event| {
-            sender.send(event).unwrap();
+            let _ = sender.send(event);
             None
         })
         .expect("temporary log and directory should be watchable");
@@ -3903,7 +3903,7 @@ mod kikimeter_window_tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher =
             start_kikimeter_watcher(directory.clone(), configured_path.clone(), move |event| {
-                sender.send(event).unwrap();
+                let _ = sender.send(event);
                 None
             })
             .unwrap();
@@ -3950,7 +3950,7 @@ mod kikimeter_window_tests {
 
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher = start_kikimeter_watcher(directory.clone(), log_path.clone(), move |event| {
-            sender.send(event).unwrap();
+            let _ = sender.send(event);
             None
         })
         .unwrap();
@@ -4607,7 +4607,7 @@ mod kikimeter_window_tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher =
             start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
-                sender.send(event).unwrap();
+                let _ = sender.send(event);
                 Some(callback_active.read().clone())
             })
             .unwrap();
@@ -4716,7 +4716,7 @@ mod kikimeter_window_tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher =
             start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
-                sender.send(event).unwrap();
+                let _ = sender.send(event);
                 None
             })
             .unwrap();
@@ -4789,7 +4789,7 @@ mod kikimeter_window_tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher =
             start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
-                sender.send(event).unwrap();
+                let _ = sender.send(event);
                 None
             })
             .unwrap();
@@ -4847,7 +4847,7 @@ mod kikimeter_window_tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let watcher =
             start_kikimeter_watcher(directory.clone(), configured.clone(), move |event| {
-                sender.send(event).unwrap();
+                let _ = sender.send(event);
                 None
             })
             .unwrap();
