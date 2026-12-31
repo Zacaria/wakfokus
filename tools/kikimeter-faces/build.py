@@ -166,14 +166,14 @@ def main():
         t = tints[breed]
         slug, default = t['slug'], t['code'][-1]
         codes = {}
-        for sex in ('0', '1'):
-            code = breed + sex
+        for suffix in ('0', '1'):
+            code = breed + suffix
             if not (GAME / 'sm' / f'Smiley_{code}.anm').exists():
-                print(f'MISSING {code}; using {breed + str(1-int(sex))}', flush=True)
-                code = breed + str(1-int(sex))
+                print(f'MISSING {code}; using {breed + str(1-int(suffix))}', flush=True)
+                code = breed + str(1-int(suffix))
             if not (GAME / 'sm' / f'Smiley_{code}.anm').exists():
                 raise FileNotFoundError(f'No sex available for {breed}')
-            codes[sex] = code
+            codes[suffix] = code
         icon = Image.open(ICONS / f'{slug}.png').convert('RGBA')
         old = smiley.frames(codes[default], REST, hair=t['hair'], skin=t['skin'], eyes=t.get('eyes'))[0]
         place = placer(old, icon)
