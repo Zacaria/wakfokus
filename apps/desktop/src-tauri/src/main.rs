@@ -226,7 +226,7 @@ fn start_parent_directory_watcher(
     parent: &Path,
     refreshes: SyncSender<()>,
 ) -> Result<KikimeterParentWatcher, String> {
-    let mut watcher = Watcher::new(
+    let mut watcher: KikimeterParentWatcher = Watcher::new(
         move |event: notify::Result<NotifyEvent>| {
             let changed_entries = event.as_ref().is_ok_and(|event| {
                 matches!(
