@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::Metadata;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -855,20 +855,43 @@ pub struct LogReadBatch {
 }
 
 #[cfg(unix)]
-fn file_identity(metadata: &Metadata) -> u128 {
+fn file_identity(file: &File) -> std::io::Result<(u64, u128, u64)> {
     use std::os::unix::fs::MetadataExt;
-    ((metadata.dev() as u128) << 64) | metadata.ino() as u128
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino() as u128, 0))
 }
 
 #[cfg(windows)]
-fn file_identity(metadata: &Metadata) -> u128 {
+fn file_identity(file: &File) -> std::io::Result<(u64, u128, u64)> {
     use std::os::windows::fs::MetadataExt;
-    metadata.creation_time() as u128
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
+
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the live file handle and correctly sized output buffer remain valid for the call.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle() as isize),
+            FileIdInfo,
+            &mut info as *mut _ as *mut _,
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    }
+    .map_err(std::io::Error::other)?;
+    Ok((
+        info.VolumeSerialNumber,
+        u128::from_le_bytes(info.FileId.Identifier),
+        // shortcut: recycled IDs with identical creation times can collide; use a filesystem journal to eliminate it.
+        file.metadata()?.creation_time(),
+    ))
 }
 
 #[cfg(not(any(unix, windows)))]
-fn file_identity(metadata: &Metadata) -> u128 {
-    metadata.len() as u128
+fn file_identity(file: &File) -> std::io::Result<(u64, u128, u64)> {
+    Ok((0, file.metadata()?.len() as u128, 0))
 }
 
 pub fn discover_log_file() -> Option<PathBuf> {
