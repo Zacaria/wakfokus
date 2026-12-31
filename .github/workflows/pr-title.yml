@@ -1,0 +1,23 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate conventional PR title
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^[a-z]+(\([^()[:cntrl:]]+\))?!?: [^[:cntrl:]]*[^[:space:][:cntrl:]][^[:cntrl:]]*$'
+          if [[ ! "$PR_TITLE" =~ $pattern ]]; then
+            printf '%s\n' 'PR title must use type(optional-scope)!: subject with a nonempty, single-line subject.' >&2
+            exit 1
+          fi
