@@ -254,6 +254,13 @@ fn inaccessible_directory_is_retryable() {
     fs::rename(&moved, &logs).unwrap();
     append(&p, "after\n");
     assert_eq!(f.read().unwrap().lines, ["after"]);
+    fs::write(logs.join("wakfu.log.1"), "rotated\n").unwrap();
+    assert_eq!(f.read().unwrap().lines, ["rotated"]);
+    fs::rename(&logs, &moved).unwrap();
+    assert!(f.read().is_err());
+    fs::rename(&moved, &logs).unwrap();
+    append(&p, "again\n");
+    assert_eq!(f.read().unwrap().lines, ["again"]);
 }
 
 #[cfg(unix)]

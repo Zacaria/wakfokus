@@ -855,14 +855,15 @@ pub struct LogReadBatch {
 }
 
 #[cfg(unix)]
-fn file_identity(file: &File) -> std::io::Result<(u64, u128)> {
+fn file_identity(file: &File) -> std::io::Result<(u64, u128, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata()?;
-    Ok((metadata.dev(), metadata.ino() as u128))
+    Ok((metadata.dev(), metadata.ino() as u128, 0))
 }
 
 #[cfg(windows)]
-fn file_identity(file: &File) -> std::io::Result<(u64, u128)> {
+fn file_identity(file: &File) -> std::io::Result<(u64, u128, u64)> {
+    use std::os::windows::fs::MetadataExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
@@ -883,12 +884,14 @@ fn file_identity(file: &File) -> std::io::Result<(u64, u128)> {
     Ok((
         info.VolumeSerialNumber,
         u128::from_le_bytes(info.FileId.Identifier),
+        // shortcut: recycled IDs with identical creation times can collide; use a filesystem journal to eliminate it.
+        file.metadata()?.creation_time(),
     ))
 }
 
 #[cfg(not(any(unix, windows)))]
-fn file_identity(file: &File) -> std::io::Result<(u64, u128)> {
-    Ok((0, file.metadata()?.len() as u128))
+fn file_identity(file: &File) -> std::io::Result<(u64, u128, u64)> {
+    Ok((0, file.metadata()?.len() as u128, 0))
 }
 
 pub fn discover_log_file() -> Option<PathBuf> {

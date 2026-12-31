@@ -18,7 +18,7 @@ pub struct FollowerOpening {
 
 pub struct LogFollower {
     root: PathBuf,
-    files: BTreeMap<(u64, u128), State>,
+    files: BTreeMap<(u64, u128, u64), State>,
     current: Option<PathBuf>,
 }
 
@@ -28,6 +28,7 @@ struct State {
     carry: Vec<u8>,
     discarding: bool,
     // Keep the identity allocated until its saved offset is retired.
+    #[cfg(not(windows))]
     _identity_handle: Option<std::sync::Arc<File>>,
 }
 
@@ -37,7 +38,7 @@ struct Entry {
     file: File,
 }
 
-type OpenedFile = ((u64, u128), State, Vec<String>, Vec<String>, bool);
+type OpenedFile = ((u64, u128, u64), State, Vec<String>, Vec<String>, bool);
 
 fn family(root: &Path) -> io::Result<(Vec<Entry>, bool)> {
     let parent = root
@@ -182,6 +183,7 @@ impl LogFollower {
                         offset: end,
                         carry,
                         discarding,
+                        #[cfg(not(windows))]
                         _identity_handle: Some(std::sync::Arc::new(file.try_clone()?)),
                     },
                     joins,
@@ -239,7 +241,7 @@ impl LogFollower {
         let mut successes = 0;
         let mut last_error = None;
         for entry in entries {
-            let result = (|| -> io::Result<((u64, u128), Vec<String>, bool)> {
+            let result = (|| -> io::Result<((u64, u128, u64), Vec<String>, bool)> {
                 let mut file = entry.file;
                 let metadata = file.metadata()?;
                 let id = file_identity(&file)?;
@@ -265,6 +267,7 @@ impl LogFollower {
                     state.carry.clear();
                     state.discarding = last[0] != b'\n';
                 }
+                #[cfg(not(windows))]
                 if state._identity_handle.is_none() {
                     state._identity_handle = Some(std::sync::Arc::new(file.try_clone()?));
                 }
