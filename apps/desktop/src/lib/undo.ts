@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 // Node's native TypeScript test runner requires the explicit extension.
-// @ts-ignore -- Vite resolves this TypeScript import without emitting it.
+// @ts-expect-error -- Vite resolves this TypeScript import without emitting it.
 import { dismiss, toast } from './components/ui/toast/store.ts';
 
 type Action = {

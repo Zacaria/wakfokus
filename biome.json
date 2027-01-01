@@ -1,7 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["**", "!!reference/java-app"] },
+  "files": { "includes": ["**", "!!reference/java-app"], "maxSize": 2097152 },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

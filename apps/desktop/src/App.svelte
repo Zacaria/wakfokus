@@ -1686,6 +1686,8 @@
         </TabsContent>
       </Tabs>
     {/if}
+    <!-- Both constants are injected by Vite `define` (vite-env.d.ts). -->
+    <!-- svelte-ignore missing-declaration -->
     <footer class="build-version num" title="Version de WakFocus" data-build-version>{buildLabel(__WAKFOCUS_VERSION__, __WAKFOCUS_COMMIT__)}</footer>
   </div>
 

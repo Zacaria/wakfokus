@@ -245,6 +245,7 @@ async function measure(page, minTarget = 44) {
       if (w < threshold || h < threshold)
         small.push({
           tag: e.tagName.toLowerCase(),
+          // biome-ignore lint/performance/useDomNodeTextContent: the audit reports the rendered label, not hidden text
           text: (e.getAttribute('aria-label') || e.innerText || e.value || e.type || '')
             .trim()
             .slice(0, 40),

@@ -10,7 +10,7 @@
   import { enter } from '$lib/motion';
 
   export let initialStep: SetupStepId | null = null;
-  const dispatch = createEventDispatcher<{ close: void }>();
+  const dispatch = createEventDispatcher<{ close: undefined }>();
   let dialog: HTMLElement;
   let expanded: SetupStepId | null = initialStep;
   let previousCurrent: SetupStepId | null | undefined = undefined;
@@ -109,8 +109,8 @@
 
 <style>
 .backdrop { position:fixed; z-index:100; inset:0; display:grid; place-items:center; background:rgba(0,0,0,.72); padding:16px; }
-.dialog:focus-visible { outline:none; }
 .dialog { width:min(660px,100%); max-height:calc(100vh - 32px); display:flex; flex-direction:column; overflow:hidden; background:hsl(var(--card)); color:hsl(var(--foreground)); border:1px solid hsl(var(--border)); border-radius:14px; box-shadow:0 20px 60px #0008; }
+.dialog:focus-visible { outline:none; }
 header { padding:20px 24px 12px; flex:none; } h2 { font-size:22px; font-weight:700; } header p { color:hsl(var(--muted-foreground)); font-size:14px; }
 .scroll { overflow-y:auto; min-height:0; padding:0 24px 12px; } .notice { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px; margin-bottom:12px; border:1px solid hsl(var(--border)); border-radius:8px; font-size:14px; }
 .steps { position:relative; } .steps::before { content:''; position:absolute; top:22px; bottom:22px; left:22px; width:2px; background:hsl(var(--border)); } .steps > li { position:relative; border:1px solid hsl(var(--border)); background:hsl(var(--card)); border-radius:9px; margin-bottom:8px; overflow:hidden; } .steps > li.current::before { content:''; position:absolute; inset:0 auto 0 0; width:7px; background:var(--dz-accent-2) 0 0 / 8px 8px; }

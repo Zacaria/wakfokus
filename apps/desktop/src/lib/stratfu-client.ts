@@ -46,9 +46,9 @@ export async function subscribe(update: (state: StratfuState) => void): Promise<
   }
   return unlisten;
 }
-export async function selectDungeon(slug: string | null): Promise<StratfuState | void> {
+export async function selectDungeon(slug: string | null): Promise<StratfuState | undefined> {
   if (!demo) return invoke<StratfuState>('select_dungeon', { slug });
 }
-export async function refreshCatalog(): Promise<StratfuState | void> {
+export async function refreshCatalog(): Promise<StratfuState | undefined> {
   if (!demo) return invoke<StratfuState>('refresh_dungeon_catalog');
 }

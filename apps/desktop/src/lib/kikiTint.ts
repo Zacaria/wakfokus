@@ -63,7 +63,7 @@ export function tintedSheet(
   if (existing) return existing;
   const pending = compose(url, frames, hair, skin);
   cache.set(key, pending);
-  if (cache.size > MAX_SHEETS) cache.delete(cache.keys().next().value!);
+  if (cache.size > MAX_SHEETS) cache.delete(cache.keys().next().value as string);
   void pending.catch(() => {
     if (cache.get(key) === pending) cache.delete(key);
   });

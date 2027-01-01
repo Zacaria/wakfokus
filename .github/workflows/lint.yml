@@ -1,5 +1,7 @@
 name: Lint
 on:
+  push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -17,8 +19,8 @@ jobs:
           node-version: 24
       - name: Check commit messages
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: npx --yes --package @commitlint/cli@21.3.0 --package @commitlint/config-conventional@21.3.0 commitlint --from "$BASE" --to "$HEAD" --verbose
   code:
     runs-on: ubuntu-latest
@@ -33,7 +35,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: npx --yes @biomejs/biome@2.6.12 ci .
+      - run: npx --yes @biomejs/biome@2.6.12 ci --error-on-warnings .
   rust:
     runs-on: macos-latest
     timeout-minutes: 40

@@ -271,7 +271,8 @@ test('every class ships both sexes and every expression', async () => {
 });
 
 test('appearance defaults and overrides', () => {
-  const defaults = resolveAppearance(8, null)!;
+  const defaults = resolveAppearance(8, null);
+  assert.ok(defaults);
   assert.equal(defaults.sex, HEAD_MANIFEST[8].default_sex);
   assert.deepEqual(
     resolveAppearance(8, { sex: 'female', hair_color: '#3a7bd5', skin_color: '#8d5524' }),
