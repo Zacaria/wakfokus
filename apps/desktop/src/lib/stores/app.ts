@@ -3,7 +3,6 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { writable } from 'svelte/store';
 import { toast } from '$lib/components/ui/toast';
 import type {
-  AppStatePayload,
   BackendStatusPayload,
   KikimeterStatePayload,
   RuntimeSnapshot,

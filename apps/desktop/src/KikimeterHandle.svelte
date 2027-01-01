@@ -50,5 +50,4 @@
   .overlay-drag-handle:focus-visible { outline: 2px solid rgba(255,255,255,.72); outline-offset: -2px; }
   .overlay-drag-handle.error { color: #ff8f8f; box-shadow: inset 0 0 0 1px rgba(255,90,90,.72), 0 2px 8px rgba(0,0,0,.18); }
   .overlay-drag-handle:disabled { opacity: .7; }
-  svg { width: 17px; height: 8px; fill: currentColor; pointer-events: none; }
 </style>

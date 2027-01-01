@@ -97,7 +97,7 @@ test('overlay history navigation uses single chevrons and a distinct client-cycl
 test('recovered partial live fights expose their partial state', () => {
   const statusFunction =
     overlaySource.match(
-      /function getStatusText\(payload: KikimeterStatePayload\) \{[\s\S]*?\n  \}/,
+      /function getStatusText\(payload: KikimeterStatePayload\) \{[\s\S]*?\n {2}\}/,
     )?.[0] ?? '';
   const toolbarTail = overlaySource.match(/<div class="toolbar-tail">[\s\S]*?<\/div>/)?.[0] ?? '';
 

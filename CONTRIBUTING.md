@@ -25,13 +25,14 @@ npx --yes @biomejs/biome@2.6.12 format --write .
 cargo fmt --all
 ```
 
-Pull requests check the title, every commit message, code, formatting, and workflow files. Run these checks locally:
+Pull requests check the title; pull requests and pushes to `main` check every commit message, code, formatting, types, and workflow files. Warnings fail. Run these checks locally:
 
 ```sh
 npx --yes --package @commitlint/cli@21.3.0 --package @commitlint/config-conventional@21.3.0 commitlint --from <base-sha> --to HEAD --verbose
 uvx ruff@0.17.8 check .
 uvx ruff@0.17.8 format --check .
-npx --yes @biomejs/biome@2.6.12 ci .
+npx --yes @biomejs/biome@2.6.12 ci --error-on-warnings .
+(cd apps/desktop && pnpm install --frozen-lockfile && pnpm check)
 uvx --from actionlint-py==1.7.12.25 actionlint
 cargo fmt --all -- --check
 # macOS: Tauri needs the frontend directory, even for Clippy.
@@ -41,7 +42,7 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 
 Node.js 24 and `uv` are required for these pinned tools. The Java application under `reference/java-app` is a reference copy and is excluded from linting and formatting. Generated data files, Markdown, and `.svelte` files are not formatted. Biome checks Svelte scripts and styles with experimental HTML support; Svelte's own checks remain necessary.
 
-Optionally install Lefthook (`lefthook install`) to check commit messages, format and lint staged code on commit, and run the full code checks on push. Clippy runs on push only on macOS when both `cargo` and `xcrun` are available. Git hooks are shared across worktrees.
+Optionally install Lefthook (`lefthook install`) to check commit messages, format and check staged code on commit, and run the full code checks on push. Clippy runs only on macOS when both `cargo` and `xcrun` are available. Git hooks are shared across worktrees.
 
 ## Releases
 

@@ -8,8 +8,8 @@
     "dev": "vite dev --host 127.0.0.1 --port 1420",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "lint": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "lint": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "node --test src/lib/*.test.ts",
     "tauri": "tauri"
   },
