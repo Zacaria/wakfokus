@@ -777,9 +777,10 @@
                 <h2 class="section-title">Kikimeter en jeu</h2>
                 <p class="text-xs text-muted-foreground">Le compteur reste local et affiche uniquement le combat en cours.</p>
                 <p role="status" class="mt-2 text-sm font-medium" style:color={$kikimeter.log_healthy ? 'var(--ok)' : 'var(--warn)'}>{$kikimeter.log_healthy ? "Journal de combat lu" : "Journal de combat introuvable"}</p>
-                <div class="setting-row"><span><strong>Afficher le Kikimeter en jeu</strong></span>
-                  <Switch checked={$kikimeter.config.visible} ariaLabel="Afficher le Kikimeter en jeu" on:change={(event) => void handleKikimeterAction(() => setKikimeterVisible(event.detail))} />
-                </div>
+                <!-- svelte-ignore a11y-label-has-associated-control -->
+                <!-- biome-ignore lint/a11y/noLabelWithoutControl: Switch renders the button control. -->
+                <label class="setting-row"><span><strong>Afficher le Kikimeter en jeu</strong></span>
+                  <Switch checked={$kikimeter.config.visible} ariaLabel="Afficher le Kikimeter en jeu" on:change={(event) => void handleKikimeterAction(() => setKikimeterVisible(event.detail))} /></label>
               </div>
 
               <div class="grid gap-4 md:grid-cols-2">
@@ -869,8 +870,12 @@
               </div>
 
               <div class="grid gap-3 md:grid-cols-2">
-                <div class="setting-row"><span><strong>Toujours au premier plan</strong><small>Garde le Kikimeter en jeu devant Wakfu.</small></span><Switch checked={$kikimeter.config.always_on_top} ariaLabel="Toujours au premier plan" on:change={(event) => void handleKikimeterAction(() => setKikimeterAlwaysOnTop(event.detail))} /></div>
-                <div class="setting-row"><span><strong>Clic au travers</strong><small>Laisse les clics atteindre le jeu.</small></span><Switch checked={$kikimeter.config.click_through} ariaLabel="Clic au travers" on:change={(event) => void handleKikimeterAction(() => setKikimeterClickThrough(event.detail))} /></div>
+                <!-- svelte-ignore a11y-label-has-associated-control -->
+                <!-- biome-ignore lint/a11y/noLabelWithoutControl: Switch renders the button control. -->
+                <label class="setting-row"><span><strong>Toujours au premier plan</strong><small>Garde le Kikimeter en jeu devant Wakfu.</small></span><Switch checked={$kikimeter.config.always_on_top} ariaLabel="Toujours au premier plan" on:change={(event) => void handleKikimeterAction(() => setKikimeterAlwaysOnTop(event.detail))} /></label>
+                <!-- svelte-ignore a11y-label-has-associated-control -->
+                <!-- biome-ignore lint/a11y/noLabelWithoutControl: Switch renders the button control. -->
+                <label class="setting-row"><span><strong>Clic au travers</strong><small>Laisse les clics atteindre le jeu.</small></span><Switch checked={$kikimeter.config.click_through} ariaLabel="Clic au travers" on:change={(event) => void handleKikimeterAction(() => setKikimeterClickThrough(event.detail))} /></label>
               </div>
 
               <div class="flex flex-wrap items-center gap-2 border-t border-border/30 pt-3">
@@ -1492,8 +1497,12 @@
             class="settings-card space-y-3"
           >
             <h2 class="section-title">Détection</h2>
-            <div class="setting-row"><span><strong>Détecter le bouton Passer</strong><small>Repère votre tour quand le bouton Passer apparaît en jeu. Si la lecture du nom est aussi désactivée, WakFocus ne détecte plus votre tour.</small></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></div>
-            <div class="setting-row"><span><strong>Lire le nom du personnage</strong><small>Lit le nom affiché en combat pour dire quel personnage doit jouer. Désactivé, les alertes n'indiquent plus de nom.</small></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></div>
+            <!-- svelte-ignore a11y-label-has-associated-control -->
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: Switch renders the button control. -->
+            <label class="setting-row"><span><strong>Détecter le bouton Passer</strong><small>Repère votre tour quand le bouton Passer apparaît en jeu. Si la lecture du nom est aussi désactivée, WakFocus ne détecte plus votre tour.</small></span><Switch checked={passDetectionEnabled} ariaLabel="Détecter le bouton Passer" on:change={(event) => handlePassDetectionToggle(event.detail)} /></label>
+            <!-- svelte-ignore a11y-label-has-associated-control -->
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: Switch renders the button control. -->
+            <label class="setting-row"><span><strong>Lire le nom du personnage</strong><small>Lit le nom affiché en combat pour dire quel personnage doit jouer. Désactivé, les alertes n'indiquent plus de nom.</small></span><Switch checked={ocrEnabled} ariaLabel="Lire le nom du personnage" on:change={(event) => handleOcrToggle(event.detail)} /></label>
             <div class="grid gap-3 md:grid-cols-3">
               <div class="space-y-1">
                 <label class="text-xs font-medium" for="scan-interval">Intervalle de détection (ms)</label>
