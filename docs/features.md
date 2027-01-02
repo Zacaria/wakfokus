@@ -35,7 +35,7 @@ This is the verified **direct-metric slice**, not the advertised full Amaliassis
 
 ## Souffleur
 
-The Souffleur is a draggable rail over Wakfu showing up to five recent combat alerts, newest first. In the Souffleur settings, enable the rail, choose which effects to follow, and optionally enable French voice announcements. Existing alerts are not read again when the rail opens or voice is enabled.
+The Souffleur shows up to five recent combat alerts for your own characters, newest first. It learns and remembers their names from Wakfu window titles; alerts become visible when the corresponding name is learned. The rail is click-through by default: disable « Clic au travers » to drag it. In settings, choose the effects to follow and optionally enable French voice announcements. Existing alerts are not read again when the rail opens or voice is enabled.
 
 ## Monstres et Donjon
 

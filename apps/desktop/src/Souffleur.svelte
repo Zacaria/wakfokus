@@ -12,10 +12,10 @@
     { id: 1, kind: 'balise_affutee', actor: 'Nim-Aster' },
   ] : [] };
   let error = '';
-  let lastId = 0;
+  const spoken = new Set<number>();
 
   function receive(payload: SouffleurPayload) {
-    const fresh = unspoken(lastId, payload.alerts);
+    const fresh = unspoken(spoken, payload.alerts);
     if (!payload.voice) window.speechSynthesis?.cancel();
     else if (window.speechSynthesis) {
       for (const alert of fresh) {
@@ -25,7 +25,7 @@
         window.speechSynthesis.speak(speech);
       }
     }
-    lastId = Math.max(lastId, ...payload.alerts.map(alert => alert.id));
+    for (const alert of payload.alerts) spoken.add(alert.id);
     state = payload;
   }
 
@@ -46,10 +46,11 @@
         const initial = await getSouffleur();
         if (stopped) return;
         state = initial;
-        lastId = Math.max(0, ...initial.alerts.map(alert => alert.id));
+        for (const alert of initial.alerts) spoken.add(alert.id);
         if (!initial.voice) window.speechSynthesis?.cancel();
+        // An alert that arrived during the first load is shown and spoken; older payloads are dropped.
         for (const payload of pending) {
-          if (Math.max(0, ...payload.alerts.map(alert => alert.id)) > lastId) receive(payload);
+          if (payload.alerts.some(alert => !spoken.has(alert.id))) receive(payload);
         }
         loading = false;
       } catch (reason) { error = String(reason); loading = false; }

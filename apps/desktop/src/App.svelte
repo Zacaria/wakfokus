@@ -127,13 +127,13 @@
   $: visibleProfiles = ($config?.detection_profiles ?? []).filter(profile => !$pendingRemovals.has(`profile:${profile.name}`));
   $: ocrView = $runtime && $config ? ocrStatusText($runtime, $config) : null;
   let souffleurSaving = false;
-  async function changeSouffleur(change: Partial<Pick<SouffleurConfig, 'enabled' | 'voice' | 'alerts'>>) {
+  async function changeSouffleur(change: Partial<Pick<SouffleurConfig, 'enabled' | 'voice' | 'click_through' | 'alerts'>>) {
     if (!$config || souffleurSaving) return;
     const previous = $config.souffleur;
     const next = { ...previous, ...change };
     souffleurSaving = true;
     config.update(current => current ? { ...current, souffleur: next } : current);
-    try { config.set(await setSouffleur(next.enabled, next.voice, next.alerts)); }
+    try { config.set(await setSouffleur(next.enabled, next.voice, next.click_through, next.alerts)); }
     catch (error) {
       config.update(current => current ? { ...current, souffleur: previous } : current);
       toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" });
@@ -938,6 +938,7 @@
               <h2 class="section-title">Souffleur</h2>
               <div class="setting-row"><span><strong>Activer le Souffleur</strong><small>Un petit rail sur le côté garde les dernières alertes de combat. Il apparaît quand Wakfu est au premier plan.</small></span><Switch ariaLabel="Activer le Souffleur" checked={$config.souffleur.enabled} disabled={souffleurSaving} on:change={(event) => void changeSouffleur({ enabled: event.detail })} /></div>
               <div class="setting-row"><span><strong>Voix</strong><small>Lit chaque alerte à voix haute.</small></span><Switch ariaLabel="Voix" checked={$config.souffleur.voice} disabled={souffleurSaving} on:change={(event) => void changeSouffleur({ voice: event.detail })} /></div>
+              <div class="setting-row"><span><strong>Clic au travers</strong><small>Les clics vont au jeu. Désactive pour déplacer le rail.</small></span><Switch ariaLabel="Clic au travers" checked={$config.souffleur.click_through} disabled={souffleurSaving} on:change={(event) => void changeSouffleur({ click_through: event.detail })} /></div>
               <fieldset><legend class="text-sm font-semibold">Alertes</legend>
                 <div class="grid md:grid-cols-2">
                   {#each ALERTS as alert}
@@ -945,6 +946,7 @@
                   {/each}
                 </div>
               </fieldset>
+              <p class="truncate text-sm text-muted-foreground" title={$config.souffleur.characters.join(', ')}>{$config.souffleur.characters.length ? `Alertes de tes personnages : ${$config.souffleur.characters.join(', ')}.` : 'Aucun personnage vu pour l’instant : ouvre Wakfu.'}</p>
             </section>
           {/if}
         </TabsContent>

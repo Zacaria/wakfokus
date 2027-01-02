@@ -184,6 +184,8 @@ pub struct AuxWindowConfig {
 pub struct SouffleurConfig {
     pub enabled: bool,
     pub voice: bool,
+    pub click_through: bool,
+    pub characters: BTreeSet<String>,
     pub alerts: BTreeSet<AlertKind>,
     pub position: Option<WindowPosition>,
 }
@@ -193,6 +195,8 @@ impl Default for SouffleurConfig {
         Self {
             enabled: true,
             voice: false,
+            click_through: true,
+            characters: BTreeSet::new(),
             alerts: [AlertKind::PointeAffutee, AlertKind::ResistanceChampetre]
                 .into_iter()
                 .collect(),
@@ -593,12 +597,32 @@ impl ConfigStore {
         self.update(|cfg| cfg.stratfu.expanded = expanded);
     }
 
-    pub fn set_souffleur(&self, enabled: bool, voice: bool, alerts: BTreeSet<AlertKind>) {
+    pub fn set_souffleur(
+        &self,
+        enabled: bool,
+        voice: bool,
+        click_through: bool,
+        alerts: BTreeSet<AlertKind>,
+    ) {
         self.update(|cfg| {
             cfg.souffleur.enabled = enabled;
             cfg.souffleur.voice = voice;
+            cfg.souffleur.click_through = click_through;
             cfg.souffleur.alerts = alerts;
         });
+    }
+
+    pub fn learn_souffleur_characters(&self, names: BTreeSet<String>) -> bool {
+        let mut guard = self.state.write();
+        let old_len = guard.souffleur.characters.len();
+        guard.souffleur.characters.extend(names);
+        if guard.souffleur.characters.len() == old_len {
+            return false;
+        }
+        if let Err(err) = save_config(&self.paths.config_file, &guard) {
+            tracing::error!(%err, "failed to persist config");
+        }
+        true
     }
 
     pub fn set_souffleur_position(&self, position: Option<WindowPosition>) {
@@ -1162,6 +1186,12 @@ mod tests {
         assert!(!existing.souffleur.voice);
         assert_eq!(existing.souffleur.alerts, SouffleurConfig::default().alerts);
         assert!(existing.souffleur.position.is_none());
+        assert!(existing.souffleur.click_through);
+        assert!(existing.souffleur.characters.is_empty());
+        let old_souffleur: SouffleurConfig =
+            serde_json::from_value(json!({"enabled": true, "voice": false})).unwrap();
+        assert!(old_souffleur.click_through);
+        assert!(old_souffleur.characters.is_empty());
         assert!(!existing.follow_turn);
         assert!(existing.setup_done);
         assert!(existing.game_dir.is_none());

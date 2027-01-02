@@ -35,6 +35,6 @@ export function frenchVoice<V extends { name: string; lang: string }>(voices: V[
   return french.find((voice) => /thomas|audrey|hortense/i.test(voice.name)) ?? french[0] ?? null;
 }
 
-export function unspoken(lastId: number, alerts: Alert[]): Alert[] {
-  return alerts.filter((alert) => alert.id > lastId).sort((a, b) => a.id - b.id);
+export function unspoken(spoken: Set<number>, alerts: Alert[]): Alert[] {
+  return alerts.filter((alert) => !spoken.has(alert.id)).sort((a, b) => a.id - b.id);
 }

@@ -26,8 +26,8 @@ test('alertes et annonces françaises', () => {
 test('alertes non prononcées, de la plus ancienne à la plus récente', () => {
   const alerts = [3, 2, 1].map((id) => ({ id, kind: 'pointe_affutee' as const, actor: 'Nim' }));
   assert.deepEqual(
-    unspoken(1, alerts).map((alert) => alert.id),
-    [2, 3],
+    unspoken(new Set([1, 3]), alerts).map((alert) => alert.id),
+    [2],
   );
-  assert.deepEqual(unspoken(3, alerts), []);
+  assert.deepEqual(unspoken(new Set([1, 2, 3]), alerts), []);
 });

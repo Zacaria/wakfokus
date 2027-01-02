@@ -70,6 +70,8 @@ export interface SouffleurPayload {
 export interface SouffleurConfig {
   enabled: boolean;
   voice: boolean;
+  click_through: boolean;
+  characters: string[];
   alerts: AlertKind[];
   position: WindowPosition | null;
 }

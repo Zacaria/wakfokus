@@ -32,6 +32,16 @@ impl Prompter {
         &self.alerts
     }
 
+    pub fn visible(&self, characters: &BTreeSet<String>) -> Vec<Alert> {
+        let names: BTreeSet<_> = characters.iter().map(|name| canonical_name(name)).collect();
+        self.alerts
+            .iter()
+            .filter(|alert| names.contains(&canonical_name(&alert.actor)))
+            .take(5)
+            .cloned()
+            .collect()
+    }
+
     pub fn retain(&mut self, watched: &BTreeSet<AlertKind>) {
         self.alerts.retain(|alert| watched.contains(&alert.kind));
         self.recent.retain(|(kind, _, _)| watched.contains(kind));
@@ -89,14 +99,57 @@ impl Prompter {
                 actor: actor.to_string(),
             },
         );
-        self.alerts.truncate(5);
+        self.alerts.truncate(50);
         true
     }
+}
+
+fn canonical_name(value: &str) -> String {
+    value
+        .chars()
+        .filter_map(|character| {
+            let lower = character.to_lowercase().next()?;
+            let normalized = match lower {
+                'à' | 'â' | 'ä' => 'a',
+                'ç' => 'c',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'î' | 'ï' => 'i',
+                'ô' | 'ö' => 'o',
+                'ù' | 'û' | 'ü' => 'u',
+                'ÿ' => 'y',
+                other => other,
+            };
+            normalized.is_alphanumeric().then_some(normalized)
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_alerts_follow_learned_characters_and_keep_newest_five() {
+        let watched = [AlertKind::PointeAffutee].into_iter().collect();
+        let mut p = Prompter::default();
+        for second in 0..12 {
+            let actor = if second % 2 == 0 {
+                "Nim-Aster"
+            } else {
+                "Fae-Lin"
+            };
+            assert!(p.observe(&format!("12:00:{second:02},000 - [Information (combat)] {actor}: La Pointe affûtée est prête !"), &watched));
+        }
+        assert!(p.visible(&BTreeSet::new()).is_empty());
+        let characters = ["NIM aster".to_string()].into_iter().collect();
+        assert_eq!(
+            p.visible(&characters)
+                .iter()
+                .map(|a| a.id)
+                .collect::<Vec<_>>(),
+            vec![11, 9, 7, 5, 3]
+        );
+    }
 
     #[test]
     fn caps_newest_filters_and_deduplicates_across_midnight() {
@@ -107,7 +160,7 @@ mod tests {
         }
         assert_eq!(
             p.alerts().iter().map(|a| a.id).collect::<Vec<_>>(),
-            vec![6, 5, 4, 3, 2]
+            vec![6, 5, 4, 3, 2, 1]
         );
         p.retain(&BTreeSet::new());
         assert!(p.alerts().is_empty());

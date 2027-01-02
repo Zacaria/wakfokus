@@ -783,8 +783,23 @@ fn start_runtime_tasks(handle: AppHandle) {
                 configure_kikimeter_watcher(&snapshot_handle);
                 broadcast_kikimeter(&snapshot_handle, &state);
             }
+            let runtime = runtime_snapshots.snapshot();
+            let names = runtime
+                .windows
+                .iter()
+                .filter_map(|window| {
+                    let name = window.title.strip_suffix(" - WAKFU")?.trim();
+                    (!name.is_empty() && name != "WAKFU" && name != "WakfuClient")
+                        .then(|| name.to_string())
+                })
+                .collect();
+            if state.config.learn_souffleur_characters(names) {
+                sync_souffleur_window(&snapshot_handle);
+                broadcast_souffleur(&snapshot_handle);
+                broadcast_config(&snapshot_handle, &state.config);
+            }
             let payload = RuntimeBroadcast {
-                runtime: serialize_runtime(runtime_snapshots.snapshot()),
+                runtime: serialize_runtime(runtime),
                 logs: snapshot_handle
                     .state::<AppState>()
                     .journal
@@ -2161,9 +2176,10 @@ struct SouffleurPayload {
 }
 
 fn souffleur_payload(state: &AppState) -> SouffleurPayload {
+    let config = state.config.snapshot().souffleur;
     SouffleurPayload {
-        voice: state.config.snapshot().souffleur.voice,
-        alerts: state.combat.read().prompter.alerts().to_vec(),
+        voice: config.voice,
+        alerts: state.combat.read().prompter.visible(&config.characters),
     }
 }
 
@@ -2181,13 +2197,16 @@ fn get_souffleur(state: State<'_, AppState>) -> SouffleurPayload {
 fn set_souffleur(
     enabled: bool,
     voice: bool,
+    click_through: bool,
     alerts: Vec<AlertKind>,
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> UserConfig {
     let enabled_changed = state.config.snapshot().souffleur.enabled != enabled;
     let alerts = alerts.into_iter().collect();
-    state.config.set_souffleur(enabled, voice, alerts);
+    state
+        .config
+        .set_souffleur(enabled, voice, click_through, alerts);
     let config = state.config.snapshot();
     state
         .combat
@@ -2251,8 +2270,15 @@ fn position_souffleur_window(app: &AppHandle) {
 fn sync_souffleur_window(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.snapshot();
-    let count = state.combat.read().prompter.alerts().len().max(1);
+    let count = state
+        .combat
+        .read()
+        .prompter
+        .visible(&config.souffleur.characters)
+        .len()
+        .max(1);
     if let Some(window) = app.get_window("souffleur") {
+        let _ = window.set_ignore_cursor_events(config.souffleur.click_through);
         let _ = window.set_size(LogicalSize::new(240.0, (40 + 48 * count) as f64));
         // macOS keeps the bottom edge when a hidden window is resized: put the top back. The saved
         // position is used because the window's own is stale until AppKit applies queued moves.
