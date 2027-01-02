@@ -70,9 +70,9 @@ impl TurnSignal {
     pub fn payload(&self, follow_turn: bool, needed: bool, now: Instant) -> TurnFollowPayload {
         let signal = if !needed {
             Signal::Off
-        } else if !self
+        } else if self
             .last_network
-            .is_some_and(|last| now.saturating_duration_since(last) <= Duration::from_secs(300))
+            .is_none_or(|last| now.saturating_duration_since(last) > Duration::from_secs(300))
         {
             Signal::Missing
         } else if self.turn_seen {

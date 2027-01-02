@@ -12,6 +12,18 @@ import type {
   UserConfig,
 } from '$lib/types';
 
+export function getSouffleur() {
+  return invoke<import('$lib/types').SouffleurPayload>('get_souffleur');
+}
+
+export function setSouffleur(
+  enabled: boolean,
+  voice: boolean,
+  alerts: import('$lib/types').AlertKind[],
+) {
+  return invoke<UserConfig>('set_souffleur', { enabled, voice, alerts });
+}
+
 export function loadInitialState() {
   return invoke<AppStatePayload>('get_initial_state');
 }

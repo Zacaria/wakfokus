@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -9,7 +9,7 @@ use anyhow::{anyhow, Context, Result};
 use directories::BaseDirs;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use wakfocus_combat_meter::{log_family_root, MetricKind};
+use wakfocus_combat_meter::{log_family_root, prompter::AlertKind, MetricKind};
 
 const LEGACY_FOLDER_NAME: &str = ".wakfocus";
 
@@ -39,6 +39,8 @@ pub struct UserConfig {
     #[serde(default)]
     pub kikimeter: KikimeterConfig,
     #[serde(default)]
+    pub souffleur: SouffleurConfig,
+    #[serde(default)]
     pub stratfu: StratfuConfig,
     #[serde(default)]
     pub ui_defaults_version: u32,
@@ -61,6 +63,7 @@ impl Default for UserConfig {
             theme: Theme::Dark,
             aux_window: AuxWindowConfig::default(),
             kikimeter: KikimeterConfig::default(),
+            souffleur: SouffleurConfig::default(),
             stratfu: StratfuConfig::default(),
             ui_defaults_version: 2,
         }
@@ -174,6 +177,28 @@ pub struct AuxWindowConfig {
     pub visible: bool,
     #[serde(default)]
     pub position: Option<WindowPosition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SouffleurConfig {
+    pub enabled: bool,
+    pub voice: bool,
+    pub alerts: BTreeSet<AlertKind>,
+    pub position: Option<WindowPosition>,
+}
+
+impl Default for SouffleurConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            voice: false,
+            alerts: [AlertKind::PointeAffutee, AlertKind::ResistanceChampetre]
+                .into_iter()
+                .collect(),
+            position: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -566,6 +591,18 @@ impl ConfigStore {
 
     pub fn set_stratfu_expanded(&self, expanded: bool) {
         self.update(|cfg| cfg.stratfu.expanded = expanded);
+    }
+
+    pub fn set_souffleur(&self, enabled: bool, voice: bool, alerts: BTreeSet<AlertKind>) {
+        self.update(|cfg| {
+            cfg.souffleur.enabled = enabled;
+            cfg.souffleur.voice = voice;
+            cfg.souffleur.alerts = alerts;
+        });
+    }
+
+    pub fn set_souffleur_position(&self, position: Option<WindowPosition>) {
+        self.update(|cfg| cfg.souffleur.position = position);
     }
 
     pub fn set_kikimeter_visible(&self, visible: bool) -> bool {
@@ -1119,7 +1156,12 @@ mod tests {
         old.as_object_mut().unwrap().remove("follow_turn");
         old.as_object_mut().unwrap().remove("setup_done");
         old.as_object_mut().unwrap().remove("game_dir");
+        old.as_object_mut().unwrap().remove("souffleur");
         let existing: UserConfig = serde_json::from_value(old).unwrap();
+        assert!(existing.souffleur.enabled);
+        assert!(!existing.souffleur.voice);
+        assert_eq!(existing.souffleur.alerts, SouffleurConfig::default().alerts);
+        assert!(existing.souffleur.position.is_none());
         assert!(!existing.follow_turn);
         assert!(existing.setup_done);
         assert!(existing.game_dir.is_none());

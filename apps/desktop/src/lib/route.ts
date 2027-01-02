@@ -3,6 +3,7 @@ import { readable } from 'svelte/store';
 export const tabIds = [
   'parametres',
   'kikimeter',
+  'souffleur',
   'statistiques',
   'ocr',
   'diagnostic',

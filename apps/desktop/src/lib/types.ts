@@ -56,6 +56,24 @@ export interface RegionCapture {
   height: number;
   rgba: number[];
 }
+export type AlertKind =
+  'pointe_affutee' | 'resistance_champetre' | 'balise_affutee' | 'puissance_draconique';
+export interface Alert {
+  id: number;
+  kind: AlertKind;
+  actor: string;
+}
+export interface SouffleurPayload {
+  voice: boolean;
+  alerts: Alert[];
+}
+export interface SouffleurConfig {
+  enabled: boolean;
+  voice: boolean;
+  alerts: AlertKind[];
+  position: WindowPosition | null;
+}
+
 export interface UserConfig {
   setup_done: boolean;
   game_dir?: string | null;
@@ -71,6 +89,7 @@ export interface UserConfig {
   theme: Theme;
   aux_window: AuxWindowConfig;
   kikimeter: KikimeterConfig;
+  souffleur: SouffleurConfig;
   stratfu: { expanded: boolean };
   ui_defaults_version?: number;
 }

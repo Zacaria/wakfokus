@@ -581,6 +581,7 @@ fn classify(identity: Option<&str>) -> Foreground {
         "WAKFOCUS OVERLAY"
             | "WAKFOCUS KIKIMETER"
             | "WAKFOCUS KIKIMETER HANDLE"
+            | "WAKFOCUS SOUFFLEUR"
             | "WAKFOCUS MONSTRES"
             | "WAKFOCUS DONJON"
     ) {
@@ -1256,6 +1257,9 @@ mod tests {
         h.poll();
         assert!(h.shared.foreground.load(Ordering::Acquire));
         *h.fake.foreground.lock() = Some("WakFocus Monstres".into());
+        h.poll();
+        assert!(h.shared.foreground.load(Ordering::Acquire));
+        *h.fake.foreground.lock() = Some("WakFocus Souffleur".into());
         h.poll();
         assert!(h.shared.foreground.load(Ordering::Acquire));
         *h.fake.foreground_fail.lock() = true;

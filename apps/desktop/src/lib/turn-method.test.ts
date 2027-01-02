@@ -40,5 +40,5 @@ test('OCR status reports the most actionable state', () => {
 });
 test('OCR tab exists only for OCR and follows statistics', () => {
   assert.equal(visibleTabs('journal').includes('ocr'), false);
-  assert.deepEqual(visibleTabs('ocr').slice(2, 5), ['statistiques', 'ocr', 'diagnostic']);
+  assert.deepEqual(visibleTabs('ocr').slice(3, 6), ['statistiques', 'ocr', 'diagnostic']);
 });

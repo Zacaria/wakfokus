@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod effect_hints;
 pub mod follower;
 mod history;
+pub mod prompter;
 pub mod turns;
 
 pub use follower::{FollowerOpening, LogFollower};

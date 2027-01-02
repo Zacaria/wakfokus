@@ -9,6 +9,7 @@ test('routes round trip and reject invalid input', () => {
   });
   assert.equal(formatRoute({ tab: 'statistiques', combat: 12 }), '#onglet=statistiques&combat=12');
   assert.deepEqual(parseRoute('#onglet=profils'), { tab: 'parametres' });
+  assert.deepEqual(parseRoute('#onglet=souffleur'), { tab: 'souffleur' });
   assert.deepEqual(parseRoute('#onglet=journal'), { tab: 'journal' });
   assert.deepEqual(parseRoute('#onglet=unknown&combat=-1'), { tab: 'parametres' });
   assert.deepEqual(parseRoute('#onglet=kikimeter&combat=1oops'), { tab: 'kikimeter' });

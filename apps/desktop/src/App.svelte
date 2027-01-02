@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { ALERTS } from "$lib/souffleur";
+  import type { AlertKind, SouffleurConfig } from "$lib/types";
+  import { setSouffleur } from "$lib/api";
   import { ocrStatusText } from "$lib/turn-method";
   import { turnFollowText } from "$lib/turn-follow";
   import { route, writeRoute, visibleTabs, type TabId } from "$lib/route";
@@ -123,6 +126,25 @@
   $: activeTab = visibleTabs(method).includes($route.tab) ? $route.tab : "parametres";
   $: visibleProfiles = ($config?.detection_profiles ?? []).filter(profile => !$pendingRemovals.has(`profile:${profile.name}`));
   $: ocrView = $runtime && $config ? ocrStatusText($runtime, $config) : null;
+  let souffleurSaving = false;
+  async function changeSouffleur(change: Partial<Pick<SouffleurConfig, 'enabled' | 'voice' | 'alerts'>>) {
+    if (!$config || souffleurSaving) return;
+    const previous = $config.souffleur;
+    const next = { ...previous, ...change };
+    souffleurSaving = true;
+    config.update(current => current ? { ...current, souffleur: next } : current);
+    try { config.set(await setSouffleur(next.enabled, next.voice, next.alerts)); }
+    catch (error) {
+      config.update(current => current ? { ...current, souffleur: previous } : current);
+      toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" });
+    }
+    finally { souffleurSaving = false; }
+  }
+  function toggleSouffleurAlert(kind: AlertKind, checked: boolean) {
+    const alerts = $config?.souffleur.alerts ?? [];
+    void changeSouffleur({ alerts: checked ? [...alerts, kind] : alerts.filter(alert => alert !== kind) });
+  }
+
   async function changeMethod(method: TurnMethod) {
     try { config.set(await setTurnMethod(method)); closeSetup(); }
     catch (error) { toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" }); await tick(); document.querySelectorAll<HTMLInputElement>('input[name="turn-method"]').forEach(input => { input.checked = input.value === ($config?.turn_method ?? "journal"); }); }
@@ -696,6 +718,7 @@
         <TabsList ariaLabel="Sections de WakFocus">
           <TabsTrigger value="parametres" badge={pendingCount}>Paramètres</TabsTrigger>
           <TabsTrigger value="kikimeter">Kikimeter</TabsTrigger>
+          <TabsTrigger value="souffleur">Souffleur</TabsTrigger>
           <TabsTrigger value="statistiques">Statistiques</TabsTrigger>
           {#if visibleTabs(method).includes("ocr")}<TabsTrigger value="ocr">OCR</TabsTrigger>{/if}
           <TabsTrigger value="diagnostic">Diagnostic</TabsTrigger>
@@ -906,6 +929,23 @@
 
           {:else}
             <p class="text-sm text-muted-foreground">Chargement du Kikimeter…</p>
+          {/if}
+        </TabsContent>
+
+        <TabsContent value="souffleur" className="min-h-0 flex-1 border-none p-4">
+          {#if $config}
+            <section class="settings-card">
+              <h2 class="section-title">Souffleur</h2>
+              <div class="setting-row"><span><strong>Activer le Souffleur</strong><small>Un petit rail sur le côté garde les dernières alertes de combat. Il apparaît quand Wakfu est au premier plan.</small></span><Switch ariaLabel="Activer le Souffleur" checked={$config.souffleur.enabled} disabled={souffleurSaving} on:change={(event) => void changeSouffleur({ enabled: event.detail })} /></div>
+              <div class="setting-row"><span><strong>Voix</strong><small>Lit chaque alerte à voix haute.</small></span><Switch ariaLabel="Voix" checked={$config.souffleur.voice} disabled={souffleurSaving} on:change={(event) => void changeSouffleur({ voice: event.detail })} /></div>
+              <fieldset><legend class="text-sm font-semibold">Alertes</legend>
+                <div class="grid md:grid-cols-2">
+                  {#each ALERTS as alert}
+                    <label class="flex min-h-11 cursor-pointer items-center gap-3 text-sm"><input type="checkbox" class="h-5 w-5 accent-primary" disabled={souffleurSaving} checked={$config.souffleur.alerts.includes(alert.kind)} on:change={(event) => toggleSouffleurAlert(alert.kind, event.currentTarget.checked)} />{alert.name} · {alert.state.toLocaleLowerCase('fr-FR')}</label>
+                  {/each}
+                </div>
+              </fieldset>
+            </section>
           {/if}
         </TabsContent>
 

@@ -33,6 +33,10 @@ Combat logs and derived encounter metrics remain inside the desktop process: the
 
 This is the verified **direct-metric slice**, not the advertised full Amaliassistant-parity release. Summons announced in the log (« invoque ») are credited to their owner; XP/progress, loot, and the remaining parity matrix stay behind the release gate in `openspec/changes/revitalize-wakfocus-companion/tasks.md`.
 
+## Souffleur
+
+The Souffleur is a draggable rail over Wakfu showing up to five recent combat alerts, newest first. In the Souffleur settings, enable the rail, choose which effects to follow, and optionally enable French voice announcements. Existing alerts are not read again when the rail opens or voice is enabled.
+
 ## Monstres et Donjon
 
 The « Monstres et donjon » button in the Kikimeter header expands or collapses a panel below the player statistics. Its Monstres tab shows AI fighters during combat; Donjon shows the detected dungeon or a manually selected one. The panel opens at the height of its contents, up to screen height; drag the thin line at its bottom or use the arrow keys to set a remembered maximum height (the panel still shrinks to shorter contents), and double-click the line to remove that maximum. Resistance, PA, PM and attack elements use pictograms. Each monster has its picture beside its sheet: from Ankama's Wakfu encyclopedia (static.ankama.com), else stratfu.fr, else the bundled strategy portrait, else its initial. Detection shares the Kikimeter log watcher and therefore requires Kikimeter's log monitoring. « Actualiser » fetches the catalog from stratfu.fr at any time; the automatic background check runs at most once per 24 h (last check stored in the app data, not at every launch); the bundled catalog works offline and a failed refresh keeps the last valid copy. Combat logs stay local.
