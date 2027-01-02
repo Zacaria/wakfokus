@@ -75,7 +75,8 @@ Your combat log stays on your machine: the Kikimeter reads it locally, and raw l
 
 ## Contributors
 
-[![Contributors](https://contrib.rocks/image?repo=Zacaria/wakfokus)](https://github.com/Zacaria/wakfokus/graphs/contributors)
+<!-- contributors:start -->
+<!-- contributors:end -->
 
 ## Releases
 
