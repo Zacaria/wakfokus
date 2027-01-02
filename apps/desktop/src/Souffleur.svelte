@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { getSouffleur } from '$lib/api';
-  import { ALERTS, spokenText, unspoken } from '$lib/souffleur';
+  import { ALERTS, frenchVoice, spokenText, unspoken } from '$lib/souffleur';
   import type { SouffleurPayload } from '$lib/types';
 
   const demo = new URLSearchParams(window.location.search).has('demo');
@@ -21,6 +21,7 @@
       for (const alert of fresh) {
         const speech = new SpeechSynthesisUtterance(spokenText(alert.kind));
         speech.lang = 'fr-FR';
+        speech.voice = frenchVoice(window.speechSynthesis.getVoices());
         window.speechSynthesis.speak(speech);
       }
     }

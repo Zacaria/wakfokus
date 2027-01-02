@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALERTS, spokenText, unspoken } from './souffleur.ts';
+import { ALERTS, frenchVoice, spokenText, unspoken } from './souffleur.ts';
+
+test('une voix française est choisie, Thomas avant les voix robotiques', () => {
+  const daniel = { name: 'Daniel', lang: 'en-GB' };
+  const eddy = { name: 'Eddy (French (France))', lang: 'fr-FR' };
+  const thomas = { name: 'Thomas', lang: 'fr-FR' };
+  assert.equal(frenchVoice([daniel, eddy, thomas]), thomas);
+  assert.equal(frenchVoice([daniel, eddy]), eddy);
+  assert.equal(frenchVoice([daniel]), null);
+});
 
 test('alertes et annonces françaises', () => {
   assert.deepEqual(

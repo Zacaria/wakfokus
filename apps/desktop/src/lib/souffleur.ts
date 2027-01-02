@@ -28,6 +28,13 @@ export function spokenText(kind: AlertKind): string {
   return `${alert.name} ${alert.state.toLocaleLowerCase('fr-FR')}`;
 }
 
+// Naming only the language can leave an English voice reading French, so pick one. Thomas, Audrey
+// (macOS) and Hortense (Windows) come before the other French voices, some of which sound robotic.
+export function frenchVoice<V extends { name: string; lang: string }>(voices: V[]): V | null {
+  const french = voices.filter((voice) => /^fr[-_]FR/i.test(voice.lang));
+  return french.find((voice) => /thomas|audrey|hortense/i.test(voice.name)) ?? french[0] ?? null;
+}
+
 export function unspoken(lastId: number, alerts: Alert[]): Alert[] {
   return alerts.filter((alert) => alert.id > lastId).sort((a, b) => a.id - b.id);
 }
