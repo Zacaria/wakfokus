@@ -2334,7 +2334,7 @@ fn souffleur_rail_height(alerts: usize, hunted: usize) -> f64 {
 fn souffleur_detail_height(open: bool, loot: usize, xp: usize, available: f64) -> f64 {
     if open {
         ((116 + 24 * (loot.max(1) + xp.max(1))) as f64)
-            .min(360.0)
+            .min(640.0)
             .min(available)
             .max(32.0)
     } else {
@@ -3835,7 +3835,8 @@ mod kikimeter_window_tests {
         assert_eq!(souffleur_rail_height(3, 2), 320.0);
         assert_eq!(souffleur_detail_height(false, 10, 10, 900.0), 32.0);
         assert_eq!(souffleur_detail_height(true, 0, 0, 900.0), 164.0);
-        assert_eq!(souffleur_detail_height(true, 10, 10, 900.0), 360.0);
+        assert_eq!(souffleur_detail_height(true, 10, 10, 900.0), 596.0);
+        assert_eq!(souffleur_detail_height(true, 30, 10, 900.0), 640.0);
         assert_eq!(souffleur_detail_height(true, 2, 2, 150.0), 150.0);
         assert_eq!(souffleur_detail_height(true, 2, 2, 10.0), 32.0);
     }
