@@ -581,6 +581,7 @@ fn main() {
                 }
             } else if event.window().label() == "souffleur" {
                 if let WindowEvent::Moved(position) = event.event() {
+                    let position = position.to_logical::<i32>(event.window().scale_factor().unwrap_or(1.0));
                     config_for_window_events.set_souffleur_position(Some(WindowPosition { x: position.x, y: position.y }));
                 }
             } else if event.window().label() == "kikimeter-handle" {
@@ -2206,26 +2207,38 @@ fn position_souffleur_window(app: &AppHandle) {
         return;
     };
     let config = app.state::<AppState>().config.snapshot();
-    let dpi = window.scale_factor().unwrap_or(1.0);
-    let size = PhysicalSize::new((240.0 * dpi).round() as u32, (88.0 * dpi).round() as u32);
+    // Logical coordinates throughout (macOS's own space): with a Retina and a standard screen,
+    // physical ones are converted with the scale of whichever screen the window starts on.
+    // The Physical* types below only carry those numbers into recover_kikimeter_position.
+    let logical = |monitor: &tauri::Monitor| {
+        let scale = monitor.scale_factor();
+        let position = monitor.position().to_logical::<i32>(scale);
+        let size = monitor.size().to_logical::<u32>(scale);
+        (
+            PhysicalPosition::new(position.x, position.y),
+            PhysicalSize::new(size.width, size.height),
+        )
+    };
     let desired = config
         .souffleur
         .position
         .map(|p| PhysicalPosition::new(p.x, p.y))
         .or_else(|| {
-            let monitor = window.primary_monitor().ok().flatten()?;
-            let scale = monitor.scale_factor();
+            let (position, size) = logical(&window.primary_monitor().ok().flatten()?);
             Some(PhysicalPosition::new(
-                monitor.position().x + monitor.size().width as i32 - (250.0 * scale).round() as i32,
-                monitor.position().y + (monitor.size().height / 4) as i32,
+                position.x + size.width as i32 - 250,
+                position.y + (size.height / 4) as i32,
             ))
         });
     if let Some(desired) = desired {
-        let _ = window.set_position(recover_kikimeter_position(
-            desired,
-            size,
-            &monitor_bounds(&window),
-        ));
+        let monitors: Vec<_> = window
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(logical)
+            .collect();
+        let position = recover_kikimeter_position(desired, PhysicalSize::new(240, 88), &monitors);
+        let _ = window.set_position(tauri::LogicalPosition::new(position.x, position.y));
     }
 }
 
