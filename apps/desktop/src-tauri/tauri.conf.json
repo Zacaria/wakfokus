@@ -84,6 +84,21 @@
         "url": "/index.html?window=souffleur"
       },
       {
+        "label": "souffleur-detail",
+        "title": "WakFocus Souffleur Detail",
+        "width": 240,
+        "height": 32,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "alwaysOnTop": true,
+        "acceptFirstMouse": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "url": "/index.html?window=souffleur-detail"
+      },
+      {
         "label": "kikimeter-handle",
         "title": "WakFocus Kikimeter Handle",
         "width": 30,

@@ -24,15 +24,16 @@ use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Sta
 use tokio::sync::broadcast;
 
 use wakfocus_audio::AudioEngine;
-use wakfocus_combat_meter::prompter::{Alert, AlertKind, Prompter};
+use wakfocus_combat_meter::prompter::{canonical_name, Alert, AlertKind, Prompter};
+use wakfocus_combat_meter::tally::{Tally, TallyView};
 use wakfocus_combat_meter::{
     discover_log_file, is_related_log_path, turns::TurnTracker, CharacterHistorySnapshot,
     CharacterHistoryStore, CombatMeter, EncounterSnapshot, EncounterStatus, FaceState, LogFollower,
     MetricKind, PlayerStats,
 };
 use wakfocus_core::config::{
-    ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, Theme, TurnMethod, UserConfig,
-    WindowPosition,
+    ConfigPaths, ConfigStore, KikimeterConfig, NotificationPosition, SouffleurConfig, Theme,
+    TurnMethod, UserConfig, WindowPosition,
 };
 use wakfocus_core::events::{RuntimeSnapshot, ScreenReading, TurnEvent, WindowSnapshot};
 use wakfocus_core::platform::{
@@ -75,6 +76,7 @@ struct AppState {
     journal: Mutex<VecDeque<String>>,
     turn_signal: Mutex<TurnSignal>,
     turn_follow_sent: Mutex<Option<TurnFollowPayload>>,
+    souffleur_detail_open: AtomicBool,
     kikimeter_content_height: Mutex<f64>,
     kikimeter_programmatic_position: Mutex<Option<PhysicalPosition<i32>>>,
     kikimeter_unsaved_anchor: Mutex<Option<PhysicalPosition<i32>>>,
@@ -269,6 +271,8 @@ impl Drop for KikimeterWatcher {
 struct CombatRuntime {
     meter: CombatMeter,
     prompter: Prompter,
+    tally: Tally,
+    tally_path: Option<PathBuf>,
     stratfu_recovery: Option<Vec<String>>,
     follower: Option<LogFollower>,
     turns: TurnTracker,
@@ -293,6 +297,14 @@ struct ActiveEntity {
 
 impl CombatRuntime {
     fn new(history_path: PathBuf) -> Self {
+        let tally_path = history_path.with_file_name("session.json");
+        let (tally, tally_path) = match Tally::load(&tally_path) {
+            Ok(tally) => (tally, Some(tally_path)),
+            Err(error) => {
+                tracing::error!(%error, "failed to load session tally; saving disabled");
+                (Tally::default(), None)
+            }
+        };
         let (history, history_error) = match CharacterHistoryStore::open(history_path) {
             Ok(history) => (Some(history), None),
             Err(error) => (
@@ -303,6 +315,8 @@ impl CombatRuntime {
         Self {
             meter: CombatMeter::default(),
             prompter: Prompter::default(),
+            tally,
+            tally_path,
             stratfu_recovery: None,
             follower: None,
             turns: TurnTracker::default(),
@@ -539,6 +553,7 @@ fn main() {
             journal: Mutex::new(VecDeque::new()),
             turn_signal: Mutex::new(TurnSignal::new(turn_log_directory().map(|dir| turn_log::java_option(&dir)).unwrap_or_default())),
             turn_follow_sent: Mutex::new(None),
+            souffleur_detail_open: AtomicBool::new(false),
             kikimeter_content_height: Mutex::new(260.0),
             kikimeter_programmatic_position: Mutex::new(None),
             kikimeter_unsaved_anchor: Mutex::new(None),
@@ -583,6 +598,7 @@ fn main() {
                 if let WindowEvent::Moved(position) = event.event() {
                     let position = position.to_logical::<i32>(event.window().scale_factor().unwrap_or(1.0));
                     config_for_window_events.set_souffleur_position(Some(WindowPosition { x: position.x, y: position.y }));
+                    sync_souffleur_detail(&event.window().app_handle(), position.x, position.y);
                 }
             } else if event.window().label() == "kikimeter-handle" {
                 if let WindowEvent::Moved(position) = event.event() {
@@ -595,7 +611,7 @@ fn main() {
             start_runtime_tasks(handle.clone());
             let state = handle.state::<AppState>();
             let snapshot = state.config.snapshot();
-            for label in ["kikimeter", "kikimeter-handle", "souffleur"] {
+            for label in ["kikimeter", "kikimeter-handle", "souffleur", "souffleur-detail"] {
                 if let Some(window) = handle.get_window(label) {
                     if let Err(error) = configure_overlay_space_behavior(&window) {
                         tracing::warn!(%error, %label, "failed to configure overlay workspace behavior");
@@ -691,6 +707,7 @@ fn main() {
             get_kikimeter_state,
             get_souffleur,
             set_souffleur,
+            set_souffleur_detail,
             get_stratfu_state,
             get_dungeon_catalog,
             get_monster_sheets,
@@ -1543,6 +1560,17 @@ fn handle_kikimeter_log_event(
     }
 
     let state = app.state::<AppState>();
+    let now = Utc::now().timestamp().max(0) as u64;
+    let settings = &snapshot.souffleur;
+    let (before_alerts, before_view) = {
+        let runtime = combat.read();
+        (
+            runtime.prompter.visible(&settings.characters),
+            runtime
+                .tally
+                .view(&settings.characters, &settings.hunted, now),
+        )
+    };
     let (payloads, stratfu_recovery, facts, network_seen, in_fight) = match event {
         Ok(event) if kikimeter_event_matches(&event, configured_path) => {
             let mut runtime = combat.write();
@@ -1592,16 +1620,27 @@ fn handle_kikimeter_log_event(
 
     let changed = {
         let mut runtime = combat.write();
-        let settings = config.snapshot().souffleur;
-        let mut changed = false;
-        if settings.enabled {
-            if let Some(facts) = &facts {
-                for line in &facts.combat_lines {
-                    changed |= runtime.prompter.observe(line, &settings.alerts);
+        let mut activity = false;
+        if let Some(facts) = &facts {
+            for line in &facts.combat_lines {
+                activity |= runtime.tally.observe(line, now);
+                if settings.enabled {
+                    runtime.prompter.observe(line, &settings.alerts);
                 }
             }
         }
-        changed
+        if activity {
+            if let Some(path) = &runtime.tally_path {
+                if let Err(error) = runtime.tally.save(path) {
+                    tracing::error!(%error, "failed to save session tally");
+                }
+            }
+        }
+        before_alerts != runtime.prompter.visible(&settings.characters)
+            || before_view
+                != runtime
+                    .tally
+                    .view(&settings.characters, &settings.hunted, now)
     };
     if changed {
         sync_souffleur_window(app);
@@ -2173,19 +2212,39 @@ fn set_kikimeter_content_height(
 struct SouffleurPayload {
     voice: bool,
     alerts: Vec<Alert>,
+    session: TallyView,
+}
+
+fn tally_view(runtime: &CombatRuntime, config: &SouffleurConfig, now: u64) -> TallyView {
+    let mut view = runtime.tally.view(&config.characters, &config.hunted, now);
+    if let Some(history) = &runtime.history {
+        let characters = history.snapshot().characters;
+        for xp in &mut view.xp {
+            if let Some(character) = characters
+                .iter()
+                .find(|c| canonical_name(&c.name) == canonical_name(&xp.name))
+            {
+                xp.breed = character.class_override.or(character.detected_breed);
+            }
+        }
+    }
+    view
 }
 
 fn souffleur_payload(state: &AppState) -> SouffleurPayload {
     let config = state.config.snapshot().souffleur;
+    let runtime = state.combat.read();
     SouffleurPayload {
         voice: config.voice,
-        alerts: state.combat.read().prompter.visible(&config.characters),
+        alerts: runtime.prompter.visible(&config.characters),
+        session: tally_view(&runtime, &config, Utc::now().timestamp().max(0) as u64),
     }
 }
 
 fn broadcast_souffleur(app: &AppHandle) {
     let payload = souffleur_payload(&app.state::<AppState>());
-    let _ = app.emit_to("souffleur", "souffleur", payload);
+    let _ = app.emit_to("souffleur", "souffleur", payload.clone());
+    let _ = app.emit_to("souffleur-detail", "souffleur", payload);
 }
 
 #[tauri::command]
@@ -2199,6 +2258,7 @@ fn set_souffleur(
     voice: bool,
     click_through: bool,
     alerts: Vec<AlertKind>,
+    hunted: Vec<String>,
     state: State<'_, AppState>,
     app_handle: AppHandle,
 ) -> UserConfig {
@@ -2206,7 +2266,7 @@ fn set_souffleur(
     let alerts = alerts.into_iter().collect();
     state
         .config
-        .set_souffleur(enabled, voice, click_through, alerts);
+        .set_souffleur(enabled, voice, click_through, alerts, hunted);
     let config = state.config.snapshot();
     state
         .combat
@@ -2267,6 +2327,71 @@ fn position_souffleur_window(app: &AppHandle) {
     }
 }
 
+fn souffleur_rail_height(alerts: usize, hunted: usize) -> f64 {
+    (40 + 48 * alerts.max(1) + 24 + 28 * (2 + hunted)) as f64
+}
+
+fn souffleur_detail_height(open: bool, loot: usize, xp: usize, available: f64) -> f64 {
+    if open {
+        ((116 + 24 * (loot.max(1) + xp.max(1))) as f64)
+            .min(360.0)
+            .min(available)
+            .max(32.0)
+    } else {
+        32.0
+    }
+}
+
+#[tauri::command]
+fn set_souffleur_detail(open: bool, state: State<'_, AppState>, app_handle: AppHandle) {
+    state.souffleur_detail_open.store(open, Ordering::Release);
+    sync_souffleur_window(&app_handle);
+}
+
+fn sync_souffleur_detail(app: &AppHandle, x: i32, y: i32) {
+    let Some(detail) = app.get_window("souffleur-detail") else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let config = state.config.snapshot().souffleur;
+    let runtime = state.combat.read();
+    let rail_height = souffleur_rail_height(
+        runtime.prompter.visible(&config.characters).len(),
+        config.hunted.len(),
+    );
+    let view = tally_view(&runtime, &config, Utc::now().timestamp().max(0) as u64);
+    drop(runtime);
+    let top = f64::from(y) + rail_height + 4.0;
+    let available = detail
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .find_map(|monitor| {
+            let scale = monitor.scale_factor();
+            let pos = monitor.position().to_logical::<f64>(scale);
+            let size = monitor.size().to_logical::<f64>(scale);
+            (f64::from(x) >= pos.x
+                && f64::from(x) < pos.x + size.width
+                && top >= pos.y
+                && top < pos.y + size.height)
+                .then_some(pos.y + size.height - top)
+        })
+        .unwrap_or(32.0);
+    let height = souffleur_detail_height(
+        state.souffleur_detail_open.load(Ordering::Acquire),
+        view.loot.len(),
+        view.xp.len(),
+        available,
+    );
+    let _ = detail.set_size(LogicalSize::new(240.0, height));
+    let _ = detail.set_position(tauri::LogicalPosition::new(f64::from(x), top));
+    if kikimeter_should_be_visible(config.enabled, state.runtime.is_wakfu_foreground()) {
+        let _ = detail.show();
+    } else {
+        let _ = detail.hide();
+    }
+}
+
 fn sync_souffleur_window(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.snapshot();
@@ -2275,15 +2400,24 @@ fn sync_souffleur_window(app: &AppHandle) {
         .read()
         .prompter
         .visible(&config.souffleur.characters)
-        .len()
-        .max(1);
+        .len();
     if let Some(window) = app.get_window("souffleur") {
         let _ = window.set_ignore_cursor_events(config.souffleur.click_through);
-        let _ = window.set_size(LogicalSize::new(240.0, (40 + 48 * count) as f64));
-        // macOS keeps the bottom edge when a hidden window is resized: put the top back. The saved
-        // position is used because the window's own is stale until AppKit applies queued moves.
-        if let Some(p) = config.souffleur.position {
+        let _ = window.set_size(LogicalSize::new(
+            240.0,
+            souffleur_rail_height(count, config.souffleur.hunted.len()),
+        ));
+        // Restore the top after resizing: AppKit retains the bottom of hidden windows.
+        let position = config.souffleur.position.or_else(|| {
+            let p = window
+                .outer_position()
+                .ok()?
+                .to_logical::<i32>(window.scale_factor().ok()?);
+            Some(WindowPosition { x: p.x, y: p.y })
+        });
+        if let Some(p) = position {
             let _ = window.set_position(tauri::LogicalPosition::new(p.x, p.y));
+            sync_souffleur_detail(app, p.x, p.y);
         }
         let _ = window.set_always_on_top(true);
         if kikimeter_should_be_visible(
@@ -3278,6 +3412,7 @@ fn set_kikimeter_character_class(
         return Err("Personnage Kikimeter introuvable ou classe invalide".to_string());
     }
     drop(runtime);
+    broadcast_souffleur(&app_handle);
     Ok(broadcast_kikimeter(&app_handle, &state))
 }
 
@@ -3681,6 +3816,28 @@ mod kikimeter_window_tests {
             journal_event(&payload).as_deref(),
             Some("2026-12-22T12:00:00Z\tplayer_turn\tNim-Aster")
         );
+    }
+
+    #[test]
+    fn unreadable_session_does_not_get_overwritten() {
+        let log = GameLog::new("session-protection");
+        let path = log.directory.join("session.json");
+        std::fs::write(&path, b"invalid").unwrap();
+        std::fs::write(log.directory.join("session.json.corrupt"), b"backup").unwrap();
+        let runtime = CombatRuntime::new(log.directory.join("kikimeter-history.json"));
+        assert!(runtime.tally_path.is_none());
+        assert_eq!(std::fs::read(path).unwrap(), b"invalid");
+    }
+
+    #[test]
+    fn souffleur_window_heights_follow_content_and_screen_space() {
+        assert_eq!(souffleur_rail_height(0, 0), 168.0);
+        assert_eq!(souffleur_rail_height(3, 2), 320.0);
+        assert_eq!(souffleur_detail_height(false, 10, 10, 900.0), 32.0);
+        assert_eq!(souffleur_detail_height(true, 0, 0, 900.0), 164.0);
+        assert_eq!(souffleur_detail_height(true, 10, 10, 900.0), 360.0);
+        assert_eq!(souffleur_detail_height(true, 2, 2, 150.0), 150.0);
+        assert_eq!(souffleur_detail_height(true, 2, 2, 10.0), 32.0);
     }
 
     #[test]

@@ -186,6 +186,7 @@ pub struct SouffleurConfig {
     pub voice: bool,
     pub click_through: bool,
     pub characters: BTreeSet<String>,
+    pub hunted: Vec<String>,
     pub alerts: BTreeSet<AlertKind>,
     pub position: Option<WindowPosition>,
 }
@@ -197,6 +198,7 @@ impl Default for SouffleurConfig {
             voice: false,
             click_through: true,
             characters: BTreeSet::new(),
+            hunted: vec!["Coiffe du Bouftou".into()],
             alerts: [AlertKind::PointeAffutee, AlertKind::ResistanceChampetre]
                 .into_iter()
                 .collect(),
@@ -603,8 +605,17 @@ impl ConfigStore {
         voice: bool,
         click_through: bool,
         alerts: BTreeSet<AlertKind>,
+        hunted: Vec<String>,
     ) {
+        let mut unique = BTreeSet::new();
+        let hunted = hunted
+            .into_iter()
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty() && unique.insert(name.clone()))
+            .take(5)
+            .collect();
         self.update(|cfg| {
+            cfg.souffleur.hunted = hunted;
             cfg.souffleur.enabled = enabled;
             cfg.souffleur.voice = voice;
             cfg.souffleur.click_through = click_through;
@@ -1192,6 +1203,8 @@ mod tests {
             serde_json::from_value(json!({"enabled": true, "voice": false})).unwrap();
         assert!(old_souffleur.click_through);
         assert!(old_souffleur.characters.is_empty());
+        assert_eq!(old_souffleur.hunted, vec!["Coiffe du Bouftou"]);
+        assert_eq!(existing.souffleur.hunted, vec!["Coiffe du Bouftou"]);
         assert!(!existing.follow_turn);
         assert!(existing.setup_done);
         assert!(existing.game_dir.is_none());
@@ -1259,6 +1272,20 @@ mod tests {
         assert_eq!(
             load_config_from_disk(&paths).unwrap().kikimeter.log_path,
             Some(root)
+        );
+        store.set_souffleur(
+            true,
+            false,
+            true,
+            BTreeSet::new(),
+            [" A ", "", "A", "B", "C", "D", "E", "F"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+        );
+        assert_eq!(
+            load_config_from_disk(&paths).unwrap().souffleur.hunted,
+            vec!["A", "B", "C", "D", "E"]
         );
         fs::remove_dir_all(dir).unwrap();
     }

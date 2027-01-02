@@ -582,6 +582,7 @@ fn classify(identity: Option<&str>) -> Foreground {
             | "WAKFOCUS KIKIMETER"
             | "WAKFOCUS KIKIMETER HANDLE"
             | "WAKFOCUS SOUFFLEUR"
+            | "WAKFOCUS SOUFFLEUR DETAIL"
             | "WAKFOCUS MONSTRES"
             | "WAKFOCUS DONJON"
     ) {
@@ -628,6 +629,14 @@ fn is_owner_bound_phorreur_name(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn souffleur_detail_is_an_overlay() {
+        assert!(matches!(
+            classify(Some("WakFocus Souffleur Detail")),
+            Foreground::Overlay
+        ));
+    }
     use crate::platform::{CaptureRegion, FrameBuffer, Rect};
     use parking_lot::Mutex;
     #[derive(Default)]

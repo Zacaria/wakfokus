@@ -21,8 +21,13 @@ export function setSouffleur(
   voice: boolean,
   clickThrough: boolean,
   alerts: import('$lib/types').AlertKind[],
+  hunted: string[],
 ) {
-  return invoke<UserConfig>('set_souffleur', { enabled, voice, clickThrough, alerts });
+  return invoke<UserConfig>('set_souffleur', { enabled, voice, clickThrough, alerts, hunted });
+}
+
+export function setSouffleurDetail(open: boolean) {
+  return invoke<void>('set_souffleur_detail', { open });
 }
 
 export function loadInitialState() {

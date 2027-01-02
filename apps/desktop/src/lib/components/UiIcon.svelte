@@ -1,5 +1,8 @@
 <script lang="ts">
   type IconName =
+    | "bag"
+    | "coin"
+    | "person"
     | "activity"
     | "crosshair"
     | "folder"
@@ -25,7 +28,13 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {#if name === "activity"}
+  {#if name === "bag"}
+    <path d="M8 8V6a4 4 0 0 1 8 0v2m-11 0h14l1 13H4z" />
+  {:else if name === "coin"}
+    <circle cx="12" cy="12" r="9" /><path d="M12 6v12m3-9c0-2-6-2-6 0s6 2 6 5-6 3-6 0" />
+  {:else if name === "person"}
+    <circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" />
+  {:else if name === "activity"}
     <path d="M3 12h4l2-6 4 12 2-6h6" />
   {:else if name === "crosshair"}
     <circle cx="12" cy="12" r="6" />

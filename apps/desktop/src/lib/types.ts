@@ -66,6 +66,15 @@ export interface Alert {
 export interface SouffleurPayload {
   voice: boolean;
   alerts: Alert[];
+  session: SouffleurSession;
+}
+export interface SouffleurSession {
+  xp_per_hour: number | null;
+  fights: number;
+  kamas: number;
+  loot: { name: string; amount: number }[];
+  xp: { name: string; amount: number; breed: number | null }[];
+  hunts: { name: string; ago: number | null; tracked: number }[];
 }
 export interface SouffleurConfig {
   enabled: boolean;
@@ -73,6 +82,7 @@ export interface SouffleurConfig {
   click_through: boolean;
   characters: string[];
   alerts: AlertKind[];
+  hunted: string[];
   position: WindowPosition | null;
 }
 

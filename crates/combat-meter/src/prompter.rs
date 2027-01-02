@@ -104,7 +104,7 @@ impl Prompter {
     }
 }
 
-fn canonical_name(value: &str) -> String {
+pub fn canonical_name(value: &str) -> String {
     value
         .chars()
         .filter_map(|character| {

@@ -127,13 +127,13 @@
   $: visibleProfiles = ($config?.detection_profiles ?? []).filter(profile => !$pendingRemovals.has(`profile:${profile.name}`));
   $: ocrView = $runtime && $config ? ocrStatusText($runtime, $config) : null;
   let souffleurSaving = false;
-  async function changeSouffleur(change: Partial<Pick<SouffleurConfig, 'enabled' | 'voice' | 'click_through' | 'alerts'>>) {
+  async function changeSouffleur(change: Partial<Pick<SouffleurConfig, 'enabled' | 'voice' | 'click_through' | 'alerts' | 'hunted'>>) {
     if (!$config || souffleurSaving) return;
     const previous = $config.souffleur;
     const next = { ...previous, ...change };
     souffleurSaving = true;
     config.update(current => current ? { ...current, souffleur: next } : current);
-    try { config.set(await setSouffleur(next.enabled, next.voice, next.click_through, next.alerts)); }
+    try { config.set(await setSouffleur(next.enabled, next.voice, next.click_through, next.alerts, next.hunted)); }
     catch (error) {
       config.update(current => current ? { ...current, souffleur: previous } : current);
       toast({ title: "Le réglage n’a pas pu être enregistré", description: String(error), variant: "error" });
@@ -932,7 +932,7 @@
           {/if}
         </TabsContent>
 
-        <TabsContent value="souffleur" className="min-h-0 flex-1 border-none p-4">
+        <TabsContent value="souffleur" className="min-h-0 flex-1 overflow-y-auto border-none p-4">
           {#if $config}
             <section class="settings-card">
               <h2 class="section-title">Souffleur</h2>
@@ -946,6 +946,9 @@
                   {/each}
                 </div>
               </fieldset>
+              <label class="block text-sm font-semibold" for="hunted">Objets chassés</label>
+              <textarea id="hunted" rows="2" class="w-full rounded-md border border-input bg-background p-2 text-sm" disabled={souffleurSaving} value={$config.souffleur.hunted.join('\n')} on:change={(event) => { const hunted = event.currentTarget.value.split('\n').map(name => name.trim()).filter(Boolean); if (hunted.length > 5) { toast({ title: 'Cinq objets maximum', variant: 'error' }); return; } event.currentTarget.value = hunted.join('\n'); void changeSouffleur({ hunted }); }}></textarea>
+              <p class="text-xs text-muted-foreground">Un objet par ligne, cinq maximum.</p>
               <p class="truncate text-sm text-muted-foreground" title={$config.souffleur.characters.join(', ')}>{$config.souffleur.characters.length ? `Alertes de tes personnages : ${$config.souffleur.characters.join(', ')}.` : 'Aucun personnage vu pour l’instant : ouvre Wakfu.'}</p>
             </section>
           {/if}

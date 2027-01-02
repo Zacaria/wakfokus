@@ -133,6 +133,15 @@ export const config = {
   theme: 'dark',
   aux_window: { visible: true },
   kikimeter: kcfg,
+  souffleur: {
+    enabled: true,
+    voice: false,
+    click_through: true,
+    characters: ['Nim-Aster'],
+    alerts: [],
+    hunted: [],
+    position: null,
+  },
   stratfu: { expanded: true },
   ui_defaults_version: 2,
 };
@@ -266,7 +275,23 @@ export function installMock(page, { s, label, overlay }) {
           s.turnFollow.signal = m.enabled ? 'waiting' : 'off';
           r = s.turnFollow;
           window.__emitAudit('config_updated', s.config);
-        } else if (s.kikiCommands.includes(c)) r = s.kiki;
+        } else if (c === 'set_souffleur') {
+          Object.assign(s.config.souffleur, {
+            enabled: m.enabled,
+            voice: m.voice,
+            click_through: m.clickThrough,
+            alerts: m.alerts,
+            hunted: m.hunted,
+          });
+          r = s.config;
+        } else if (c === 'get_souffleur')
+          r = {
+            voice: false,
+            alerts: [],
+            session: { xp_per_hour: null, fights: 0, kamas: 0, loot: [], xp: [], hunts: [] },
+          };
+        else if (c === 'set_souffleur_detail') r = null;
+        else if (s.kikiCommands.includes(c)) r = s.kiki;
         else if (s.configCommands.includes(c)) {
           const fields = {
             set_match_threshold: 'match_threshold',

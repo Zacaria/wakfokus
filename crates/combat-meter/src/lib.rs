@@ -11,6 +11,7 @@ mod effect_hints;
 pub mod follower;
 mod history;
 pub mod prompter;
+pub mod tally;
 pub mod turns;
 
 pub use follower::{FollowerOpening, LogFollower};
