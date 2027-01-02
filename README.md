@@ -76,6 +76,10 @@ Your combat log stays on your machine: the Kikimeter reads it locally, and raw l
 ## Contributors
 
 <!-- contributors:start -->
+
+<a href="https://github.com/Zacaria"><img src="https://avatars.githubusercontent.com/u/5860751?v=4&s=96" width="48" height="48" alt="Zacaria"></a>
+<a href="https://github.com/aayushprsingh"><img src="https://avatars.githubusercontent.com/u/172073271?v=4&s=96" width="48" height="48" alt="aayushprsingh"></a>
+
 <!-- contributors:end -->
 
 ## Releases
