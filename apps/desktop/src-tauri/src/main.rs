@@ -2247,7 +2247,12 @@ fn sync_souffleur_window(app: &AppHandle) {
     let config = state.config.snapshot();
     let count = state.combat.read().prompter.alerts().len().max(1);
     if let Some(window) = app.get_window("souffleur") {
+        // macOS keeps the bottom edge when a hidden window is resized: hold the top where it was.
+        let top_left = window.outer_position();
         let _ = window.set_size(LogicalSize::new(240.0, (40 + 48 * count) as f64));
+        if let Ok(top_left) = top_left {
+            let _ = window.set_position(top_left);
+        }
         let _ = window.set_always_on_top(true);
         if kikimeter_should_be_visible(
             config.souffleur.enabled,
