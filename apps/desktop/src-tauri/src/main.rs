@@ -2239,6 +2239,12 @@ fn position_souffleur_window(app: &AppHandle) {
             .collect();
         let position = recover_kikimeter_position(desired, PhysicalSize::new(240, 88), &monitors);
         let _ = window.set_position(tauri::LogicalPosition::new(position.x, position.y));
+        app.state::<AppState>()
+            .config
+            .set_souffleur_position(Some(WindowPosition {
+                x: position.x,
+                y: position.y,
+            }));
     }
 }
 
@@ -2247,11 +2253,11 @@ fn sync_souffleur_window(app: &AppHandle) {
     let config = state.config.snapshot();
     let count = state.combat.read().prompter.alerts().len().max(1);
     if let Some(window) = app.get_window("souffleur") {
-        // macOS keeps the bottom edge when a hidden window is resized: hold the top where it was.
-        let top_left = window.outer_position();
         let _ = window.set_size(LogicalSize::new(240.0, (40 + 48 * count) as f64));
-        if let Ok(top_left) = top_left {
-            let _ = window.set_position(top_left);
+        // macOS keeps the bottom edge when a hidden window is resized: put the top back. The saved
+        // position is used because the window's own is stale until AppKit applies queued moves.
+        if let Some(p) = config.souffleur.position {
+            let _ = window.set_position(tauri::LogicalPosition::new(p.x, p.y));
         }
         let _ = window.set_always_on_top(true);
         if kikimeter_should_be_visible(
